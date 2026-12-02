@@ -7,7 +7,7 @@ import {
   type SettingsValidateResult,
 } from '../protocol'
 import { store, useUIState } from '../store'
-import { modelDisplayName, stripModelRef } from '../modelRef'
+import { modelDisplayName, resolveModelId } from '../modelRef'
 import { withProviderModel } from '../yamlPatch'
 import { ModelMenu, ProviderMenu } from './provider/PickerMenu'
 import { providerName } from './provider/pieces'
@@ -178,9 +178,10 @@ function activeSelection(status: AuthStatusResult | null) {
 
 /** The model half shows the friendly name and keeps the raw id as the tooltip. */
 function chipLabels(activeModel: string, activeId: string, activeModels: AuthModel[]) {
+  if (!activeModel) return { currentModelId: '', modelLabel: 'choose model…' }
   return {
-    currentModelId: activeModel ? stripModelRef(activeModel, activeId) : '',
-    modelLabel: activeModel ? modelDisplayName(activeModel, activeId, activeModels) : 'choose model…',
+    currentModelId: resolveModelId(activeModel, activeId, activeModels),
+    modelLabel: modelDisplayName(activeModel, activeId, activeModels),
   }
 }
 
