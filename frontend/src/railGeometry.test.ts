@@ -41,8 +41,8 @@ describe('buildRailPaths', () => {
     expect(paths).toEqual([
       { kind: 'line', d: 'M 10 10 L 10 20' },
       { kind: 'line', d: 'M 42 50 L 42 60' },
-      { kind: 'curve', d: 'M 10 30 C 10 38 42 32 42 40' },
-      { kind: 'curve', d: 'M 42 70 C 42 80 10 80 10 90' },
+      { kind: 'curve', d: 'M 10 30 L 10 33 Q 10 35 12 35 H 40 Q 42 35 42 37 L 42 40' },
+      { kind: 'curve', d: 'M 42 70 L 42 75.5 Q 42 80 37.5 80 H 14.5 Q 10 80 10 84.5 L 10 90' },
     ])
   })
 
@@ -63,7 +63,7 @@ describe('buildRailPaths', () => {
 
     expect(paths).toEqual([
       { kind: 'line', d: 'M 10 10 L 10 20' },
-      { kind: 'curve', d: 'M 10 30 C 10 38 42 32 42 40' },
+      { kind: 'curve', d: 'M 10 30 L 10 33 Q 10 35 12 35 H 40 Q 42 35 42 37 L 42 40' },
     ])
   })
 
@@ -84,8 +84,8 @@ describe('buildRailPaths', () => {
     })
 
     expect(paths).toEqual([
-      { kind: 'curve', d: 'M 10 30 C 10 38 42 32 42 40' },
-      { kind: 'curve', d: 'M 42 50 C 42 58 10 52 10 60' },
+      { kind: 'curve', d: 'M 10 30 L 10 33 Q 10 35 12 35 H 40 Q 42 35 42 37 L 42 40' },
+      { kind: 'curve', d: 'M 42 50 L 42 53 Q 42 55 40 55 H 12 Q 10 55 10 57 L 10 60' },
     ])
   })
 
@@ -103,5 +103,22 @@ describe('buildRailPaths', () => {
     })
 
     expect(paths).toEqual([{ kind: 'line', d: 'M 10 10 L 10 40' }])
+  })
+
+  it('compresses the corner radius at tight spacing', () => {
+    // The corners share the vertical gap with the legs: at 15px gap the radius
+    // halves to 3.25 so the two turns stay tight while the sideways leg stays wide.
+    const rows: RailRow[] = [
+      { kind: 'group', key: 'g', expanded: true },
+      { kind: 'group-tool', key: 'c1', parentKey: 'g' },
+    ]
+    const paths = buildRailPaths(rows, {
+      g: pos(10, 0, 10),
+      c1: pos(30, 25, 35),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'curve', d: 'M 10 10 L 10 14.25 Q 10 17.5 13.25 17.5 H 26.75 Q 30 17.5 30 20.75 L 30 25' },
+    ])
   })
 })

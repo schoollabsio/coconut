@@ -22,14 +22,23 @@ function verticalPath(from: RailMeasure, to: RailMeasure): RailPath {
   }
 }
 
-function curvePath(from: RailMeasure, to: RailMeasure): RailPath {
+function elbowPath(from: RailMeasure, to: RailMeasure): RailPath {
+  // Two 90° quarter-turns: down, across the lane gap, then down. The corner
+  // radius is halved (and still capped by the lane offset and the vertical gap)
+  // so the corners stay tight and the sideways leg stays visible.
   const startY = from.bottom
   const endY = to.top
-  const distance = Math.max(0, endY - startY)
-  const bend = Math.min(15, Math.max(8, Math.floor(distance / 2)))
+  const dx = to.x - from.x
+  const gap = Math.max(0, endY - startY)
+  if (Math.abs(dx) < 2 || gap < 2) return verticalPath(from, to)
+  const h = Math.sign(dx)
+  const r = Math.max(1, Math.min(12, gap / 2 - 1, (Math.abs(dx) - 2) / 2) / 2)
+  const midY = (startY + endY) / 2
+  const legStartX = from.x + r * h
+  const legEndX = to.x - r * h
   return {
     kind: 'curve',
-    d: `M ${from.x} ${startY} C ${from.x} ${startY + bend} ${to.x} ${endY - bend} ${to.x} ${endY}`,
+    d: `M ${from.x} ${startY} L ${from.x} ${midY - r} Q ${from.x} ${midY} ${legStartX} ${midY} H ${legEndX} Q ${to.x} ${midY} ${to.x} ${midY + r} L ${to.x} ${endY}`,
   }
 }
 
@@ -86,9 +95,9 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
 function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
   if (walk.openBranch?.lastChildKey) {
     // The group's children hang in the child lane, so the spine does not resume
-    // from the header — it curves back from the last child that was drawn.
+    // from the header — it elbows back from the last child that was drawn.
     const childPos = walk.get(walk.openBranch.lastChildKey)
-    if (childPos) walk.curves.push(curvePath(childPos, pos))
+    if (childPos) walk.curves.push(elbowPath(childPos, pos))
     walk.openBranch = null
     walk.lastMainKey = row.key
     return
@@ -101,7 +110,7 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
   walk.openBranch = row.kind === 'group' && row.expanded ? { headerKey: row.key, lastChildKey: null } : null
 }
 
-/** Connect a group child: curve out from the header, then straight down the children. */
+/** Connect a group child: elbow out from the header, then straight down the children. */
 function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
   const branch = walk.openBranch
   // A child of a collapsed group (or of one the walk already left) gets no rail.
@@ -109,7 +118,7 @@ function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
   const from = branch.lastChildKey ? walk.get(branch.lastChildKey) : walk.get(branch.headerKey)
   if (from) {
     if (branch.lastChildKey) walk.lines.push(verticalPath(from, pos))
-    else walk.curves.push(curvePath(from, pos))
+    else walk.curves.push(elbowPath(from, pos))
   }
   // The lane advances either way: if the bullet above never measured, the next
   // child must continue from this one rather than retry it forever.
