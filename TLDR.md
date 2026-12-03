@@ -2,56 +2,89 @@
 
 ## What is it?
 
-Coconut is a desktop coding agent app where you chat with an AI agent, watch its tool calls live, and **approve every file edit before it lands**.
+A desktop coding-agent app: chat with an AI agent that works in a folder you
+choose, watch its unified railed timeline of messages and tool calls, and
+**approve every file edit before it lands**. Agent output documents render
+into a fenced content panel.
 
 ## How it works
 
 ```
 ┌──────────────┐   JSONL RPC   ┌───────────────┐   Wails IPC   ┌──────────┐
 │ pi sidecar   │ ◄───────────► │ Go backend    │ ◄───────────► │ React UI │
-│ (agent loop) │               │ (single-writer │               │          │
+│ (agent loop) │               │ (single-writer│               │          │
 │ + coconut.ts │               │  actor)       │               │          │
 └──────────────┘               └───────────────┘               └──────────┘
+                                    │ spawns on demand
+                                    ▼
+                              coconut-login helper
 ```
 
-1. **Pi sidecar**: The `pi` agent in RPC mode with a custom extension (`coconut.ts`) that gates `propose_edit` behind approvals (bash too, with a whitelist).
-2. **Go backend**: Owns domain truth, sequences events with a global `seq`, normalizes pi events, emits snapshots. Single-writer actor pattern — all state mutations on one goroutine.
-3. **React frontend**: Two panes — a unified chat timeline (with streaming text, inline approvals, and tool calls) and a content panel (approvals with diffs + rendered docs).
+- **pi sidecar** — the real `pi` agent in `--mode rpc`, launched with an
+  isolated config dir plus the `pi-extension/coconut.ts` extension, which
+  registers `propose_edit` / `show_content` tools and gates bash commands
+  behind approvals (with a whitelist).
+- **Go backend** (`internal/core`, `internal/piadapter`, `internal/pilogin`) —
+  the single source of truth: owns domain state, normalizes pi events,
+  sequences everything with a global `seq`, serves snapshots, bridges
+  approvals, and owns the sidecar + login-helper lifecycle. All mutation
+  happens on one actor goroutine.
+- **login helper** (`pi-login/helper.ts` → `coconut-login`) — a small
+  JSONL-over-stdio driver over pi's `ModelRuntime` SDK that performs provider
+  OAuth sign-in, API-key storage and credential status, since pi's RPC mode
+  has no login command. Spawned on demand; secrets never leave Go↔helper.
+- **React frontend** (`frontend/`) — event-driven, two-panel UI: a chat
+  timeline (messages, tool calls, inline approvals, streaming text) and a
+  content panel (approvals with diffs, rendered docs, library). Settings live
+  in a sidebar modal (structured Provider panel + raw YAML Advanced pane).
 
 ## Key principles
 
-- **Approval-gated editing**: `propose_edit` is the ONLY file-modification channel.
-- **Go owns domain truth**: Frontend can't talk to pi directly.
-- **Global sequencing**: Events sequenced via `seq`; frontend detects gaps → resync via snapshot.
-- **Cumulative streams**: Token/tool output payloads are cumulative (self-healing if dropped).
+- **Approval-gated editing** — `propose_edit` is the *only* file-modification
+  channel; edits address lines by hash (`read` prints a short digest per
+  line), mirrored between `pi-extension/hashline.ts` and
+  `internal/core/hashline.go`.
+- **Go owns domain truth** — the UI never talks to pi directly; streams are
+  cumulative and self-healing if dropped.
+- **Global `seq`** — the frontend detects gaps and resyncs via snapshot.
+- **Per-agent state** — workspace-scoped agents
+  (`<workspace>/.coconut/agents/<slug>/`) each own a run of pi sessions,
+  optional system prompt, and a content library; sessions are browsable and
+  restorable.
 
 ## Development
 
 ```bash
-# Token-free dev (uses scripted fakepi):
+# Token-free dev against the scripted fakepi:
 go build -o build/bin/fakepi ./cmd/fakepi
 export COCONUT_PI_BINARY="$PWD/build/bin/fakepi"
 export COCONUT_PI_SCENARIO="$PWD/testdata/scenarios/todo-app.json"
-wails dev
+wails3 dev
 
 # Real pi:
-unset COCONUT_PI_BINARY COCONUT_PI_SCENARIO
-wails dev
+# unset the two exports above and run scripts/build-sidecar.sh first, then:
+wails3 dev
 
 # Test
-go test ./...
-cd frontend && npx vitest run
+go test ./...                      # backend + fakepi integration
+cd frontend && npx vitest run      # UI store tests
 
 # Package (macOS)
 scripts/package.sh
 ```
 
+Requires Go ≥ 1.24, Node ≥ 20, Bun, and the wails **v3** CLI (`wails3`).
+
 ## Layout
 
-- `internal/core/` — Engine (actor loop), commands, normalize, state, sidecar lifecycle, settings, diff
-- `internal/piadapter/` — JSONL RPC client + process lifecycle
-- `internal/protocol/` — Shared Go↔frontend message types (manual mirror in frontend)
+- `internal/core/` — Engine (actor loop), commands, normalize, state,
+  sidecar lifecycle, settings, diff, hashline
+- `internal/piadapter/` — JSONL RPC client + sidecar process lifecycle
+- `internal/pilogin/` — login-helper client (type-routed JSONL)
+- `internal/protocol/` — shared Go↔frontend message types (manually mirrored
+  in `frontend/src/protocol.ts`)
 - `frontend/` — React + TypeScript + Vite + Tailwind
-- `pi-extension/coconut.ts` — Approval-gated tools extension
-- `cmd/fakepi/` — Scripted pi stand-in for testing/dev
-- `testdata/scenarios/` — Fakepi scenarios
+- `pi-extension/` — approval-gated tools + hashline (TS)
+- `pi-login/` — login helper source
+- `cmd/fakepi/` + `testdata/scenarios/` — scripted pi stand-in for
+  token-free dev/tests

@@ -11,6 +11,7 @@ export type RailRow =
   | { kind: 'tool'; key: string }
   | { kind: 'group'; key: string; expanded?: boolean }
   | { kind: 'group-tool'; key: string; parentKey: string }
+  | { kind: 'busy'; key: string }
 
 export type RailPath = { kind: 'line' | 'curve'; d: string }
 

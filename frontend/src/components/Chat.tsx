@@ -7,7 +7,7 @@ import { buildTimeline } from '../timeline'
 import { buildRailPaths, type RailMeasure, type RailPath } from '../railGeometry'
 import { ChatForm } from './chat/ChatForm'
 import { ChatList } from './chat/ChatList'
-import { buildRailRows } from './chat/chatUtils'
+import { buildRailRows, type RenderRow } from './chat/chatUtils'
 import { useTailFollow } from './chat/useTailFollow'
 
 /** Distance from the bottom treated as "still at the tail" — a tolerance for the
@@ -25,9 +25,17 @@ export function Chat({ client }: { client: BackendClient }) {
   const busy = status !== 'idle' && status !== 'error'
 
   const timeline = useMemo(() => buildTimeline(messages, toolCalls), [messages, toolCalls])
-  const railRows = useMemo(() => buildRailRows(timeline, expandedGroups), [timeline, expandedGroups])
-  const approvalById = useMemo(() => new Map(pendingApprovals.map((a) => [a.id, a])), [pendingApprovals])
   const lastMsg = messages[messages.length - 1]
+  const hasLiveThinking = timeline.some((entry) => entry.kind === 'thinking' && !entry.message.thinkingDone)
+  const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
+  // The placeholder row is the plain generating case. The approval-wait case
+  // keeps its own flat hint instead.
+  const plainBusy = showBusy && status !== 'awaiting_tool_approval'
+  const railRows = useMemo<RenderRow[]>(() => {
+    const rows = buildRailRows(timeline, expandedGroups)
+    return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows
+  }, [timeline, expandedGroups, plainBusy])
+  const approvalById = useMemo(() => new Map(pendingApprovals.map((a) => [a.id, a])), [pendingApprovals])
   const latestUserId = useMemo(() => {
     for (let i = railRows.length - 1; i >= 0; i--) {
       const row = railRows[i]
@@ -35,7 +43,6 @@ export function Chat({ client }: { client: BackendClient }) {
     }
     return null
   }, [railRows])
-  const hasLiveThinking = timeline.some((entry) => entry.kind === 'thinking' && !entry.message.thinkingDone)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -129,10 +136,7 @@ export function Chat({ client }: { client: BackendClient }) {
         focusedApprovalId={focusedApprovalId}
         focusedToolCallId={focusedToolCallId}
         approvalById={approvalById}
-        status={status}
-        lastMsg={lastMsg}
-        hasLiveThinking={hasLiveThinking}
-        busy={busy}
+        showApprovalHint={showBusy && status === 'awaiting_tool_approval'}
         scrollRef={scrollRef}
         contentRef={contentRef}
         onScroll={onScroll}

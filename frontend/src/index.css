@@ -165,6 +165,29 @@ html, body, #root {
   animation: subtle-pulse 3s ease-in-out infinite;
 }
 
+/* Placeholder "Generating…" row: the gray node breathes. */
+@keyframes busy-pulse {
+  0%, 100% { opacity: .35; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.busy-pulse {
+  animation: busy-pulse 1.6s ease-in-out infinite;
+}
+/* Animated ellipsis on the "Generating" label. */
+@keyframes ellipsis-dot {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  70% { opacity: 1; }
+  80%, 100% { opacity: 0; }
+}
+.ellipsis span {
+  display: inline-block;
+  animation: ellipsis-dot 1.4s ease-in-out infinite;
+}
+.ellipsis span:nth-child(1) { animation-delay: 0s; }
+.ellipsis span:nth-child(2) { animation-delay: .28s; }
+.ellipsis span:nth-child(3) { animation-delay: .56s; }
+
 /* The auto-approve countdown. The bar drains off the budget the timer was armed
    with (duration/delay are set inline from the deadline), so it reaches zero at
    exactly the instant the decision is sent rather than on the last React tick
@@ -339,6 +362,13 @@ html, body, #root {
   }
   .subtle-pulse {
     animation: none;
+  }
+  .busy-pulse {
+    animation: none;
+  }
+  .ellipsis span {
+    animation: none;
+    opacity: 1;
   }
   .animate-spin {
     animation: none;

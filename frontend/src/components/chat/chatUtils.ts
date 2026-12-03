@@ -9,6 +9,7 @@ export type RenderRow =
   | { kind: 'tool'; key: string; railKey: string; call: ToolCall; lane: 'main' | 'child' }
   | { kind: 'group'; key: string; railKey: string; group: ToolCallGroup; expanded: boolean }
   | { kind: 'group-tool'; key: string; railKey: string; call: ToolCall; parentKey: string }
+  | { kind: 'busy'; key: string; railKey: string }
 
 type GroupEntry = Extract<TimelineEntry, { kind: 'group' }>
 type FlatEntry = Exclude<TimelineEntry, { kind: 'group' }>
