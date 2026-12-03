@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
 import { useUIState } from '../store'
@@ -46,6 +46,7 @@ export function Chat({ client }: { client: BackendClient }) {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const [railPaths, setRailPaths] = useState<RailPath[]>([])
   const railSigRef = useRef<string>('')
   const [draft, setDraft] = useState<string>('')
@@ -79,11 +80,20 @@ export function Chat({ client }: { client: BackendClient }) {
 
   useLayoutEffect(() => {
     measureRail()
-    const root = contentRef.current
-    if (!root || typeof ResizeObserver === 'undefined') return
+    // Measure the inner box, not the outer container: the outer one is floored
+    // at min-h-full, so a short chat growing inside it never triggers the observer.
+    const body = bodyRef.current
+    if (!body || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => measureRail())
-    ro.observe(root)
+    ro.observe(body)
     return () => ro.disconnect()
+  }, [measureRail])
+
+  // FadingTail appends chunks post-paint; re-measure once the commit has settled
+  // so the overlay reflects the final positions. Idempotent (railSigRef dedupes).
+  useEffect(() => {
+    const id = requestAnimationFrame(() => measureRail())
+    return () => cancelAnimationFrame(id)
   }, [measureRail])
 
   const pendingPinRef = useRef(false)
@@ -139,6 +149,7 @@ export function Chat({ client }: { client: BackendClient }) {
         showApprovalHint={showBusy && status === 'awaiting_tool_approval'}
         scrollRef={scrollRef}
         contentRef={contentRef}
+        bodyRef={bodyRef}
         onScroll={onScroll}
       />
       <ChatForm draft={draft} setDraft={setDraft} busy={busy} onSend={send} onCancel={cancel} />

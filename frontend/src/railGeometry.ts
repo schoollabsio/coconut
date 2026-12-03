@@ -6,11 +6,12 @@ export interface RailMeasure {
 
 export type RailRow =
   | { kind: 'user'; key: string }
-  | { kind: 'thinking'; key: string }
   | { kind: 'text'; key: string }
   | { kind: 'tool'; key: string }
   | { kind: 'group'; key: string; expanded?: boolean }
   | { kind: 'group-tool'; key: string; parentKey: string }
+  | { kind: 'thinking-group'; key: string; expanded?: boolean }
+  | { kind: 'thinking-para'; key: string; parentKey: string }
   | { kind: 'busy'; key: string }
 
 export type RailPath = { kind: 'line' | 'curve'; d: string }
@@ -24,15 +25,14 @@ function verticalPath(from: RailMeasure, to: RailMeasure): RailPath {
 
 function elbowPath(from: RailMeasure, to: RailMeasure): RailPath {
   // Two 90° quarter-turns: down, across the lane gap, then down. The corner
-  // radius is halved (and still capped by the lane offset and the vertical gap)
-  // so the corners stay tight and the sideways leg stays visible.
+  // radius is capped by the lane offset and the vertical gap so the corners stay tight.
   const startY = from.bottom
   const endY = to.top
   const dx = to.x - from.x
   const gap = Math.max(0, endY - startY)
   if (Math.abs(dx) < 2 || gap < 2) return verticalPath(from, to)
   const h = Math.sign(dx)
-  const r = Math.max(1, Math.min(12, gap / 2 - 1, (Math.abs(dx) - 2) / 2) / 2)
+  const r = Math.max(1, Math.min(12, gap / 2 - 1, (Math.abs(dx) - 2) / 2))
   const midY = (startY + endY) / 2
   const legStartX = from.x + r * h
   const legEndX = to.x - r * h
@@ -43,8 +43,8 @@ function elbowPath(from: RailMeasure, to: RailMeasure): RailPath {
 }
 
 /** A row on the main line: anything that is neither a user prompt nor a group child. */
-type MainRow = Exclude<RailRow, { kind: 'user' } | { kind: 'group-tool' }>
-type ChildRow = Extract<RailRow, { kind: 'group-tool' }>
+type MainRow = Exclude<RailRow, { kind: 'user' } | { kind: 'group-tool' } | { kind: 'thinking-para' }>
+type ChildRow = Extract<RailRow, { kind: 'group-tool' } | { kind: 'thinking-para' }>
 
 /** An expanded group whose children are still being walked. */
 type Branch = { headerKey: string; lastChildKey: string | null }
@@ -84,7 +84,7 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
     // Unmeasured rows (off-screen, not yet rendered) are skipped, not connected.
     const pos = walk.get(row.key)
     if (!pos) continue
-    if (row.kind === 'group-tool') connectChild(walk, row, pos)
+    if (row.kind === 'group-tool' || row.kind === 'thinking-para') connectChild(walk, row, pos)
     else connectMain(walk, row, pos)
   }
   // Curves after lines: they cross the lanes, so they paint on top.
@@ -107,7 +107,9 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
     if (prevPos) walk.lines.push(verticalPath(prevPos, pos))
   }
   walk.lastMainKey = row.key
-  walk.openBranch = row.kind === 'group' && row.expanded ? { headerKey: row.key, lastChildKey: null } : null
+  // Thinking is a group like tool calls: it stays expanded while it is the newest
+  // thinking entry (auto-collapse) or pinned open explicitly.
+  walk.openBranch = (row.kind === 'group' || row.kind === 'thinking-group') && row.expanded ? { headerKey: row.key, lastChildKey: null } : null
 }
 
 /** Connect a group child: elbow out from the header, then straight down the children. */

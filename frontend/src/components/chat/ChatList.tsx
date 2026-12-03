@@ -2,6 +2,7 @@ import { RailOverlay } from './RailOverlay'
 import BusyRow from './BusyRow'
 import UserRow from './UserRow'
 import ThinkingRow from './ThinkingRow'
+import ThinkingParagraphRow from './ThinkingParagraphRow'
 import TextRow from './TextRow'
 import ToolRow from './ToolRow'
 import ApprovalCardRow from './ApprovalCardRow'
@@ -28,6 +29,7 @@ interface ChatListProps extends RowContext {
   showApprovalHint: boolean
   scrollRef: React.RefObject<HTMLDivElement>
   contentRef: React.RefObject<HTMLDivElement>
+  bodyRef: React.RefObject<HTMLDivElement>
   onScroll: (event: React.UIEvent<HTMLDivElement>) => void
 }
 
@@ -59,8 +61,10 @@ function RailRowItem({ row, ctx }: { row: RenderRow; ctx: RowContext }) {
   switch (row.kind) {
     case 'user':
       return <UserRow message={row.message} sticky={row.key === ctx.latestUserId} />
-    case 'thinking':
-      return <ThinkingRow railKey={row.railKey} message={row.message} />
+    case 'thinking-group':
+      return <ThinkingRow railKey={row.railKey} message={row.message} expanded={row.expanded} />
+    case 'thinking-para':
+      return <ThinkingParagraphRow railKey={row.railKey} paragraph={row.paragraph} isLive={row.isLive} />
     case 'text':
       return <TextRow railKey={row.railKey} message={row.message} />
     case 'tool':
@@ -80,6 +84,7 @@ export function ChatList({
   showApprovalHint,
   scrollRef,
   contentRef,
+  bodyRef,
   onScroll,
   ...ctx
 }: ChatListProps) {
@@ -92,7 +97,7 @@ export function ChatList({
     >
       <div ref={contentRef} className="relative min-h-full">
         <RailOverlay rows={railRows} paths={railPaths} />
-        <div className="relative z-10 flex flex-col">
+        <div ref={bodyRef} className="relative z-10 flex flex-col">
           {railRows.length === 0 && (
             <div className="px-2 pt-4 text-sm italic text-faint">No messages yet — ask the agent anything.</div>
           )}

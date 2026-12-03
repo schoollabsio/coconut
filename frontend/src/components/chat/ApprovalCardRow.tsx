@@ -36,16 +36,18 @@ export default memo(function ApprovalCardRow({
     void client.command(Cmd.ApprovalRespond, { approvalId, decision: 'dismiss' })
   }
 
-  const gridClass = lane === 'child' ? 'grid grid-cols-[20px_20px_1fr] gap-x-3 pb-[8px] leading-[1.45]' : 'grid grid-cols-[20px_1fr] gap-x-3 pb-[8px] leading-[1.45]'
+  const gridClass = lane === 'child' ? 'grid grid-cols-[30px_1fr] pb-[8px] leading-[1.45]' : 'grid grid-cols-[20px_1fr] gap-x-1.5 pb-[8px] leading-[1.45]'
   const detailsLabel = kind === 'propose_edit' ? 'full diff ⤢' : 'details ⤢'
 
   return (
     <div className={gridClass}>
-      {lane === 'child' && <div className="rail none" />}
-      <div className="rail flex justify-center overflow-visible pt-[16px]">
-        <span data-rail-key={railKey} className="rail-marker-dot relative z-10 h-[10px] w-[10px] rounded-full border-2 border-warn bg-warn animate-pulse" />
+      <div className="flex items-start">
+        {lane === 'child' && <div className="w-[10px] shrink-0" />}
+        <div className="rail flex w-[20px] shrink-0 justify-center overflow-visible pt-[16px]">
+          <span data-rail-key={railKey} className="rail-marker-dot relative z-10 h-[10px] w-[10px] rounded-full border-2 border-warn bg-warn animate-pulse" />
+        </div>
       </div>
-      <div className={`approval min-w-0 ${focused ? 'ring-1 ring-[rgba(217,160,91,.22)]' : ''}`}>
+      <div className={`approval min-w-0 ${lane === 'child' ? 'ml-1.5 ' : ''}${focused ? 'ring-1 ring-[rgba(217,160,91,.22)]' : ''}`}>
         <div className="k">Approval needed · {kind}</div>
         {what && <div className="what">{what}</div>}
         {why && <div className="why">{why}</div>}

@@ -32,12 +32,12 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
       title={call.why || undefined}
       className={rowClassName(lane, pending, focused)}
     >
-      {lane === 'child' && <div className="w-[20px] shrink-0" />}
+      {lane === 'child' && <div className="w-[10px] shrink-0" />}
       <RailMarker
         railKey={railKey}
         spanClassName={`relative z-10 h-[10px] w-[10px] rounded-full ${markerClass(call.status)}`}
       />
-      <span className="min-w-0 flex-1 truncate">{displayText}</span>
+      <span className="ml-1.5 min-w-0 flex-1 truncate">{displayText}</span>
       {!pending && (
         <span className={`ml-auto shrink-0 text-[11px] text-faint transition-opacity ${focused ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
           ⤢ detail
@@ -56,7 +56,7 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
 function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
   const indent = lane === 'child' ? 'flex pb-[14px]' : 'flex pb-[22px]'
   const tone = pending ? 'text-warn' : focused ? 'text-ink' : 'text-dim hover:text-mute'
-  return `${indent} group w-full items-start gap-x-3 rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
+  return `${indent} group w-full items-start rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
 }
 
 /** The rail dot: error is red, running pulses, anything else is the idle outline. */
