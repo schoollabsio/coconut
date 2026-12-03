@@ -9,7 +9,7 @@ import { formatToolStatus, toolStatusDotClass } from './toolStatus'
  */
 export function ToolCallView({ call }: { call: ToolCall }) {
   return (
-    <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+    <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 select-text">
       <Field label="Tool name">
         <Prose>{call.tool}</Prose>
       </Field>

@@ -16,10 +16,10 @@ export function Field({ label, tone = 'info', children }: { label: string; tone?
 
 /** Primary value — the sentence the user should actually read. */
 export function Prose({ children }: { children: ReactNode }) {
-  return <p className="text-lg text-ink leading-relaxed">{children}</p>
+  return <p className="select-text text-lg text-ink leading-relaxed">{children}</p>
 }
 
 /** Secondary value — an id, a path, a group name. */
 export function Meta({ children }: { children: ReactNode }) {
-  return <div className="text-base text-mute leading-relaxed">{children}</div>
+  return <div className="select-text text-base text-mute leading-relaxed">{children}</div>
 }

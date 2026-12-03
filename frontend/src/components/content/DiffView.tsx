@@ -2,7 +2,7 @@
 export function DiffView({ diff }: { diff: string }) {
   const lines = diff.split('\n')
   return (
-    <div className="rounded-lg border border-line bg-base py-2 font-mono text-xs leading-5 overflow-x-auto">
+    <div className="select-text rounded-lg border border-line bg-base py-2 font-mono text-xs leading-5 overflow-x-auto">
       {lines.map((line, i) => (
         <div key={i} className={`px-3 whitespace-pre ${diffLineClass(line)}`}>
           {line || ' '}

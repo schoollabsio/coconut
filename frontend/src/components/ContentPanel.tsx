@@ -61,7 +61,7 @@ export function ContentPanel({ client }: { client: BackendClient }) {
         view.doc.format === 'html' ? (
           <HtmlPreview html={view.doc.content} path={view.doc.path} />
         ) : (
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto p-4 select-text">
             <div className="max-w-3xl mx-auto">
               <Markdown text={view.doc.content} className="text-ink" />
             </div>

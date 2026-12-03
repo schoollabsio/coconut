@@ -9,7 +9,7 @@ import remarkGfm from 'remark-gfm'
  *  border-collapse and mixed colors on adjacent edges collapse unpredictably. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={`text-base text-mute leading-loose space-y-4 [&_p]:leading-loose ${className ?? ''}`}>
+    <div className={`select-text text-base text-mute leading-loose space-y-4 [&_p]:leading-loose ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

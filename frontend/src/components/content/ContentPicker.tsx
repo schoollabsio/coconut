@@ -90,7 +90,7 @@ export function ContentPicker({
                 placeholder="Filter content…"
                 spellCheck={false}
                 aria-label="Filter content library"
-                className="w-full bg-surface2 text-xs text-ink rounded-md px-2 py-1 border border-linestrong focus:border-linestrong outline-none font-mono"
+                className="select-text w-full bg-surface2 text-xs text-ink rounded-md px-2 py-1 border border-linestrong focus:border-linestrong outline-none font-mono"
               />
             </div>
             <div className="flex-1 overflow-y-auto" role="listbox">

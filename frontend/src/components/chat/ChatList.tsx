@@ -93,7 +93,7 @@ export function ChatList({
       ref={scrollRef}
       onScroll={onScroll}
       style={{ overflowAnchor: 'none' }}
-      className="max-h-96 overflow-y-auto pr-2 text-base md:max-h-none md:flex-1"
+      className="max-h-96 overflow-y-auto pr-2 text-base md:max-h-none md:flex-1 select-text"
     >
       <div ref={contentRef} className="relative min-h-full">
         <RailOverlay rows={railRows} paths={railPaths} />
