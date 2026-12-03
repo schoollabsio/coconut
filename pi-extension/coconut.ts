@@ -28,7 +28,10 @@
  *      every session of the agent can re-open them.
  *   3. run tool — replaces the built-in bash tool with a registered tool that
  *      requires what/why; whitelisted commands run without approval, others
- *      open the coconut://run approval dialog.
+ *      open the coconut://run approval dialog. Commands are killed after 60s
+ *      (timeoutSeconds overrides) so a hung command cannot block the session,
+ *      and long-running servers must launch with background: true — fully
+ *      detached, output to a log under .coconut/logs/.
  *   4. tool_call hook hard-blocking built-in edit/write/apply_patch if a pi
  *      build ever activates them despite --tools.
  *   5. before_agent_start — appends the agent's custom system prompt
@@ -38,9 +41,9 @@
  *      project-local pi settings/extensions.
  */
 
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
 	type ExtensionAPI,
 	withFileMutationQueue,
@@ -54,7 +57,7 @@ import {
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
 import { Type, type Static } from "typebox";
-import { exec } from "node:child_process";
+import { exec, spawn } from "node:child_process";
 import { promisify } from "node:util";
 
 // ---------------------------------------------------------------------------
@@ -112,8 +115,20 @@ const ShowContentParamsSchema = Type.Object({
 });
 export type ShowContentParams = Static<typeof ShowContentParamsSchema>;
 
+const DEFAULT_RUN_TIMEOUT_SECONDS = 60;
+
 const RunParamsSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute." }),
+	timeoutSeconds: Type.Optional(
+		Type.Number({
+			description: `Kill the command after this many seconds (default ${DEFAULT_RUN_TIMEOUT_SECONDS}). Use for slow-but-legitimate commands; ignored with background: true.`,
+		}),
+	),
+	background: Type.Optional(
+		Type.Boolean({
+			description: "Launch the command fully detached and return immediately (for long-running servers). Output is appended to a log under .coconut/logs/; follow it with read. Ignores timeoutSeconds.",
+		}),
+	),
 	what: Type.String({
 		description: "Short summary of what this command does (shown to the user for approval).",
 	}),
@@ -379,7 +394,7 @@ You are running inside the Coconut desktop app. Its environment differs from a s
   - If the user dismisses a proposal, do NOT retry the same edit. Stop and wait — the user will follow up in chat with what to change.
 - Use \`show_content\` to display markdown documents (reports, plans, notes, summaries) in the user's content panel. It is NOT a file-writing tool: it creates no project files and modifies nothing — use \`propose_edit\` for anything that belongs in the project.
 - When the user asks to be SHOWN something ("show me…", "let me see…", "display…") — or your reply would be a long document, table, list, or code block — render it with \`show_content\` instead of stating it inline. To show an existing file, pass \`file\` (you do not need to reproduce its contents); to render a document you compose, pass \`path\` + \`content\`. Keep the chat reply itself short (a sentence pointing at the panel); the panel is the reading surface, chat is the conversation.
-- \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Whitelisted commands (ls, grep, cat, git status, etc.) run without approval; anything else opens an approval dialog.
+- \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Whitelisted commands (ls, grep, cat, git status, etc.) run without approval; anything else opens an approval dialog. A command is killed after 60 seconds by default — for a slow-but-legitimate command pass \`timeoutSeconds\` (e.g. 180), and never run a long-running server in the foreground: pass \`background: true\` and the command launches detached, returning immediately with a log path under \`.coconut/logs/\` you can follow with \`read\`.
 - Every tool call requires three fields: \`what\`, \`why\`, and \`groupLabel\`. \`what\` is a concise summary of the action and \`why\` is the rationale — the user reads both in the chat timeline. \`groupLabel\` is a **human-readable** label (e.g. "Search for todo auto-completion logic", "Implement changes to auto-completion logic") that groups independent tool calls that belong together — reading 3 files before editing them, or a read/edit/verify cycle. All calls with the same \`groupLabel\` string collapse into one expandable group in the chat timeline, making it easier for the user to review. It should concisely communicate the underlying intended outcome of the grouped tool calls.
 - Each agent has a per-agent env file at \`$COCONUT_AGENT_ENV\` (discover the path with \`echo $COCONUT_AGENT_ENV\`). It is sourced before every \`run\` command, so you can persist PATH additions and other environment setup (e.g. \`export PATH="/usr/local/go/bin:$PATH"\`) without hardcoding absolute paths in every command.
 `;
@@ -557,10 +572,10 @@ export default function (pi: ExtensionAPI) {
 		name: "run",
 		label: "Run",
 		description:
-			"Run a shell command. Whitelisted read-only commands (ls, grep, cat, git status, etc.) execute without approval; anything else opens the coconut://run approval dialog. Built-in bash is not available; use this tool instead.",
-		promptSnippet: "Run a shell command (approval-gated for non-whitelisted commands)",
+			"Run a shell command. Whitelisted read-only commands (ls, grep, cat, git status, etc.) execute without approval; anything else opens the coconut://run approval dialog. Built-in bash is not available; use this tool instead. Commands are killed after 60s by default — pass timeoutSeconds for slow commands or background: true for long-running servers (detached; output in .coconut/logs/).",
+		promptSnippet: "Run a shell command (approval-gated for non-whitelisted commands; 60s default timeout; timeoutSeconds and background escape hatches)",
 		promptGuidelines: [
-			"Use `run` for shell commands. Whitelisted read-only commands run without approval; others open an approval dialog.",
+			"Use `run` for shell commands. Whitelisted read-only commands run without approval; others open an approval dialog. Commands are killed after 60s by default — pass timeoutSeconds for slow commands, or background: true for long-running servers (detached; output in .coconut/logs/).",
 			"Always provide a clear `what` (what the command does) and `why` (why it's needed) so the user can approve with context.",
 		],
 		parameters: RunParamsSchema,
@@ -571,7 +586,7 @@ export default function (pi: ExtensionAPI) {
 			return input;
 		},
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
-			const { command, what, why } = params;
+			const { command, what, why, timeoutSeconds, background } = params;
 
 			if (!isWhitelistedCommand(command, bashWhitelist)) {
 				// Wire contract with the Go backend (see file header). No timeout.
@@ -603,18 +618,57 @@ export default function (pi: ExtensionAPI) {
 				script = `. "${envFile}" 2>/dev/null; ${command}`;
 			}
 
-			// Execute the command via Node's child_process. execAsync resolves
-			// with { stdout, stderr } on success or rejects on non-zero exit.
+			// Detached launch: spawn with stdio directed at a log file (never the
+			// session pipe), fully detached and unref'd, so the tool returns
+			// immediately. The approval gate above still applies — a background
+			// launch is still an executable side effect. Long-running servers
+			// (dev servers, watchers, builds) belong here, never in the foreground.
+			if (background) {
+				const logDir = join(ctx.cwd, ".coconut", "logs");
+				mkdirSync(logDir, { recursive: true });
+				const log = join(logDir, `${Date.now()}-${process.pid}.log`);
+				const out = openSync(log, "a");
+				const child = spawn(script, {
+					cwd: ctx.cwd,
+					shell: true,
+					detached: true,
+					stdio: ["ignore", out, out],
+					env: { ...process.env },
+				});
+				closeSync(out);
+				child.unref();
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Background launch: ${command}\n\nLaunched (pid ${child.pid}); output is appended to ${log}\n\nFollow it with read; the command is still running — do NOT wait on it and do NOT re-run it.`,
+						},
+					],
+					details: { command, approved: true, background: true, log },
+				};
+			}
+
+			// Execute the command via Node's child_process, killed after
+			// timeoutSeconds (default 60s) so a genuinely hung command cannot
+			// block the session. Long-running servers use background: true instead.
+			// execAsync resolves with { stdout, stderr } on success and rejects on
+			// non-zero exit or timeout (err.killed / err.signal mark the latter).
 			let stdout = "";
 			let stderr = "";
 			let exitCode = 0;
+			let timedOut = false;
+			const timeoutSecondsUsed = Math.max(1, timeoutSeconds ?? DEFAULT_RUN_TIMEOUT_SECONDS);
 			try {
-				const result = await execAsync(script, { cwd: ctx.cwd });
+				const result = await execAsync(script, {
+					cwd: ctx.cwd,
+					timeout: timeoutSecondsUsed * 1000,
+				});
 				stdout = result.stdout;
 				stderr = result.stderr;
 			} catch (err: any) {
 				stdout = err.stdout ?? "";
 				stderr = err.stderr ?? "";
+				timedOut = err.killed === true || err.signal === "SIGTERM";
 				exitCode = typeof err.code === "number" ? err.code : 1;
 			}
 
@@ -622,10 +676,12 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text",
-						text: `Command: ${command}\n\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}\n\nExit code: ${exitCode}`,
+						text: timedOut
+							? `Command: ${command}\n\nTimed out after ${timeoutSecondsUsed}s — killed.\n\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}\n\nExit code: ${exitCode}`
+							: `Command: ${command}\n\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}\n\nExit code: ${exitCode}`,
 					},
 				],
-				details: { command, exitCode, approved: true },
+				details: { command, exitCode, approved: true, timedOut },
 			};
 		},
 		});
