@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import type { BackendClient } from '../../backend'
 import { Cmd } from '../../protocol'
 import { store } from '../../store'
@@ -79,19 +79,12 @@ function ApprovalRail({ railKey, lane }: { railKey: string; lane: 'main' | 'chil
   )
 }
 
-/** what / why / raw command summary. */
-function ApprovalSummary({ kind, what, why, command }: {
-  kind: 'propose_edit' | 'bash'
-  what?: string
-  why?: string
-  command?: string
-}) {
-  const showCommand = kind === 'bash' && !!command
+/** what / why summary. The raw command is a separate disclosure below the steps. */
+function ApprovalSummary({ what, why }: { what?: string; why?: string }) {
   return (
     <>
       {what && <div className="what">{what}</div>}
       {why && <div className="why">{why}</div>}
-      {showCommand && <pre className="command">{command}</pre>}
     </>
   )
 }
@@ -104,6 +97,36 @@ function ApprovalSteps({ steps }: { steps: string[] }) {
         <li key={i}>{stepWithLead(step)}</li>
       ))}
     </ol>
+  )
+}
+
+/** The raw bash command, collapsed by default behind a disclosure toggle. */
+function CommandDisclosure({ command }: { command?: string }) {
+  const [open, setOpen] = useState(false)
+  if (!command) return null
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen((o) => !o) }}
+        aria-expanded={open}
+        aria-label={open ? 'Hide command' : 'Show command'}
+        title={open ? 'Hide command' : 'Show command'}
+        className="flex items-center gap-1.5 text-xs text-dim cursor-pointer"
+      >
+        <svg
+          className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+        </svg>
+        {open ? 'Hide command' : 'Show command'}
+      </button>
+      {open && <pre className="command">{command}</pre>}
+    </div>
   )
 }
 
@@ -134,22 +157,19 @@ function ApprovalActions({
   )
 }
 
-/** Steps + countdown + actions + hint row. */
+/** Countdown + actions + hint row. Steps and the command disclosure sit above. */
 function ApprovalFooter({
-  approvalId, what, why, steps, showSteps, onApprove, onDismiss, onViewDiff,
+  approvalId, what, why, onApprove, onDismiss, onViewDiff,
 }: {
   approvalId: string
   what?: string
   why?: string
-  steps: string[]
-  showSteps: boolean
   onApprove: () => void
   onDismiss: () => void
   onViewDiff?: () => void
 }) {
   return (
     <>
-      {showSteps && <ApprovalSteps steps={steps} />}
       <ApprovalClock approval={{ id: approvalId, what, why }} className="mt-2 text-[11px]" />
       <ApprovalActions onApprove={onApprove} onDismiss={onDismiss} onViewDiff={onViewDiff} />
       <div className="hint">or just type a reply below — sending a message dismisses this request</div>
@@ -172,7 +192,9 @@ function ApprovalCardBody({
   client: BackendClient
 }) {
   const showSteps = !!steps && steps.length > 0
+
   const showDiffLink = kind === 'propose_edit' && !!diff
+  const showCommand = kind === 'bash' && !!command
 
   const respond = (decision: 'allow' | 'dismiss') => {
     store.focusApproval(null)
@@ -186,13 +208,13 @@ function ApprovalCardBody({
   return (
     <>
       <div className="k">Approval needed · {kind}</div>
-      <ApprovalSummary kind={kind} what={what} why={why} command={command} />
+      <ApprovalSummary what={what} why={why} />
+      {showSteps && <ApprovalSteps steps={steps ?? []} />}
+      {showCommand && <CommandDisclosure command={command} />}
       <ApprovalFooter
         approvalId={approvalId}
         what={what}
         why={why}
-        steps={steps ?? []}
-        showSteps={showSteps}
         onApprove={() => respond('allow')}
         onDismiss={() => respond('dismiss')}
         onViewDiff={showDiffLink ? viewDiff : undefined}
