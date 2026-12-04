@@ -1,6 +1,8 @@
 import { memo } from 'react'
 import { RailMarker } from './RailMarker'
+import { markerClass } from './ToolRow'
 import type { ToolCallGroup } from '../../toolGrouping'
+import type { ToolCallStatus } from '../../protocol'
 import { store } from '../../store'
 
 type GroupRowProps = {
@@ -11,6 +13,15 @@ type GroupRowProps = {
 
 export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProps) {
   const firstWhy = !expanded ? group.toolCalls.find((c) => c.why)?.why : undefined
+
+  // A group has no single status, so derive a representative one from its
+  // members: error/dismissed wins (red), else any running (pulse), else idle.
+  function groupStatus(): ToolCallStatus {
+    const statuses = group.toolCalls.map((c) => c.status)
+    if (statuses.some((s) => s === 'error' || s === 'dismissed')) return 'error'
+    if (statuses.some((s) => s === 'running')) return 'running'
+    return 'done'
+  }
   return (
     <button
       type="button"
@@ -19,9 +30,10 @@ export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProp
     >
       <RailMarker
         railKey={railKey}
-        spanClassName="rail-marker-branch relative z-10 flex h-[14px] w-[14px] shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-info bg-base text-info"
+        spanClassName={`relative z-10 flex h-[10px] w-[10px] items-center justify-center rounded-full ${markerClass(groupStatus())}`}
+        spanStyle={{ transform: 'translateY(-4px)' }}
       >
-        <span className="text-[9px] leading-none">⎇</span>
+        <span style={{ transform: 'translateY(-1px)' }} className="text-[9px] leading-none">{expanded ? '−' : '+'}</span>
       </RailMarker>
       <div className="min-w-0">
         <div className="flex items-baseline gap-2">

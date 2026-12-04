@@ -52,9 +52,9 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
         railKey={railKey}
         spanClassName={`relative z-10 h-[10px] w-[10px] rounded-full ${markerClass(call.status)}`}
       />
-      <span className="ml-1.5 min-w-0 flex-1">
-        <span className="block truncate">{displayText}</span>
-        {call.why && <span className="block truncate text-[12px] leading-[1.4] text-faint">{call.why}</span>}
+      <span className={`min-w-0 flex-1 ml-1.5 ${pending ? '' : 'opacity-90'}`}>
+        <span className="block truncate font-medium">{displayText}</span>
+        {call.why && <span className="block truncate ml-1 italic text-[12px] leading-[1.4] text-faint">{call.why}</span>}
         {showDiffLink && (
           <button type="button" onClick={viewDiff} className="hover-line">
             view diff ⤢
@@ -78,7 +78,7 @@ function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
 }
 
 /** The rail dot: error and dismissed are red, running pulses, anything else is the idle outline. */
-function markerClass(status: ToolCallStatus): string {
+export function markerClass(status: ToolCallStatus): string {
   if (status === 'error' || status === 'dismissed') return 'bg-danger'
   if (status === 'running') return 'bg-ok animate-pulse'
   return 'bg-dim border-info'
