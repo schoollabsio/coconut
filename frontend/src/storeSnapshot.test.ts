@@ -70,4 +70,11 @@ describe('snapshotPatch', () => {
     const withDoc = snapshotPatch(prev, snap({ content: { path: 'a.md', content: '# hi', updatedAt: 1 } }))
     expect(withDoc.contentPinned).toBe(true)
   })
+
+  it('keeps the diff pin across resync', () => {
+    const pin = { title: 'Edit cli.ts', path: 'src/cli.ts', diff: '@@ mock diff @@' }
+    const prev = { ...initialState, diffPin: pin }
+    const patch = snapshotPatch(prev, snap())
+    expect(patch.diffPin).toEqual(pin)
+  })
 })

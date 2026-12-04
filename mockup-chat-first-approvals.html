@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Coconut — approvals & tool calls, chat-first design</title>
+<style>
+  :root{
+    --bg:#0E0F11; --inset:#0A0B0C; --surface:#15171A; --surface2:#1C1F24;
+    --line:#262A30; --linestrong:#3B4148;
+    --ink:#FFFFFF; --mute:#C9CED6; --dim:#8C939C; --faint:#5B626B;
+    --accent:#58C97E; --ok:#4FBE74; --warn:#D9A05B; --danger:#E06458; --info:#7BA6C8;
+    --accentsoft:rgb(88 201 126 / .14);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#08090A;color:var(--mute);
+    font:14px/1.55 ui-sans-serif,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;
+    padding:28px 26px 90px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1{font-size:23px;color:var(--ink);margin:0 0 6px;letter-spacing:-.01em}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.11em;color:var(--info);margin:44px 0 4px;
+    display:flex;align-items:center;gap:10px}
+  h2 .n{font:11px/1 ui-monospace,monospace;color:var(--faint);border:1px solid var(--line);
+    border-radius:4px;padding:4px 6px;text-transform:none;letter-spacing:.06em}
+  h3{font-size:14px;color:var(--ink);margin:26px 0 8px}
+  p{margin:6px 0}
+  .lede{color:var(--dim);font-size:13.5px;max-width:84ch}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;background:var(--surface2);
+    color:var(--ink);border-radius:4px;padding:1px 5px}
+  .faint{color:var(--faint)} .dim{color:var(--dim)} .warn{color:var(--warn)} .danger{color:var(--danger)}
+  .ok{color:var(--ok)} .info{color:var(--info)}
+  hr{border:0;border-top:1px solid var(--line);margin:34px 0}
+  .tag{display:inline-block;font:9.5px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em;
+    padding:5px 7px;border-radius:4px;border:1px solid var(--line);color:var(--faint);vertical-align:middle}
+  .tag.good{border-color:rgba(79,190,116,.45);color:var(--ok)}
+  .tag.warn2{border-color:rgba(217,160,91,.45);color:var(--warn)}
+  .app{border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.55);margin-top:16px}
+  .appbar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .appbar .nm{color:var(--ink);font-size:13px;font-weight:600}
+  .appbar .cwd{font-family:ui-monospace,monospace;font-size:11px;color:var(--faint)}
+  .cols{display:grid;grid-template-columns:minmax(0,1.06fr) 1px minmax(0,.94fr);align-items:stretch}
+  .vdiv{background:var(--line)}
+  .pane{min-width:0;padding:12px 12px 14px;display:flex;flex-direction:column}
+  .rail-list{position:relative}
+  .rail-list:before{content:"";position:absolute;left:9.5px;top:10px;bottom:26px;width:2px;background:var(--line);border-radius:2px}
+  .row{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:12px;padding-bottom:20px;align-items:start;position:relative;z-index:1}
+  .cell{display:flex;justify-content:center;align-items:baseline;overflow:visible;position:relative}
+  .bullet{position:relative;z-index:1;border-radius:99px;translate:0 calc(50% - .5ex)}
+  .b-ink{width:10px;height:10px;background:var(--accent);border:2px solid var(--accent)}
+  .b-done{width:10px;height:10px;background:var(--dim);border:1px solid var(--info)}
+  .b-warn{width:10px;height:10px;background:var(--warn);border:2px solid var(--warn);box-shadow:0 0 0 3px rgba(217,160,91,.12)}
+  .b-red{width:10px;height:10px;background:var(--danger);border:2px solid var(--danger)}
+  .dismiss-btn{margin-left:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--surface2);border:1px solid var(--line);color:var(--dim);font-size:13px;line-height:1;cursor:pointer}
+  .dismiss-btn:hover{color:var(--ink);border-color:var(--linestrong)}
+  .hover-line{display:block;margin-top:4px;font-size:11px;color:var(--info)}
+  .hover-line.muted{color:var(--faint)}
+  .toolrow{position:relative}
+  .hover-wrap{position:relative}
+  .rowhide{opacity:1}
+  .hoverable{cursor:pointer}
+  .clickable{cursor:pointer}
+  .usertxt{color:var(--ink);font-size:13.5px;line-height:1.55}
+  .toolrow{display:flex;align-items:flex-start;gap:12px;width:100%;text-align:left;font-size:13px;line-height:1.5;
+    padding:6px 0;border-radius:6px;color:var(--dim)}
+  .toolrow .txt{min-width:0;flex:1}
+  .toolrow .label{display:block;color:inherit}
+  .why-line{display:block;margin-top:2px;font-size:11.5px;color:var(--faint);line-height:1.45;font-style:italic}
+  .toolrow.pending{color:var(--warn)}
+  .approval{border:1px solid rgba(217,160,91,.35);background:rgba(217,160,91,.06);border-radius:12px;padding:12px 14px}
+  .approval .k{font-size:10px;line-height:1.4;text-transform:uppercase;letter-spacing:.08em;color:rgba(217,160,91,.8);margin-bottom:2px}
+  .approval .what{font-size:14.5px;color:var(--ink);line-height:1.4}
+  .approval .why{font-size:12.5px;color:var(--mute);margin-top:6px;line-height:1.45}
+  .approval .command{margin:8px 0 0;border:1px solid var(--line);background:var(--surface2);border-radius:8px;
+    padding:9px 12px;font-family:ui-monospace,monospace;font-size:11.5px;color:var(--ink);white-space:pre-wrap}
+  .steps{margin:10px 0 2px;padding:0;list-style:none;counter-reset:step;display:flex;flex-direction:column;gap:7px}
+  .steps li{position:relative;padding-left:26px;font-size:12.5px;color:var(--mute);line-height:1.45}
+  .steps li b{color:var(--ink);font-weight:500}
+  .steps li::before{counter-increment:step;content:counter(step);position:absolute;left:0;top:1px;width:16px;height:16px;
+    border-radius:99px;background:var(--surface2);border:1px solid var(--linestrong);color:var(--dim);
+    font-size:9.5px;display:flex;align-items:center;justify-content:center}
+  .approval .actions{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .btn-approve{background:var(--ok);color:var(--inset);border:0;border-radius:8px;padding:6px 14px;font-size:12px;font-weight:600}
+  .btn-dismiss{background:none;border:0;color:var(--dim);font-size:12px;padding:6px 8px;border-radius:8px}
+  .diff-link{background:none;border:0;color:var(--info);font-size:11px;padding:6px 8px;border-radius:8px;cursor:pointer;text-align:left}
+  .approval .hint{font-size:11px;color:var(--faint);font-style:italic;margin-top:10px}
+  .chip-row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:10.5px;color:var(--warn);letter-spacing:.06em;text-transform:uppercase}
+  .chip-row .bar{flex:1;height:4px;border-radius:99px;background:rgba(217,160,91,.2);overflow:hidden}
+  .chip-row .bar i{display:block;height:100%;border-radius:99px;background:var(--warn)}
+  .approval.resolved{border-color:var(--line);background:var(--surface)}
+  .approval.resolved .k{color:var(--faint)}
+  .outcome{display:flex;align-items:center;gap:10px}
+  .outcome .badge{font:10px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--ok);
+    background:rgba(79,190,116,.12);border:1px solid rgba(79,190,116,.35);border-radius:5px;padding:3px 6px}
+  .panelcard{border:1px solid var(--line);border-radius:12px;background:var(--bg);overflow:hidden}
+  .phead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .phead .f{font-family:ui-monospace,monospace;font-size:11px;color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .phead .st{margin-left:auto;font-size:10px;text-transform:uppercase;letter-spacing:.1em;flex:none;color:var(--faint)}
+  .pbody{padding:15px 16px;display:flex;flex-direction:column;gap:15px;min-height:120px}
+  .field .l{font-size:10px;text-transform:uppercase;letter-spacing:.1em;margin-bottom:5px;color:var(--faint)}
+  .field.warn .l{color:rgba(217,160,91,.8)}
+  .prose{font-size:15px;color:var(--ink);line-height:1.55;margin:0}
+  .meta{font-size:13.5px;color:var(--mute);line-height:1.55;margin:0}
+  .diff{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px 0;
+    font-family:ui-monospace,monospace;font-size:11.5px;line-height:20px;overflow-x:auto}
+  .diff div{padding:0 12px;white-space:pre}
+  .d-file{color:var(--faint)} .d-hunk{color:rgba(123,166,200,.85);background:var(--accentsoft)}
+  .d-add{background:rgba(79,190,116,.1);color:var(--ok)} .d-del{background:rgba(224,100,88,.1);color:var(--danger)}
+  .d-ctx{color:var(--mute)} .d-elide{color:var(--faint);letter-spacing:.2em}
+  .empty-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;flex:1;padding:22px 16px;text-align:center}
+  .empty-panel .sub{font-size:11.5px;color:var(--faint);max-width:34ch;line-height:1.5}
+  .pending-note{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(217,160,91,.35);background:rgba(217,160,91,.06);
+    border-radius:9px;padding:8px 12px;font-size:11.5px;color:var(--warn)}
+  .back-link{background:none;border:0;color:var(--info);font-size:11.5px;padding:0;cursor:pointer;width:fit-content}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:11.5px;color:var(--faint)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .today{opacity:.85}
+  table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12.5px}
+  th{text-align:left;font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--faint);
+    font-weight:500;padding:0 10px 7px 0;border-bottom:1px solid var(--line)}
+  td{vertical-align:top;padding:9px 10px 11px 0;border-bottom:1px solid rgba(38,42,48,.55);color:var(--mute)}
+  td.k{color:var(--ink)}
+  td .sub{display:block;color:var(--faint);font-size:11.5px;margin-top:3px}
+  .fid{font:11px/1 ui-monospace,monospace;color:var(--info);white-space:nowrap}
+  .note{border-left:2px solid var(--info);background:rgba(123,166,200,.06);padding:11px 14px;
+    border-radius:0 8px 8px 0;margin-top:16px;font-size:12.5px;color:var(--mute)}
+  .note.bad{border-color:var(--danger);background:rgba(224,100,88,.06)}
+  .note.warn2{border-color:var(--warn);background:rgba(217,160,91,.06)}
+  @media (max-width:980px){ .cols{grid-template-columns:minmax(0,1fr)} .vdiv{display:none} }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Approvals &amp; tool calls — chat-first, step-by-step</h1>
+<p class="lede">Design pass over four goals: <b>(1)</b> approvals live in the <b>main chat</b> only; <b>(2)</b> the <b>why</b> becomes a visible part of the conversation; <b>(3)</b> bash commands get a step-by-step breakdown of what they do; <b>(4)</b> file edits get a step-by-step breakdown too, with the full diff behind a <b>“view diff”</b> link instead of on the card. Each section shows today vs. proposed; §5 records the locked decisions, §6 maps the implementation. <span class="faint">Static mockup — no app code.</span></p>
+
+  <div class="legend">
+    <span><span style="width:9px;height:9px;border-radius:99px;background:var(--ok);display:inline-block"></span> proposed design</span>
+    <span><span style="width:9px;height:9px;border-radius:99px;background:var(--warn);display:inline-block"></span> approval surface</span>
+    <span><span style="width:9px;height:9px;border-radius:99px;background:var(--faint);display:inline-block"></span> today (unchanged)</span>
+  </div>
+
+  <h2><span class="n">§1 · Goal 1</span>One decision surface — main chat only</h2>
+  <p class="lede">Today an approval prompts <b>twice</b>: once in the chat timeline (the approval card in the rail) and once in the content panel (the panel auto-focuses it, and it becomes the panel’s fallback view). The proposed design: <b>the chat card is the only decision surface</b>. The panel never renders an approval — ⌘⏎ still approves, clicking the card still targets it, and the pending chip disappears.</p>
+
+  <div class="app today">
+    <div class="appbar"><span class="nm">Frontend Agent</span><span class="cwd">~/code/coconut</span><span class="tag warn2">today · duplicated prompt</span></div>
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Fix the off-by-one in the loop.</span></div>
+          <div class="approval">
+            <div class="k">Approval needed · propose_edit</div>
+            <div class="what">Fix the off-by-one in the loop</div>
+            <div class="why">The final item is skipped — the bound is wrong.</div>
+            <div class="actions"><button class="btn-approve">Approve</button><button class="btn-dismiss">Dismiss</button><button class="diff-link">details ⤢</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">readLastModified.ts</span><span class="st warn">approval</span></div>
+          <div class="pbody">
+            <div class="field warn"><div class="l">What</div><p class="prose">Fix the off-by-one in the loop</p></div>
+            <div class="field warn"><div class="l">Why</div><p class="meta">The final item is currently skipped…</p></div>
+            <div class="field warn"><div class="l">Diff</div>
+              <div class="diff"><div class="d-file">--- a/readLastModified.ts</div><div class="d-hunk">@@ proposed changes @@</div><div class="d-del">-for (let i = 0; i &lt;= items.length; i++)</div><div class="d-add">+for (let i = 0; i &lt; items.length; i++)</div></div>
+            </div>
+            <div class="actions" style="justify-content:flex-end;gap:10px"><button class="btn-dismiss">Dismiss</button><button class="btn-approve">Approve</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="app">
+    <div class="appbar"><span class="nm">Frontend Agent</span><span class="cwd">~/code/coconut</span><span class="tag good">proposed · one prompt</span></div>
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Fix the off-by-one in the loop.</span></div>
+          <div class="approval">
+            <div class="k">Approval needed · propose_edit</div>
+            <div class="what">Fix the off-by-one in the loop</div>
+            <div class="why">The final item is skipped — the bound is wrong.</div>
+            <ol class="steps"><li><b>Correct the loop bound</b> in <span class="mono">readLastModified.ts</span></li></ol>
+            <div class="actions"><button class="btn-approve">Approve</button><button class="btn-dismiss">Dismiss</button><button class="diff-link">view diff ⤢</button></div>
+            <div class="hint">or just type a reply below — sending a message dismisses this request</div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">No document shown</span><span class="st">empty</span></div>
+          <div class="pbody" style="min-height:165px">
+            <div class="empty-panel">
+              <span class="sub">The chat is the only decision surface. The panel shows documents and, on demand, the diff.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note"><b>What moves, what stays.</b> The chat card keeps every decision affordance (Approve / Dismiss / ⌘⏎ / the global sweep on send). The panel drops the <span class="mono">approval</span> precedence tier and the <span class="mono">ApprovalView</span> entirely — no diff, no buttons, no approval-adjacent anything. The <span class="mono">PendingChip</span> is removed outright. <span class="mono">focusedApprovalId</span> keeps its meaning as the card ⌘⏎ targets (rendered as a ring in the chat) but no longer reaches the panel.</div>
+
+  <h2><span class="n">§2 · Goal 2</span>The why becomes part of the conversation</h2>
+  <p class="lede">Today a tool row is a single line (<span class="mono">call.what || call.label</span>) and the why is a hover tooltip — visible only to someone who discovers it — with the panel’s tool view as the fallback. The proposed row carries the why as a second, quieter line, so the reasoning is readable inside the conversation itself.</p>
+
+  <div class="app today">
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Why is this failing?</span></div>
+          <div class="row"><span class="cell"><span class="bullet b-done"></span></span><div class="toolrow"><span class="txt"><span class="label">Read src/store.ts</span></span></div></div>
+          <div class="row"><span class="cell"><span class="bullet b-done"></span></span><div class="toolrow"><span class="txt"><span class="label">Grep “pending_approval”</span></span></div></div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="empty-panel" style="min-height:140px"><span class="sub">one line per tool call — the why is a hover tooltip, and only in the panel’s tool view after a click</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="app">
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Why is this failing?</span></div>
+          <div class="row"><span class="cell"><span class="bullet b-done"></span></span>
+            <div class="toolrow"><span class="txt"><span class="label">Read src/store.ts</span><span class="why-line">Check the snapshot reducer against the events that mutate it.</span></span></div></div>
+          <div class="row"><span class="cell"><span class="bullet b-done"></span></span>
+            <div class="toolrow"><span class="txt"><span class="label">Grep “pending_approval”</span><span class="why-line">Find every place a tool call is parked awaiting a decision.</span></span></div></div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="empty-panel" style="min-height:140px"><span class="sub">the why is visible in the conversation — readable without hovering, clicking, or focusing the panel</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note"><b>Group rows keep their collapsed shape.</b> A collapsed “Read 3 files” group shows the count and the first why as the group’s muted line; the individual steps and whys stay one click into the group. Approval cards already carry what + why — this goal makes it uniform across the conversation (including the message text and the timeline itself).</div>
+
+
+  <h2><span class="n">§3 · Goal 3</span>Bash commands — what it does, step by step</h2>
+  <p class="lede">Today the bash approval card shows the command and the what/why, but nothing about <i>what the execution will actually do</i>. The proposed card adds a numbered breakdown of the steps — <b>what each step is for</b> — written by the agent as part of the tool call. The raw command stays on the card for trust and for the human to judge.</p>
+
+  <div class="app">
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Run the checks and see if it passes.</span></div>
+          <div class="approval">
+            <div class="k">Approval needed · bash</div>
+            <div class="what">Install the test dependency, build, and run the suite</div>
+            <div class="why">The build needs the new dependency and the suite must run before a PR goes up.</div>
+            <div class="command">npm run build &amp;&amp; npm run test</div>
+            <ol class="steps">
+              <li><b>Install</b> the new dev dependency</li>
+              <li><b>Compile</b> the TypeScript sources — catches type errors early</li>
+              <li><b>Run the test suite</b> and report any failures</li>
+            </ol>
+            <div class="actions"><button class="btn-approve">Approve</button><button class="btn-dismiss">Dismiss</button></div>
+            <div class="chip-row"><span>auto-approves in 2m 10s</span><span class="bar"><i style="width:72%"></i></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">No document shown</span><span class="st">empty</span></div>
+          <div class="pbody" style="min-height:165px">
+            <div class="empty-panel">
+              <span class="sub">The command and its breakdown live in the chat. The panel stays silent about approvals.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note warn2"><b>Honest by default.</b> The steps are written by the agent for the specific command — they are not a parse of the command line, which is brittle (quoting, subshells, <span class="mono">&amp;&amp;</span> segments). The command itself stays rendered verbatim so the approval can still be judged against the literal text.</div>
+
+
+  <h2><span class="n">§4 · Goal 4</span>File edits — step-by-step, diff behind a link</h2>
+  <p class="lede">Today the approval renders as a full panel view (What / Why / Diff + Approve / Dismiss) and the chat card carries a <code>details ⤢</code> link. The proposed card carries <b>what + why + numbered steps</b> (what each change is for) and a <b>“view diff ⤢”</b> link that opens the <b>full diff in the panel</b> — nothing is shown by default. The diff is still computed server-side on approval-request; it just no longer renders until asked.</p>
+
+  <div class="app">
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Refactor the CLI flag parsing.</span></div>
+          <div class="approval">
+            <div class="k">Approval needed · propose_edit</div>
+            <div class="what">Replace <span class="mono">parseArg</span> with a typed version</div>
+            <div class="why">The untyped version is silently accepting invalid flags.</div>
+            <ol class="steps">
+              <li><b>Rewrite</b> <span class="mono">parseArg</span> in <span class="mono">src/cli.ts</span> with a discriminated-union return type</li>
+              <li><b>Update the two call sites</b> to the new return shape</li>
+              <li><b>Add a regression test</b> for the invalid-flag case</li>
+            </ol>
+            <div class="actions"><button class="btn-approve">Approve</button><button class="btn-dismiss">Dismiss</button><button class="diff-link">view diff ⤢</button></div>
+            <div class="hint">or just type a reply below — sending a message dismisses this request</div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">No document shown</span><span class="st">empty</span></div>
+          <div class="pbody" style="min-height:160px">
+            <div class="empty-panel">
+              <span class="sub">No diff by default: the steps in the chat carry the reasoning. The full diff opens only on demand.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <div class="app">
+    <div class="appbar"><span class="nm">Frontend Agent</span><span class="cwd">~/code/coconut</span><span class="tag good">after “view diff”</span></div>
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Refactor the CLI flag parsing.</span></div>
+          <div class="approval">
+            <div class="k">Approval needed · propose_edit</div>
+            <div class="what">Replace <span class="mono">parseArg</span> with a typed version</div>
+            <div class="why">The untyped version is silently accepting invalid flags.</div>
+            <ol class="steps">
+              <li><b>Rewrite</b> <span class="mono">parseArg</span> in <span class="mono">src/cli.ts</span> with a discriminated-union return type</li>
+              <li><b>Update the two call sites</b> to the new return shape</li>
+              <li><b>Add a regression test</b> for the invalid-flag case</li>
+            </ol>
+            <div class="actions"><button class="btn-approve">Approve</button><button class="btn-dismiss">Dismiss</button><button class="diff-link">view diff ⤢</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">Diff · src/cli.ts</span><button class="dismiss-btn">✕</button></div>
+          <div class="pbody">
+            <div class="diff">
+              <div class="d-file">--- a/src/cli.ts</div>
+              <div class="d-file">+++ b/src/cli.ts</div>
+              <div class="d-hunk">@@ proposed changes @@</div>
+              <div class="d-ctx">export function parseArg(raw: string): any {</div>
+              <div class="d-del">-  return { name: raw, value: true }</div>
+              <div class="d-add">+  return parseFlag(raw)</div>
+              <div class="d-elide">…</div>
+              <div class="d-ctx">export function parseArg(raw: string): ParsedFlag {</div>
+              <div class="d-add">+  const flag = splitFlag(raw)</div>
+              <div class="d-add">+  return { name: flag.name, value: flag.value }</div>
+            </div>
+            <p class="meta" style="font-size:12px">2 hunks · +8 −2 · full file in chat step 1</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="app">
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Refactor the CLI flag parsing.</span></div>
+          <div class="row clickable"><span class="cell"><span class="bullet b-done"></span></span>
+            <div class="toolrow"><span class="txt"><span class="label">Replace <span class="mono">parseArg</span> with a typed version</span><span class="why-line">The untyped version is silently accepting invalid flags.</span></span><span class="hover-line">view diff ⤢</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">Diff · src/cli.ts</span><button class="dismiss-btn">✕</button></div>
+          <div class="pbody">
+            <p class="meta" style="font-size:12.5px">Applied. The diff stays available here; the chat shows the outcome.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note"><b>What this means.</b> The chat card is the only decision surface: what + why + numbered steps + Approve/Dismiss (the auto-approve countdown stays on the card). The panel renders nothing by default; the <b>full diff is a pinned panel view</b> opened from the card’s <code>view diff ⤢</code> link (persistent while pending, hover-reveal on the resolved row); the ✕ in the panel header clears the pin and returns the panel to its baseline. After approval the card resolves to an ordinary two-line tool row — success implies approval, no badge — and the diff stays inspectable via the hover link. A dismissed approval resolves to a plain row with a <b>red rail node</b>.</div>
+
+
+  <h2><span class="n">§4b · The tool-call view</span>Click a completed tool call — everything except the diff</h2>
+  <p class="lede">Clicking a completed tool call opens the <b>tool-call view</b> in the panel — what, why, steps, command, output — deliberately <b>not</b> the full diff (that stays behind the view-diff link). The view is not approval-related and is not pinned, so the ✕ in the header clears it back to the baseline — the same control as the diff view.</p>
+
+  <div class="app">
+    <div class="appbar"><span class="nm">Frontend Agent</span><span class="cwd">~/code/coconut</span><span class="tag good">clicked — tool-call view</span></div>
+    <div class="cols">
+      <div class="pane">
+        <div class="rail-list">
+          <div class="row"><span class="cell"><span class="bullet b-ink"></span></span><span class="usertxt">Refactor the CLI flag parsing.</span></div>
+          <div class="row"><span class="cell"><span class="bullet b-done"></span></span>
+            <div class="toolrow clickable"><span class="txt"><span class="label">Replace <span class="mono">parseArg</span> with a typed version</span><span class="why-line">The untyped version is silently accepting invalid flags.</span></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="vdiv"></div>
+      <div class="pane">
+        <div class="panelcard">
+          <div class="phead"><span class="f">Run · propose_edit</span><button class="dismiss-btn">✕</button></div>
+          <div class="pbody">
+            <div class="field"><div class="l">What</div><p class="meta">Replace <span class="mono">parseArg</span> with a typed version</p></div>
+            <div class="field"><div class="l">Why</div><p class="meta">The untyped version is silently accepting invalid flags.</p></div>
+            <div class="field"><div class="l">Steps</div><ol class="steps">
+              <li><b>Rewrite</b> <span class="mono">parseArg</span> in <span class="mono">src/cli.ts</span> with a discriminated-union return type</li>
+              <li><b>Update the two call sites</b> to the new return shape</li>
+              <li><b>Add a regression test</b> for the invalid-flag case</li>
+            </ol></div>
+            <p class="meta" style="font-size:12px"><span class="faint">Diff available via the view-diff link on the tool call.</span></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2><span class="n">§5</span>Decisions — locked</h2>
+  <p class="lede">Settled. Each row records the decision; the mockups follow.</p>
+
+  <table>
+    <thead><tr><th>#</th><th>Question</th><th>Decision</th></tr></thead>
+    <tbody>
+      <tr><td class="k">D1</td><td>Where do <b>steps</b> come from?</td><td><b>Agent-written</b> <span class="mono">steps: string[]</span> on <code>run</code> / <code>propose_edit</code> — honest per-call reasoning. No deterministic parse (brittle).</td></tr>
+      <tr><td class="k">D2</td><td>Is <code>steps</code> required?</td><td><b>Required</b> on <code>run</code> / <code>propose_edit</code> (mirrors <code>what</code> / <code>why</code>).</td></tr>
+      <tr><td class="k">D3</td><td>What does the panel show while pending?</td><td><b>Nothing.</b> No approval tier, chip, or nudge anywhere in the panel. The chat is the only decision surface.</td></tr>
+      <tr><td class="k">D4</td><td>Where does the diff live?</td><td><b>Dedicated pinned full-diff view</b>, opened from <code>view diff ⤢</code>. The ✕ in the panel header clears the pin and restores baseline (pinned content → latest content → empty).</td></tr>
+      <tr><td class="k">D5</td><td>Resolved approvals?</td><td><b>Ordinary two-line tool rows</b> — label + why, no card, no badge; success implies approval. Dismissed → red rail node. Steps pending-only. Hover reveals <code>view diff</code> (files only). Click → tool-call view (everything except the full diff).</td></tr>
+      <tr><td class="k">D6</td><td>Bash: steps, segments, or both?</td><td><b>Agent-written steps + raw command verbatim.</b> No segment split.</td></tr>
+      <tr><td class="k">D7</td><td>Steps for other tools?</td><td><b>No</b> — only the gated tools. Ungated tools keep what + why.</td></tr>
+      <tr><td class="k">D8</td><td>Auto-approve interplay?</td><td><b>Unchanged</b> — countdown strip on the chat card only; view-diff links work during a pending countdown.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note"><b>Interim protocol change.</b> <code>steps: string[]</code> on the tool call args, surfaced on <span class="mono">ToolCall.steps</span> (chat rows) and <span class="mono">ApprovalRequest.steps</span> (the card). One mirror across <code>internal/protocol/protocol.go</code> and <code>frontend/src/protocol.ts</code>.</div>
+
+
+  <h2><span class="n">§6</span>Implementation map</h2>
+
+  <table>
+    <thead><tr><th>File</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td><span class="mono">pi-extension/coconut.ts</span></td>
+          <td>Add <code>steps: z.array(z.string())</code> to the <code>run</code> and <code>propose_edit</code> schemas (require — D2). No execution logic changes.</td></tr>
+      <tr><td><span class="mono">internal/protocol/protocol.go</span></td>
+          <td>Add <code>Steps []string</code> to <code>ToolCall</code> and <code>ApprovalRequest</code> (json <code>steps,omitempty</code>).</td></tr>
+      <tr><td><span class="mono">internal/core/normalize.go</span></td>
+          <td>Capture <code>steps</code> in toolStartInfo; weave into the ToolCall and the bridged approval.</td></tr>
+      <tr><td><span class="mono">frontend/src/protocol.ts</span></td>
+          <td>Mirror — same fields (hand-written).</td></tr>
+      <tr><td><span class="mono">frontend/src/components/chat/ApprovalCardRow.tsx</span></td>
+          <td>Render what + why + steps; <code>view diff ⤢</code> link (persistent while pending). Resolved state handled by the plain tool row (not here).</td></tr>
+      <tr><td><span class="mono">frontend/src/components/chat/ToolRow.tsx</span></td>
+          <td>Two-line row (label + why, muted). Hover reveals <code>view diff ⤢</code> at the bottom (file edits only, resolved rows). Click → focus the tool-call view. No card badges, no separate approval state.</td></tr>
+      <tr><td><span class="mono">frontend/src/components/content/ToolCallView.tsx</span></td>
+          <td>Keep and extend: what, why, steps, command / output — <b>excluding the full diff</b>, with a muted “diff via view-diff link” hint. ✕ dismiss in header.</td></tr>
+      <tr><td><span class="mono">frontend/src/panelView.ts</span></td>
+          <td>Precedence: focused tool → pinned diff (view diff) → pinned content → content → empty. Remove the approval tier and the PendingChip tier.</td></tr>
+      <tr><td><span class="mono">frontend/src/components/content/ContentPanel.tsx</span></td>
+          <td>✕ dismiss button (top-right of header) for non-document views (tool call, diff). Documents keep picker pin/unpin only. Dismiss restores baseline (pinned content → latest content → empty) and un-highlights the focused chat row.</td></tr>
+      <tr><td><span class="mono">frontend/src/components/content/DiffView.tsx</span> + <span class="mono">panelView.ts</span></td>
+          <td>New <code>{ kind: 'diff' }</code> panel view, pin-able from the <code>view diff</code> link; ✕ clears the pin (baseline restore). Reuse existing diff rendering.</td></tr>
+      <tr><td><span class="mono">frontend/src/components/content/ApprovalView.tsx</span> + <span class="mono">PendingChip.tsx</span></td>
+          <td><b>Delete both</b> (D3). Approval tier gone from panelView + ContentPanel import tree.</td></tr>
+      <tr><td><span class="mono">frontend/src/store.ts</span> + <span class="mono">storeAgentEvents.ts</span></td>
+          <td>Stop auto-focusing an approval on request. Clicking a card keeps <span class="mono">focusedApprovalId</span> for ⌘⏎ targeting (chat ring only). Clicking a tool row sets the tool-call view; dismiss clears it.</td></tr>
+      <tr><td><span class="mono">frontend/src/approvalActions.ts</span></td>
+          <td>⌘⏎ targets the chat-focused card or the first pending card — same request, no panel focus involved.</td></tr>
+      <tr><td><span class="mono">tests</span></td>
+          <td><span class="mono">panelView.test.ts</span> (approval tier removed, diff pin, tool view precedence), <span class="mono">storeAgentEvents</span>/<span class="mono">store.test.ts</span> (no auto-focus), <span class="mono">approvalActions.test.ts</span> (⌘⏎ unchanged), new <span class="mono">ApprovalCardRow</span> step-rendering test + tool-call view / dismiss-restore tests.</td></tr>
+    </tbody>
+  </table>
+
+  <hr/>
+  <p class="faint" style="font-size:11.5px">Static mockup — no scripts, no app code, nothing imported. Rendered against the current sources: <span class="mono">pi-extension/coconut.ts</span>, <span class="mono">internal/core/{normalize,commands,diff}.go</span>, <span class="mono">internal/protocol/protocol.go</span>, <span class="mono">frontend/src/{timeline,toolGrouping,panelView,approvalActions,toolStatus,storeAgentEvents,storeStreams}.ts</span> and <span class="mono">frontend/src/components/{Chat,ContentPanel}.tsx</span>. Transcript and diff text are illustrative.</p>
+
+</div>
+</body>
+</html>

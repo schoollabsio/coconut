@@ -10,6 +10,7 @@ type GroupRowProps = {
 }
 
 export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProps) {
+  const firstWhy = !expanded ? group.toolCalls.find((c) => c.why)?.why : undefined
   return (
     <button
       type="button"
@@ -22,9 +23,12 @@ export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProp
       >
         <span className="text-[9px] leading-none">⎇</span>
       </RailMarker>
-      <div className="flex items-baseline gap-2">
-        <span className={`font-medium ${expanded ? 'text-ink' : 'italic text-dim'}`}>{group.label}</span>
-        <span className="text-[11px] text-faint">{group.toolCalls.length} calls</span>
+      <div className="min-w-0">
+        <div className="flex items-baseline gap-2">
+          <span className={`font-medium ${expanded ? 'text-ink' : 'italic text-dim'}`}>{group.label}</span>
+          <span className="text-[11px] text-faint">{group.toolCalls.length} calls</span>
+        </div>
+        {firstWhy && <div className="truncate text-[11.5px] leading-[1.4] text-faint">{firstWhy}</div>}
       </div>
     </button>
   )

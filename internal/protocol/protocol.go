@@ -84,11 +84,11 @@ const (
 	CmdSessionRestore   = "session.restore" // startup bootstrap: reopen last agent
 	CmdAgentOpen        = "agent.open"      // open an agent (+ optional session)
 	CmdAgentRename      = "agent.rename"
-	CmdAgentReset       = "agent.reset"    // new underlying pi session, same agent
-	CmdAgentList        = "agent.list"     // scan workspace agents + sessions
+	CmdAgentReset       = "agent.reset"      // new underlying pi session, same agent
+	CmdAgentList        = "agent.list"       // scan workspace agents + sessions
 	CmdAgentPromptGet   = "agent.prompt.get" // read an agent's custom system prompt
 	CmdAgentPromptSet   = "agent.prompt.set" // write (or clear) an agent's custom system prompt
-	CmdWorkspacePick    = "workspace.pick" // opens native dir picker
+	CmdWorkspacePick    = "workspace.pick"   // opens native dir picker
 	CmdWorkspaceSet     = "workspace.set"
 	CmdAgentStart       = "agent.start"
 	CmdAgentCancel      = "agent.cancel"
@@ -398,6 +398,7 @@ const (
 	ToolRunning         = "running"
 	ToolDone            = "done"
 	ToolError           = "error"
+	ToolDismissed       = "dismissed"
 	ToolPendingApproval = "pending_approval"
 )
 
@@ -420,16 +421,21 @@ func NeedApproval(tool string) bool {
 }
 
 type ToolCall struct {
-	ID         string `json:"id"`
-	Seq        int64  `json:"seq"`
-	Tool       string `json:"tool"`           // pi toolName: read, run, propose_edit, show_content, …
-	Label      string `json:"label"`          // display line, e.g. "Read App.tsx"
-	Path       string `json:"path,omitempty"` // primary file, if any
-	What       string `json:"what,omitempty"` // approval's action description, if any
-	Why        string `json:"why,omitempty"`  // rationale for the tool call, if provided
-	Status     string `json:"status"`
-	ApprovalID string `json:"approvalId,omitempty"`
-	GroupLabel string `json:"groupLabel,omitempty"` // agent-assigned label for tool call grouping
+	ID    string `json:"id"`
+	Seq   int64  `json:"seq"`
+	Tool  string `json:"tool"`           // pi toolName: read, run, propose_edit, show_content, …
+	Label string `json:"label"`          // display line, e.g. "Read App.tsx"
+	Path  string `json:"path,omitempty"` // primary file, if any
+	What  string `json:"what,omitempty"` // approval's action description, if any
+	// Why        string `json:"why,omitempty"`  // rationale for the tool call, if provided
+	Why        string   `json:"why,omitempty"`     // rationale for the tool call, if provided
+	Steps      []string `json:"steps,omitempty"`   // agent-written step breakdown (gated tools)
+	Command    string   `json:"command,omitempty"` // raw command line (run tool)
+	Diff       string   `json:"diff,omitempty"`    // unified diff text (pending propose_edit approval)
+	Output     string   `json:"output,omitempty"`  // final tool output (result text, capped)
+	Status     string   `json:"status"`
+	ApprovalID string   `json:"approvalId,omitempty"`
+	GroupLabel string   `json:"groupLabel,omitempty"` // agent-assigned label for tool call grouping
 }
 
 // Approval kinds.
@@ -446,10 +452,11 @@ type ApprovalRequest struct {
 	// for tool-gated approvals; the frontend uses it for exact matching.
 	ToolCallID string `json:"toolCallId,omitempty"`
 	// propose_edit:
-	Path string `json:"path,omitempty"`
-	What string `json:"what,omitempty"`
-	Why  string `json:"why,omitempty"`
-	Diff string `json:"diff,omitempty"` // unified diff text, rendered line-wise
+	Path  string   `json:"path,omitempty"`
+	What  string   `json:"what,omitempty"`
+	Why   string   `json:"why,omitempty"`
+	Diff  string   `json:"diff,omitempty"` // unified diff text, rendered line-wise
+	Steps []string `json:"steps,omitempty"`
 	// bash:
 	Command string `json:"command,omitempty"`
 }

@@ -138,6 +138,15 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 		if w, ok := m.Args["why"].(string); ok {
 			info.Why = w
 		}
+		if raw, ok := m.Args["steps"].([]any); ok {
+			steps := make([]string, 0, len(raw))
+			for _, item := range raw {
+				if s, ok := item.(string); ok && s != "" {
+					steps = append(steps, s)
+				}
+			}
+			info.Steps = steps
+		}
 		groupLabel := ""
 		if gl, ok := m.Args["groupLabel"].(string); ok {
 			groupLabel = gl
@@ -152,6 +161,8 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 			Path:       info.Path,
 			What:       info.What,
 			Why:        info.Why,
+			Steps:      info.Steps,
+			Command:    info.Command,
 			Status:     protocol.ToolRunning,
 			GroupLabel: groupLabel,
 		}
@@ -184,6 +195,11 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 			ToolCallID string `json:"toolCallId"`
 			ToolName   string `json:"toolName"`
 			IsError    bool   `json:"isError"`
+			Result     struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
 		}
 		if err := json.Unmarshal(ev.Raw, &m); err != nil || m.ToolCallID == "" {
 			return
@@ -192,10 +208,31 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 		if m.IsError {
 			status = protocol.ToolError
 		}
+		if e.state.dismissedToolCalls[m.ToolCallID] {
+			status = protocol.ToolDismissed
+		}
+		// Final tool output: join the result's text blocks, capped. This is the
+		// authoritative text for the finished call (the stream is ephemeral).
+		output := ""
+		{
+			var parts []string
+			for _, c := range m.Result.Content {
+				if c.Text != "" {
+					parts = append(parts, c.Text)
+				}
+			}
+			output = strings.Join(parts, "")
+		}
+		if output != "" {
+			output = capToolOutput(output)
+		}
 		if call := e.state.findToolCall(m.ToolCallID); call != nil {
 			// An approval may have superseded "running"; either way the
 			// tool has now finished.
 			call.Status = status
+			if output != "" {
+				call.Output = output
+			}
 		}
 		// A tool call that ended can no longer be approved. If its approval
 		// is still pending (abort/cancel raced the dialog), auto-dismiss it
@@ -395,6 +432,7 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		Path       string     `json:"path"`
 		What       string     `json:"what"`
 		Why        string     `json:"why"`
+		Steps      []string   `json:"steps"`
 		Edits      []editPair `json:"edits"`
 	}
 	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
@@ -422,6 +460,7 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		Path:       payload.Path,
 		What:       payload.What,
 		Why:        payload.Why,
+		Steps:      payload.Steps,
 		Diff:       diff,
 	}
 	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
@@ -429,10 +468,11 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 
 func (e *Engine) bridgeRunApproval(req extUIRequest) {
 	var payload struct {
-		ToolCallID string `json:"toolCallId"`
-		Command    string `json:"command"`
-		What       string `json:"what"`
-		Why        string `json:"why"`
+		ToolCallID string   `json:"toolCallId"`
+		Command    string   `json:"command"`
+		What       string   `json:"what"`
+		Why        string   `json:"why"`
+		Steps      []string `json:"steps"`
 	}
 	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
 		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
@@ -448,6 +488,7 @@ func (e *Engine) bridgeRunApproval(req extUIRequest) {
 		Command:    payload.Command,
 		What:       payload.What,
 		Why:        payload.Why,
+		Steps:      payload.Steps,
 	}
 	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
 }
@@ -464,6 +505,9 @@ func (e *Engine) registerApprovalLocked(approval protocol.ApprovalRequest, piReq
 			call.Status = protocol.ToolPendingApproval
 			call.ApprovalID = approval.ID
 			call.What = approval.What
+			call.Steps = approval.Steps
+			call.Diff = approval.Diff
+			call.Command = approval.Command
 		}
 	}
 	e.setStatus(protocol.StatusAwaitingApproval, "")
@@ -487,6 +531,18 @@ func (e *Engine) readWorkspaceFile(p string) string {
 // showContentMaxBytes caps file-mode renders (the panel displays the whole
 // document; the extension enforces the same limit).
 const showContentMaxBytes = 4 << 20
+
+// maxToolOutputBytes caps final tool output stored on the call (display and
+// snapshots stay bounded); an honest truncation note marks the cut.
+const maxToolOutputBytes = 32 * 1024
+
+// capToolOutput truncates a final tool output text, appending a note when cut.
+func capToolOutput(out string) string {
+	if len(out) <= maxToolOutputBytes {
+		return out
+	}
+	return out[:maxToolOutputBytes] + "\n… [output truncated]"
+}
 
 // promoteShowContent turns a completed show_content call into the panel's
 // content doc and persists it into the agent's content library. Actor-only.

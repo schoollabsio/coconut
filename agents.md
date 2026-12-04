@@ -119,8 +119,8 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 │   │   ├── yamlPatch.ts       # pure settings.yaml provider/model rewrite (tested)
 │   │   ├── components/        # Chat, ContentPanel, Header, SettingsModal, AdvancedPanel
 │   │   │   ├── chat/          # ChatList, ChatForm, rail rows, chatUtils
-│   │   │   ├── content/       # ApprovalView, ToolCallView, ContentPicker,
-│   │   │   │                  # DiffView, HtmlPreview, panelHeader…
+│   │   │   ├── content/       # ToolCallView, ContentPicker, DiffView, HtmlPreview,
+│   │   │   │                  # EmptyPanel, panelHeader…
 │   │   │   ├── provider/      # the ProviderPanel split (select, credentials,
 │   │   │   │                  # model select, login flow, apply)
 │   │   │   └── AgentPicker/   # agent/session browser (+ SystemPromptSection)
@@ -204,9 +204,9 @@ modal. `COCONUT_CONFIG_DIR` overrides the config location.
    `protocol.ApprovalKind*`.
 3. In `internal/protocol/protocol.go`: add the kind constant and the
    relevant `ApprovalRequest` fields (mirrored in `frontend/src/protocol.ts`).
-4. In `frontend/src/components/content/ApprovalView.tsx`: render the new kind's
-   body — What/Why and the Approve/Dismiss row are shared, so usually only a
-   body component is needed.
+4. In `frontend/src/components/chat/ApprovalCardRow.tsx`: render the new kind's
+   card body — What/Why, the steps breakdown, and the Approve/Dismiss row are
+   shared, so usually only the command/path/diff slot is kind-specific.
 
 ### Add a frontend command
 1. Add `CmdXxx = "xxx"` in `internal/protocol/protocol.go` AND the matching
@@ -314,8 +314,11 @@ All messages share the base envelope: `{type, id?, payload, correlationId?, erro
 ### Approval kinds
 | Kind | Fields |
 |---|---|
-| `propose_edit` | `path`, `what`, `why`, `diff` |
-| `bash` | `command` |
+| `propose_edit` | `path`, `what`, `why`, `steps`, `diff` |
+| `bash` | `command`, `what`, `why`, `steps` |
+
+Approvals are chat-first: the panel shows a tool call's detail (and pinned
+diffs), never an approval. The approval card lives in the chat timeline.
 
 ### Approval decisions
 `allow` (approve) or `dismiss` (skip — the agent is told in chat, not retried automatically).
@@ -518,12 +521,10 @@ effects. Cleanup must fully undo setup; setup must be safe to run twice.
   busy hint), `ChatForm` (the input), the row components, and `chatUtils`
   (`buildRailRows`, `isNearBottom`, thinking-duration formatting).
 - **ContentPanel.tsx** — the panel's precedence and header line only: which view
-  wins (approval > tool call > pinned/latest content > empty, via
-  `resolvePanelView`) and the dot/file/status it prints (`panelHeader`). Every
-  view lives in `content/`: `ApprovalView` (What/Why + diff or command +
-  Approve/Dismiss, one body per approval kind), `ToolCallView`, `HtmlPreview`,
-  `EmptyPanel`, `PendingChip`, `ContentPicker` (the library dropdown), `DiffView`,
-  and the shared `Field`/`Prose`/`Meta` blocks in `fields.tsx`.
+  wins (focused tool > pinned diff > pinned/latest content > empty, via
+  `resolvePanelView`; approvals are chat-only and never occupy the panel) and the dot/file/status it prints
+  (`panelHeader`). Every view lives in `content/`: `ToolCallView` (what/why/steps/command), `HtmlPreview`,
+  `EmptyPanel`, `ContentPicker` (the library dropdown), `DiffView`, and the shared `Field`/`Prose`/`Meta` blocks in `fields.tsx`.
 - **SettingsModal.tsx** — sidebar shell: **Provider** (default) and
   **Advanced** panes; defaults back to Provider on each open.
 - **provider/** — the structured provider UI, split out of the old single

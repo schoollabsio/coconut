@@ -46,6 +46,7 @@ type domainState struct {
 	toolArgs          map[string]toolStartInfo // toolCallId → args snapshot
 	pendingByID       map[string]pendingApproval
 	restoredToolCalls []restoredToolCall
+	dismissedToolCalls map[string]bool // toolCallId → user dismissed the approval
 }
 
 type toolStartInfo struct {
@@ -54,6 +55,7 @@ type toolStartInfo struct {
 	Command    string
 	What       string // tool call's action description, if provided
 	Why        string // tool call's rationale, if provided
+	Steps      []string // agent-written step-by-step breakdown (gated tools)
 	Content    string // show_content composed-document payload
 	File       string // show_content render-an-existing-file payload
 	Format     string // show_content display format: "markdown" (default) | "html"
@@ -78,6 +80,7 @@ func newDomainState() *domainState {
 		agentStatus: protocol.StatusIdle,
 		toolArgs:    map[string]toolStartInfo{},
 		pendingByID: map[string]pendingApproval{},
+		dismissedToolCalls: map[string]bool{},
 	}
 }
 
@@ -94,6 +97,7 @@ func (s *domainState) resetAgent() {
 	s.toolArgs = map[string]toolStartInfo{}
 	s.pendingByID = map[string]pendingApproval{}
 	s.restoredToolCalls = nil
+	s.dismissedToolCalls = map[string]bool{}
 	s.timelineSeq = 0
 	s.thinkText = ""
 	s.thinkStart = time.Time{}

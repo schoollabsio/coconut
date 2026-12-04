@@ -466,7 +466,7 @@ describe('UIStore auth login flow', () => {
 describe('content pin + library', () => {
   const doc = { path: 'a.md', content: '# A', updatedAt: 1 }
 
-  it('pins content on pinContent and clears on approval/tool focus', () => {
+  it('pins content on pinContent and keeps it across focus moves', () => {
     const s = new UIStore()
     s.applyBackendMessage(snap(1))
     s.pinContent()
@@ -474,37 +474,37 @@ describe('content pin + library', () => {
     expect(s.state.focusedApprovalId).toBeNull()
 
     s.focusApproval('ap-1')
-    expect(s.state.contentPinned).toBe(false)
+    expect(s.state.contentPinned).toBe(true)
 
     s.pinContent()
     s.focusToolCall('tc-1')
-    expect(s.state.contentPinned).toBe(false)
+    expect(s.state.contentPinned).toBe(true)
   })
 
-  it('a new approval clears the pin (attention magnet)', () => {
+  it('a new approval does not clear the pin (approvals are chat-only)', () => {
     const s = new UIStore()
     s.applyBackendMessage(snap(1))
     s.pinContent()
     s.applyBackendMessage(ev(2, Ev.ApprovalRequested, { id: 'ap-1', kind: 'bash', title: 't', command: 'make x' }))
-    expect(s.state.contentPinned).toBe(false)
+    expect(s.state.contentPinned).toBe(true)
     expect(s.state.focusedApprovalId).toBe('ap-1')
   })
 
-  it('content.updated pins only when no approval is pending; null clears', () => {
+  it('content.updated pins whenever there is a document; null clears', () => {
     const s = new UIStore()
     s.applyBackendMessage(snap(1))
 
-    // No pending approvals: fresh agent output pins (shows itself).
+    // Fresh agent output pins (shows itself).
     s.applyBackendMessage(ev(2, Ev.ContentUpdated, doc))
     expect(s.state.contentPinned).toBe(true)
     expect(s.state.content?.path).toBe('a.md')
 
-    // Approval arrives → pin cleared; panel shows the approval.
+    // An approval in flight does NOT unpin — the pin survives (chat-only approvals).
     s.applyBackendMessage(ev(3, Ev.ApprovalRequested, { id: 'ap-1', kind: 'bash', title: 't', command: 'ls' }))
-    expect(s.state.contentPinned).toBe(false)
+    expect(s.state.contentPinned).toBe(true)
 
-    // User browses the library mid-approval → pins. New content must not
-    // steal that browsing state, but the doc still updates.
+    // User browses the library mid-approval → pins. New content still pins,
+    // but the doc still updates.
     s.pinContent()
     s.applyBackendMessage(ev(4, Ev.ContentUpdated, { ...doc, path: 'b.md' }))
     expect(s.state.contentPinned).toBe(true)
@@ -527,15 +527,68 @@ describe('content pin + library', () => {
     expect(s.state.contentLibrary).toHaveLength(0)
   })
 
-  it('agent reset clears the pin and content but keeps the library', () => {
+  it('agent reset clears the pin, the diff pin and content but keeps the library', () => {
     const s = new UIStore()
     s.applyBackendMessage(snap(1))
     s.applyBackendMessage(ev(2, Ev.ContentLibraryChanged, { entries: [{ name: 'x.md', format: 'markdown', sizeBytes: 1, updatedAt: 1 }] }))
     s.pinContent()
+    s.pinDiff({ title: 'Edit cli.ts', path: 'src/cli.ts', diff: '@@' })
     s.applyBackendMessage(ev(3, Ev.AgentReset))
     expect(s.state.contentPinned).toBe(false)
     expect(s.state.content).toBeNull()
     expect(s.state.contentLibrary).toHaveLength(1)
+    expect(s.state.diffPin).toBeNull()
+  })
+})
+
+describe('diff pin', () => {
+  const pin = { title: 'Edit cli.ts', path: 'src/cli.ts', diff: '@@ mock @@' }
+
+  it('pinDiff sets the pin, clears a tool focus and keeps a content pin', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.focusToolCall('tc-1')
+    s.pinContent()
+    s.pinDiff(pin)
+    expect(s.state.diffPin).toEqual(pin)
+    expect(s.state.focusedToolCallId).toBeNull()
+    expect(s.state.contentPinned).toBe(true)
+  })
+
+  it('pinDiff keeps an active approval focus (the ⌘⏎ target is untouched)', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.AgentToolStarted, { id: 'c1', tool: 'propose_edit', label: 'Edit cli.ts', status: 'running' }))
+    s.applyBackendMessage(ev(3, Ev.ApprovalRequested, { id: 'ap-1', kind: 'propose_edit', title: 'Edit cli.ts', path: 'cli.ts', what: 'w', why: 'y' }))
+    expect(s.state.focusedApprovalId).toBe('ap-1')
+    s.pinDiff(pin)
+    expect(s.state.focusedApprovalId).toBe('ap-1')
+    expect(s.state.diffPin).toEqual(pin)
+  })
+
+  it('unfocusToolCall leaves an approval focus intact', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.focusApproval('ap-1')
+    s.unfocusToolCall()
+    expect(s.state.focusedApprovalId).toBe('ap-1')
+  })
+
+  it('clearDiffPin drops the pin and keeps the approval focus', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.focusApproval('ap-1')
+    s.pinDiff(pin)
+    s.clearDiffPin()
+    expect(s.state.diffPin).toBeNull()
+    expect(s.state.focusedApprovalId).toBe('ap-1')
+  })
+
+  it('pinDiff on an empty document still pins the diff (panel shows the diff)', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.pinDiff(pin)
+    expect(s.state.diffPin).toEqual(pin)
   })
 })
 

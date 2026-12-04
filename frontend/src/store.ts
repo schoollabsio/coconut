@@ -19,10 +19,11 @@ import type {
 } from './protocol'
 import type { EventCtx } from './storeEvents'
 import { EVENT_HANDLERS } from './storeEvents'
-import type { Notification, UIState } from './storeState'
+import type { DiffPin, Notification, UIState } from './storeState'
 import { initialState } from './storeState'
 import { snapshotPatch } from './storeSnapshot'
 import { applyStreamPayload } from './storeStreams'
+import { addGroupKey, removeGroupKey, toggleGroupKey } from './groupState'
 import type { ApprovalDecision } from './approvalActions'
 import {
   disableClocks as disableAutoClocks,
@@ -35,7 +36,7 @@ import {
 
 // The state shape lives in storeState.ts; re-exported so existing call sites
 // keep importing these types from './store'.
-export type { AuthLoginFlow, AuthState, Notification, UIState } from './storeState'
+export type { AuthLoginFlow, AuthState, DiffPin, Notification, UIState } from './storeState'
 
 type Listener = () => void
 
@@ -113,17 +114,40 @@ export class UIStore implements EventCtx {
     this.set({ settingsOpen: open })
   }
   focusApproval(id: string | null) {
-    this.set({ focusedApprovalId: id, focusedToolCallId: null, contentPinned: false })
+    // Content pin + diff pin survive: approval focus is chat-only (⌘⏎ + ring).
+    this.set({ focusedApprovalId: id, focusedToolCallId: null })
   }
 
   focusToolCall(id: string | null) {
-    this.set({ focusedToolCallId: id, focusedApprovalId: null, contentPinned: false })
+    // Content pin + diff pin survive: the tool view wins precedence but must
+    // not destroy the other pins.
+    this.set({ focusedToolCallId: id, focusedApprovalId: null })
   }
 
   /** Pin the panel to a content-library entry (user-driven). The entry's
    *  document arrives via content.updated after the content.select command. */
   pinContent() {
-    this.set({ contentPinned: true, focusedApprovalId: null, focusedToolCallId: null })
+    this.set({ contentPinned: true, focusedApprovalId: null, focusedToolCallId: null, diffPin: null })
+  }
+
+  /** Pin the panel to a diff view (from a "view diff ⤢" link). Deliberate,
+   *  user-driven: wins over a transient tool-call focus (cleared here) but not
+   *  over approval focus (⌘⏎ target). The pin survives resync; the ✕ in the
+   *  panel header is the way out. */
+  pinDiff(pin: DiffPin) {
+    this.set({ diffPin: pin, focusedToolCallId: null })
+  }
+
+  /** Clear the pinned diff view (✕ in the panel header). Does NOT touch tool
+   *  focus — the ✕ caller decides whether to also un-highlight the chat row. */
+  clearDiffPin() {
+    this.set({ diffPin: null })
+  }
+
+  /** Remove the chat-row highlight for a tool call (✕ in the panel header).
+   *  Keeps approval focus (⌘⏎ target) intact. */
+  unfocusToolCall() {
+    this.set({ focusedToolCallId: null })
   }
 
   // ------------------------------------------------------------------
@@ -144,12 +168,7 @@ export class UIStore implements EventCtx {
 
   /** Begin tracking a login flow (from the auth.login response). */
   beginAuthLogin(payload: AuthLoginStartPayload & { loginId: string }) {
-    this.set({
-      auth: {
-        ...this.state.auth,
-        login: { loginId: payload.loginId, provider: payload.provider, steps: [], prompt: null, result: null },
-      },
-    })
+    this.set({ auth: { ...this.state.auth, login: { loginId: payload.loginId, provider: payload.provider, steps: [], prompt: null, result: null } } })
   }
 
   /** Drop a finished flow (user closed the panel after the outcome). */
@@ -165,22 +184,15 @@ export class UIStore implements EventCtx {
   // ------------------------------------------------------------------
 
   toggleGroup(key: string) {
-    const next = new Set(this.state.expandedGroups)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    this.set({ expandedGroups: next })
+    this.set({ expandedGroups: toggleGroupKey(this.state.expandedGroups, key) })
   }
   collapseGroup(key: string) {
     if (!this.state.expandedGroups.has(key)) return
-    const next = new Set(this.state.expandedGroups)
-    next.delete(key)
-    this.set({ expandedGroups: next })
+    this.set({ expandedGroups: removeGroupKey(this.state.expandedGroups, key) })
   }
   expandGroup(key: string) {
     if (this.state.expandedGroups.has(key)) return
-    const next = new Set(this.state.expandedGroups)
-    next.add(key)
-    this.set({ expandedGroups: next })
+    this.set({ expandedGroups: addGroupKey(this.state.expandedGroups, key) })
   }
 
   // ------------------------------------------------------------------

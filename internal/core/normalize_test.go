@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jschool/coconut/internal/piadapter"
@@ -386,5 +387,67 @@ func TestNormalizeToolCallGroupLabel(t *testing.T) {
 	}
 	if call.Status != protocol.ToolDone {
 		t.Errorf("Status = %q, want %s", call.Status, protocol.ToolDone)
+	}
+}
+
+// tool_execution_end carries the final result text — the backend stamps it
+// on the call so it can be snapshotted and rendered (the live stream is
+// ephemeral, the final text is authoritative).
+func TestToolEndStoresOutput(t *testing.T) {
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	feedNorm(engine, "tool_execution_start", `{"toolCallId":"tc-1","toolName":"run","args":{"command":"ls"}}`)
+	feedNorm(engine, "tool_execution_end", `{"toolCallId":"tc-1","toolName":"run","isError":false,"result":{"content":[{"type":"text","text":"file1\nfile2\n"}]}}`)
+
+	call := engine.state.toolCalls[0]
+	if call.Output != "file1\nfile2\n" {
+		t.Fatalf("Output = %q, want joined result text", call.Output)
+	}
+	if call.Status != protocol.ToolDone {
+		t.Errorf("Status = %q, want %s", call.Status, protocol.ToolDone)
+	}
+}
+
+// Multiple text blocks join, and oversized output is capped with an honest
+// truncation note.
+func TestToolEndOutputBlocksAndCap(t *testing.T) {
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	feedNorm(engine, "tool_execution_start", `{"toolCallId":"tc-2","toolName":"run","args":{"command":"cat"}}`)
+
+	// Two text blocks joined.
+	feedNorm(engine, "tool_execution_end", `{"toolCallId":"tc-2","toolName":"run","isError":false,"result":{"content":[{"type":"text","text":"a\n"},{"type":"text","text":"b\n"}]}}`)
+	if got := engine.state.toolCalls[0].Output; got != "a\nb\n" {
+		t.Fatalf("Output = %q, want joined text blocks", got)
+	}
+
+	// Oversized: 40 KiB of text gets capped to 32 KiB + the truncation note.
+	big := strings.Repeat("x", 40*1024)
+	m := map[string]any{
+		"toolCallId": "tc-3",
+		"toolName":   "run",
+		"isError":    false,
+		"result":     map[string]any{"content": []map[string]any{{"type": "text", "text": big}}},
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedNorm(engine, "tool_execution_start", `{"toolCallId":"tc-3","toolName":"run","args":{"command":"cat"}}`)
+	feedNorm(engine, "tool_execution_end", string(raw))
+	out := engine.state.toolCalls[1].Output
+	if len(out) > maxToolOutputBytes+len("\n… [output truncated]") {
+		t.Fatalf("Output length = %d, want capped", len(out))
+	}
+	if !strings.HasSuffix(out, "… [output truncated]") {
+		t.Fatalf("Output should carry the truncation note, got tail %q", out[len(out)-40:])
 	}
 }

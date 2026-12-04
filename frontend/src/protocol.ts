@@ -169,7 +169,7 @@ export interface ChatMessage {
   thinkingMs?: number
 }
 
-export type ToolCallStatus = 'running' | 'done' | 'error' | 'pending_approval'
+export type ToolCallStatus = 'running' | 'done' | 'error' | 'pending_approval' | 'dismissed'
 
 export interface ToolCall {
   id: string
@@ -179,6 +179,10 @@ export interface ToolCall {
   path?: string
   what?: string
   why?: string
+  steps?: string[]
+  command?: string
+  diff?: string
+  output?: string
   status: ToolCallStatus
   approvalId?: string
   groupLabel?: string // agent-assigned label for tool call grouping
@@ -193,6 +197,7 @@ export interface ApprovalRequest {
   path?: string
   what?: string
   why?: string
+  steps?: string[]
   diff?: string
   command?: string
 }

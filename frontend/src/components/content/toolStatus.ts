@@ -6,6 +6,7 @@ export function toolStatusDotClass(call: ToolCall): string {
     case 'running':
       return 'bg-accent animate-pulse'
     case 'error':
+    case 'dismissed':
       return 'bg-danger'
     case 'done':
       return 'bg-ok'

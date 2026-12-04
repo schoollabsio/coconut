@@ -19,6 +19,16 @@ import type {
 } from './protocol'
 import type { Deadline } from './autoApprove'
 
+/** A pinned diff view in the content panel. Local UI state — set by the user
+ *  via a "view diff ⤢" link, copied at pin time (survives resync), cleared
+ *  only by the ✕ in the panel header, a new agent/session reset, or the view
+ *  being replaced. */
+export interface DiffPin {
+  title: string
+  path: string
+  diff: string
+}
+
 export interface Notification {
   id: number
   level: 'info' | 'warning' | 'error'
@@ -86,6 +96,8 @@ export interface UIState {
   /** User explicitly pinned the panel to a library entry: content beats the
    *  pending-approval fallback until focus moves or a new approval lands. */
   contentPinned: boolean
+  /** User-pinned diff view (from a view-diff link). Local, not synced. */
+  diffPin: DiffPin | null
   /** Raw settings.yaml text; edited in the settings modal. */
   settingsYaml: string | null
   settingsOpen: boolean
@@ -117,6 +129,7 @@ export const initialState: UIState = {
   focusedApprovalId: null,
   focusedToolCallId: null,
   contentPinned: false,
+  diffPin: null,
   settingsYaml: null,
   settingsOpen: false,
   agentPickerOpen: false,

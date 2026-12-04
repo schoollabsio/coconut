@@ -49,6 +49,9 @@ function CallRow({ call, railKey, lane, ctx }: { call: ToolCall; railKey: string
         what={approval.what || approval.title}
         why={approval.why}
         command={approval.command}
+        steps={approval.steps}
+        path={approval.path}
+        diff={approval.diff}
         focused={ctx.focusedApprovalId === approval.id}
         client={ctx.client}
       />

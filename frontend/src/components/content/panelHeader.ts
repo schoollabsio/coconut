@@ -23,20 +23,20 @@ export function panelHeader(view: PanelView, docPath: string | null): PanelHeade
     statusClass: 'text-faint',
   }
   switch (view.kind) {
-    case 'approval':
-      return {
-        ...base,
-        dot: 'bg-warn animate-pulse',
-        fileLabel: view.approval.path ?? (view.approval.kind === 'bash' ? 'shell' : base.fileLabel),
-        statusText: 'pending approval',
-        statusClass: 'text-warn',
-      }
     case 'tool':
       return {
         ...base,
         dot: toolStatusDotClass(view.call),
         fileLabel: view.call.path ?? view.call.label,
         statusText: 'tool call',
+        statusClass: 'text-info',
+      }
+    case 'diff':
+      return {
+        ...base,
+        dot: 'bg-info',
+        fileLabel: `Diff · ${view.pin.path || view.pin.title}`,
+        statusText: 'diff',
         statusClass: 'text-info',
       }
     case 'content':

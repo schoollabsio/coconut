@@ -13,7 +13,8 @@
  *
  * Approval wire contract (parsed by the Go backend — do not change lightly):
  *   - title:   "coconut://propose_edit" | "coconut://run"
- *   - message: stringified JSON including the pi toolCallId
+ *   - message: stringified JSON including the pi toolCallId and a step-by-step
+ *              `steps` breakdown of what the gated tool is doing (gated tools only)
  *   - reply:   extension_ui_response with { confirmed: true } approves;
  *              { confirmed: false } or { cancelled: true } dismisses/blocks.
  *
@@ -70,6 +71,10 @@ const ProposeEditParamsSchema = Type.Object({
 	}),
 	what: Type.String({ description: "Short summary of what the change does (shown to the user)." }),
 	why: Type.String({ description: "Rationale for the change (shown to the user)." }),
+	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this proposal does (shown to the user in the approval card)." }), {
+		minItems: 1,
+		description: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Read App.tsx\", \"Update the handler\", \"Verify the build\". Shown to the user in the approval card.",
+	}),
 	groupLabel: Type.String({
 		description: "Short label to group this call with related calls; defaults to _default if omitted.",
 	}),
@@ -134,6 +139,10 @@ const RunParamsSchema = Type.Object({
 	}),
 	why: Type.String({
 		description: "Rationale for why this command is needed (shown to the user for approval).",
+	}),
+	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this command is doing (shown to the user in the approval card)." }), {
+		minItems: 1,
+		description: "Step-by-step breakdown of what this command is doing — one short string per step, e.g. \"Check the deps\", \"Run the tests\". Shown to the user in the approval card.",
 	}),
 	groupLabel: Type.String({
 		description: "Short label to group this call with related calls; defaults to _default if omitted.",
@@ -435,7 +444,7 @@ export default function (pi: ExtensionAPI) {
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const path = cleanPath(params.path);
 			const absPath = toAbsolute(ctx.cwd, path);
-			const { what, why, edits } = params;
+			const { what, why, steps, edits } = params;
 
 			// Queue the entire read → confirm → apply → write window on the target
 			// path so parallel tool calls cannot interleave mutations of one file.
@@ -483,7 +492,7 @@ export default function (pi: ExtensionAPI) {
 				// the request stays open until the user decides.
 				const approved = await ctx.ui.confirm(
 					"coconut://propose_edit",
-					JSON.stringify({ toolCallId, path, what, why, edits }),
+					JSON.stringify({ toolCallId, path, what, why, steps, edits }),
 				);
 
 				if (!approved) {
@@ -586,13 +595,13 @@ export default function (pi: ExtensionAPI) {
 			return input;
 		},
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
-			const { command, what, why, timeoutSeconds, background } = params;
+			const { command, what, why, steps, timeoutSeconds, background } = params;
 
 			if (!isWhitelistedCommand(command, bashWhitelist)) {
 				// Wire contract with the Go backend (see file header). No timeout.
 				const approved = await ctx.ui.confirm(
 					"coconut://run",
-					JSON.stringify({ toolCallId, command, what, why }),
+					JSON.stringify({ toolCallId, command, what, why, steps }),
 				);
 				if (!approved) {
 					return {

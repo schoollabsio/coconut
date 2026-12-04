@@ -99,15 +99,14 @@ export const APPROVAL_EVENT_HANDLERS: Record<string, EventHandler> = {
         : c,
     )
     const pendingApprovals = [...ctx.state.pendingApprovals, req]
-    // Auto-focus the new approval unless the current focus is still a live
-    // pending approval (a dangling id must not block focus).
+    // Chat attention: the card focuses (chat ring + ⌘⏎ target). The panel is
+    // untouched — a new approval must not steal or clear anything there.
     const cur = ctx.state.focusedApprovalId
     const keepFocus = cur !== null && pendingApprovals.some((a) => a.id === cur)
     ctx.set({
       pendingApprovals,
       focusedApprovalId: keepFocus ? cur : req.id,
       focusedToolCallId: null,
-      contentPinned: false, // a new approval is an attention magnet
       agent: { ...ctx.state.agent, status: 'awaiting_tool_approval', toolCalls },
     })
     ctx.syncClocks()

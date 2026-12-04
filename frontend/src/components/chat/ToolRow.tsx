@@ -15,6 +15,9 @@ type ToolRowProps = {
 export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowProps) {
   const displayText = call.what || call.label
   const pending = call.status === 'pending_approval'
+  // The hover-revealed view-diff link only makes sense for file edits that
+  // carry a diff — bash calls have nothing to pin.
+  const showDiffLink = !pending && call.tool === 'propose_edit' && !!call.diff
 
   const onClick = () => {
     if (pending) {
@@ -23,12 +26,24 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
     }
     store.focusToolCall(call.id)
   }
-
+  const viewDiff = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!call.diff) return
+    const base = call.path ? call.path.split('/').pop() : undefined
+    store.pinDiff({ title: base ? `Edit ${base}` : 'Diff', path: call.path ?? '', diff: call.diff })
+  }
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
       title={call.why || undefined}
       className={rowClassName(lane, pending, focused)}
     >
@@ -37,13 +52,16 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
         railKey={railKey}
         spanClassName={`relative z-10 h-[10px] w-[10px] rounded-full ${markerClass(call.status)}`}
       />
-      <span className="ml-1.5 min-w-0 flex-1 truncate">{displayText}</span>
-      {!pending && (
-        <span className={`ml-auto shrink-0 text-[11px] text-faint transition-opacity ${focused ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
-          ⤢ detail
-        </span>
-      )}
-    </button>
+      <span className="ml-1.5 min-w-0 flex-1">
+        <span className="block truncate">{displayText}</span>
+        {call.why && <span className="block truncate text-[12px] leading-[1.4] text-faint">{call.why}</span>}
+        {showDiffLink && (
+          <button type="button" onClick={viewDiff} className="hover-line">
+            view diff ⤢
+          </button>
+        )}
+      </span>
+    </div>
   )
 }, (prev, next) => prev.call === next.call && prev.lane === next.lane && prev.focused === next.focused)
 
@@ -56,12 +74,12 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
 function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
   const indent = lane === 'child' ? 'flex pb-[14px]' : 'flex pb-[22px]'
   const tone = pending ? 'text-warn' : focused ? 'text-ink' : 'text-dim hover:text-mute'
-  return `${indent} group w-full items-start rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
+  return `${indent} group toolrow-group w-full items-start rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
 }
 
-/** The rail dot: error is red, running pulses, anything else is the idle outline. */
+/** The rail dot: error and dismissed are red, running pulses, anything else is the idle outline. */
 function markerClass(status: ToolCallStatus): string {
-  if (status === 'error') return 'bg-danger'
+  if (status === 'error' || status === 'dismissed') return 'bg-danger'
   if (status === 'running') return 'bg-ok animate-pulse'
   return 'bg-dim border-info'
 }

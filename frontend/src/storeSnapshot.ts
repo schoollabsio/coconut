@@ -31,6 +31,8 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     contentLibrary: s.contentLibrary ?? [],
     // A pin survives resync only while its document is still there.
     contentPinned: prev.contentPinned && s.content != null,
+    // A diff pin survives resync: it is local UI state, not backend truth.
+    diffPin: prev.diffPin,
     pendingApprovals: [...s.pendingApprovals],
     focusedApprovalId,
     focusedToolCallId: reconcileToolFocus(focusedApprovalId, prev, s),

@@ -203,9 +203,12 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 		path           string
 		what           string
 		why            string
+		steps          []string
 		groupLabel     string
+		command        string
 		status         string
 		messageOrdinal int
+		output         string
 	}
 
 	calls := map[string]*tcEntry{}
@@ -220,11 +223,16 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 	toolCallCounter := 0
 	for scanner.Scan() {
 		var line struct {
-			Type       string          `json:"type"`
-			ToolCallID string          `json:"toolCallId"`
-			ToolName   string          `json:"toolName"`
-			Args       map[string]any  `json:"args"`
-			IsError    bool            `json:"isError"`
+			Type       string         `json:"type"`
+			ToolCallID string         `json:"toolCallId"`
+			ToolName   string         `json:"toolName"`
+			Args       map[string]any `json:"args"`
+			IsError    bool           `json:"isError"`
+			Result     struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
 			Title      string          `json:"title"`
 			MessageRaw json.RawMessage `json:"message"`
 		}
@@ -246,6 +254,8 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 			entry.path = info.Path
 			entry.what = info.What
 			entry.why = info.Why
+			entry.steps = info.Steps
+			entry.command = info.Command
 			entry.groupLabel = info.GroupLabel
 			if currentOrdinal > 0 {
 				entry.messageOrdinal = currentOrdinal
@@ -270,6 +280,16 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 					e.restoreContentFromArgs(lastShowContentArgs)
 				}
 			}
+			// Stamp the final output (authoritative text from the result).
+			var parts []string
+			for _, c := range line.Result.Content {
+				if c.Text != "" {
+					parts = append(parts, c.Text)
+				}
+			}
+			if output := strings.Join(parts, ""); output != "" {
+				entry.output = capToolOutput(output)
+			}
 
 		case "extension_ui_request":
 			// Approval requests carry the final what/why for the tool call.
@@ -279,9 +299,10 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 				continue
 			}
 			var msgData struct {
-				ToolCallID string `json:"toolCallId"`
-				What       string `json:"what"`
-				Why        string `json:"why"`
+				ToolCallID string   `json:"toolCallId"`
+				What       string   `json:"what"`
+				Why        string   `json:"why"`
+				Steps      []string `json:"steps"`
 			}
 			if err := json.Unmarshal(line.MessageRaw, &msgData); err != nil {
 				continue
@@ -289,6 +310,7 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 			if entry, ok := calls[msgData.ToolCallID]; ok {
 				entry.what = msgData.What
 				entry.why = msgData.Why
+				entry.steps = msgData.Steps
 			}
 
 		case "message":
@@ -296,8 +318,10 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 			// calls are embedded as toolCall content blocks within
 			// assistant messages (not separate RPC events).
 			var msg struct {
-				Role    string `json:"role"`
-				Content []struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"toolCallId"`
+				IsError    bool   `json:"isError"`
+				Content    []struct {
 					Type      string         `json:"type"`
 					Name      string         `json:"name"`
 					ID        string         `json:"id"`
@@ -306,6 +330,29 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 				} `json:"content"`
 			}
 			if err := json.Unmarshal(line.MessageRaw, &msg); err != nil {
+				continue
+			}
+			// v3 tool results live in role:"toolResult" messages carrying the
+			// output text + isError; stamp the matching call from them.
+			if msg.Role == "toolResult" {
+				entry, ok := calls[msg.ToolCallID]
+				if !ok {
+					continue
+				}
+				var parts []string
+				for _, block := range msg.Content {
+					if block.Type == "text" && block.Text != "" {
+						parts = append(parts, block.Text)
+					}
+				}
+				if output := strings.Join(parts, ""); output != "" {
+					entry.output = capToolOutput(output)
+				}
+				if msg.IsError {
+					entry.status = protocol.ToolError
+				} else {
+					entry.status = protocol.ToolDone
+				}
 				continue
 			}
 			if msg.Role != "assistant" {
@@ -346,6 +393,8 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 				entry.path = info.Path
 				entry.what = info.What
 				entry.why = info.Why
+				entry.steps = info.Steps
+				entry.command = info.Command
 				entry.groupLabel = info.GroupLabel
 				entry.messageOrdinal = currentOrdinal
 				if block.Name == "show_content" && block.Arguments != nil {
@@ -367,6 +416,9 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 				Path:       entry.path,
 				What:       entry.what,
 				Why:        entry.why,
+				Steps:      entry.steps,
+				Command:    entry.command,
+				Output:     entry.output,
 				Status:     entry.status,
 				GroupLabel: entry.groupLabel,
 			},
@@ -399,6 +451,15 @@ func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 		info.What = v
 	}
 	if v, ok := args["why"].(string); ok {
+		if raw, ok := args["steps"].([]any); ok {
+			steps := make([]string, 0, len(raw))
+			for _, item := range raw {
+				if s, ok := item.(string); ok && s != "" {
+					steps = append(steps, s)
+				}
+			}
+			info.Steps = steps
+		}
 		info.Why = v
 	}
 	if v, ok := args["groupLabel"].(string); ok {
