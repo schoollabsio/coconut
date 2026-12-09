@@ -1,5 +1,5 @@
 /**
- * The store's state shape (PLAN.md §7.3): types + initial value, no behavior.
+ * The store's state shape (docs/plans/PLAN.md §7.3): types + initial value, no behavior.
  * store.ts re-exports these so existing call sites keep importing them from
  * './store'; the handler/helper modules import them from here.
  */

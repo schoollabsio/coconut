@@ -1,6 +1,6 @@
 // Package core is the authoritative backend: single-writer actor,
 // sequencer, snapshot engine, command router, and pi event normalizer.
-// See PLAN.md §3.2 and §8.
+// See docs/plans/PLAN.md §3.2 and §8.
 package core
 
 import (
@@ -41,7 +41,7 @@ type EngineConfig struct {
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
-// actor goroutine (PLAN.md §8.1); public methods are safe from anywhere.
+// actor goroutine (docs/plans/PLAN.md §8.1); public methods are safe from anywhere.
 type Engine struct {
 	cfg EngineConfig
 
@@ -75,7 +75,7 @@ type Engine struct {
 	helperContCounter int64
 	helperConts       map[int64]func(resp pilogin.Response, err error)
 
-	// stream coalescing (PLAN.md §10.1)
+	// stream coalescing (docs/plans/PLAN.md §10.1)
 	pendingStreams map[string]any
 	flushDue       bool
 }
@@ -290,7 +290,7 @@ func (e *Engine) emitEvent(name string, payload any, correlationID string) {
 }
 
 // emitStream coalesces a high-frequency stream payload (latest wins per
-// stream name) and schedules a flush within ~12ms (PLAN.md §10.1).
+// stream name) and schedules a flush within ~12ms (docs/plans/PLAN.md §10.1).
 func (e *Engine) emitStream(name string, payload any) {
 	e.pendingStreams[name] = payload
 	if !e.flushDue {

@@ -27,7 +27,7 @@ Architecture:
   settings modal (structured **Provider** panel + raw YAML **Advanced**
   pane).
 
-Read `PLAN.md` (the full technical spec) and `README.md` first.
+Read `docs/plans/PLAN.md` (the full technical spec) and `README.md` first.
 
 ---
 
@@ -95,7 +95,8 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 ```
 .
 ├── app.go, main.go            # Wails app bindings (Command / RequestSnapshot / emit)
-├── PLAN.md                    # Technical specification (read this)
+├── docs/plans/PLAN.md         # Technical specification (read this)
+├── docs/mockups/             # Design mockups
 ├── AGENTS.md                  # This file
 ├── README.md                  # Project overview + dev/packaging instructions
 ├── frontend/                  # React + TypeScript + Vite + Tailwind

@@ -1,5 +1,5 @@
 /**
- * Backend event → store-state dispatch (PLAN.md §8).
+ * Backend event → store-state dispatch (docs/plans/PLAN.md §8).
  *
  * `UIStore.applyEvent` keeps sequencing (drop duplicates, resync on a seq gap)
  * and delegates the domain mutation here, grouped by domain so each table stays
