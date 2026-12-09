@@ -1,5 +1,5 @@
 /**
- * Stream application (PLAN.md §10.2). Tokens and thinking arrive as
+ * Stream application (docs/plans/PLAN.md §10.2). Tokens and thinking arrive as
  * cumulative payloads, unsequenced and coalesced into one flush per animation
  * frame, so both branches must tolerate landing *after* the finalizing event:
  * a finalized message id or a terminal status is never revived.

@@ -1,5 +1,5 @@
 /**
- * UIStore — the single client-side state store (PLAN.md §7.3).
+ * UIStore — the single client-side state store (docs/plans/PLAN.md §7.3).
  *
  * The store derives UI state from backend events/snapshots; it does not
  * own domain truth. Framework-free with a React binding via
@@ -87,7 +87,7 @@ export class UIStore implements EventCtx {
   }
 
   // ------------------------------------------------------------------
-  // local UI events (PLAN.md §6.3 style)
+  // local UI events (docs/plans/PLAN.md §6.3 style)
   // ------------------------------------------------------------------
 
   setAgentNameLocal(name: string) {
@@ -281,7 +281,7 @@ export class UIStore implements EventCtx {
   }
 
   private applyEvent(ev: BackendEvent) {
-    // Seq-gap recovery (PLAN.md §8.4): a gap means we missed state;
+    // Seq-gap recovery (docs/plans/PLAN.md §8.4): a gap means we missed state;
     // resync via snapshot instead of applying out of order.
     if (ev.seq <= this.state.lastBackendSeq) return // duplicate/replay
     if (this.state.lastBackendSeq !== 0 && ev.seq !== this.state.lastBackendSeq + 1) {

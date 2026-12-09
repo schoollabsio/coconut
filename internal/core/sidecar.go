@@ -517,7 +517,7 @@ func (e *Engine) stopSidecarLocked() {
 	e.piUp = false
 }
 
-// onSidecarGone handles unexpected sidecar exit (PLAN.md §11.3).
+// onSidecarGone handles unexpected sidecar exit (docs/plans/PLAN.md §11.3).
 func (e *Engine) onSidecarGone(err error) {
 	wasUp := e.piUp
 	e.pi = nil

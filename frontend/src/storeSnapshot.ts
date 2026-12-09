@@ -1,5 +1,5 @@
 /**
- * Snapshot → state patch (PLAN.md §8.4). A snapshot replaces the
+ * Snapshot → state patch (docs/plans/PLAN.md §8.4). A snapshot replaces the
  * backend-derived client state wholesale; the only thing carried over is
  * *focus*, and it must be reconciled against the snapshot's own lists — a
  * stale focus id (e.g. an approval resolved while we were disconnected and

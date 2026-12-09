@@ -7,7 +7,7 @@
 1. Diff pin — cleared on new agent / session reset.
 2. `steps` — min 1, no max (for now).
 3. New `dismissed` tool status, backend-stamped and preserved through `tool_execution_end`, carried in snapshots.
-4. This plan persisted in the repo (`chat-first-approvals-plan.md`).
+4. This plan persisted in the repo (`docs/plans/chat-first-approvals-plan.md`).
 
 ## Scope & locked decisions (from the approved mockup)
 

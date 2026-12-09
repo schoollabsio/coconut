@@ -12,7 +12,7 @@ import (
 )
 
 // normalizePiEvent translates one raw pi event into domain mutations
-// plus backend emissions (PLAN.md §3.2.3). Actor-only.
+// plus backend emissions (docs/plans/PLAN.md §3.2.3). Actor-only.
 func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 	switch ev.Type {
 

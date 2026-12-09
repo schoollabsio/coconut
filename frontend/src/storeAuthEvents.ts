@@ -1,6 +1,6 @@
 /**
  * auth.login.* event handlers — the single in-flight provider login flow
- * (PLAN.md §6, principle #6). Terminal events are guarded by loginId so a
+ * (docs/plans/PLAN.md §6, principle #6). Terminal events are guarded by loginId so a
  * stale flow can never clobber the live one.
  */
 import { Ev } from './protocol'

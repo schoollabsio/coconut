@@ -1,6 +1,6 @@
 /**
  * Mirror of internal/protocol/protocol.go — keep in sync manually.
- * See PLAN.md §4-5 and the Go package doc for semantic notes
+ * See docs/plans/PLAN.md §4-5 and the Go package doc for semantic notes
  * (cumulative stream payloads; approve-only decisions).
  */
 

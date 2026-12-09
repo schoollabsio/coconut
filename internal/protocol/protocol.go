@@ -1,7 +1,7 @@
 // Package protocol defines the shared command/event/snapshot envelope
 // types exchanged between the Go backend and the React frontend.
 //
-// See PLAN.md §4-5. The v1 surface is a subset of the plan's catalog
+// See docs/plans/PLAN.md §4-5. The v1 surface is a subset of the plan's catalog
 // (no terminals/git/tabs yet). Two deliberate refinements:
 //
 //   - Stream messages (agent.token, agent.tool.output) carry CUMULATIVE
@@ -18,7 +18,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Envelopes (PLAN.md §5.2)
+// Envelopes (docs/plans/PLAN.md §5.2)
 // ---------------------------------------------------------------------------
 
 // Command is a request from frontend to backend.
@@ -44,7 +44,7 @@ type ErrorInfo struct {
 	Message string `json:"message"`
 }
 
-// Event is a sequenced fact emitted by the backend (PLAN.md §5.5).
+// Event is a sequenced fact emitted by the backend (docs/plans/PLAN.md §5.5).
 type Event struct {
 	Type          string `json:"type"` // always "event"
 	Seq           uint64 `json:"seq"`
@@ -54,7 +54,7 @@ type Event struct {
 	CorrelationID string `json:"correlationId,omitempty"`
 }
 
-// Stream is a high-frequency, unsequenced message (PLAN.md §5.8).
+// Stream is a high-frequency, unsequenced message (docs/plans/PLAN.md §5.8).
 // Payloads are cumulative for the in-flight item (see package doc).
 type Stream struct {
 	Type    string `json:"type"` // always "stream"
@@ -62,14 +62,14 @@ type Stream struct {
 	Payload any    `json:"payload,omitempty"`
 }
 
-// Snapshot replaces backend-derived frontend state (PLAN.md §5.6).
+// Snapshot replaces backend-derived frontend state (docs/plans/PLAN.md §5.6).
 type Snapshot struct {
 	Type  string        `json:"type"` // always "snapshot"
 	Seq   uint64        `json:"seq"`
 	State SnapshotState `json:"state"`
 }
 
-// ErrorMessage is a standalone backend error (PLAN.md §5.7).
+// ErrorMessage is a standalone backend error (docs/plans/PLAN.md §5.7).
 type ErrorMessage struct {
 	Type    string `json:"type"` // always "error"
 	Code    string `json:"code"`
@@ -77,7 +77,7 @@ type ErrorMessage struct {
 }
 
 // ---------------------------------------------------------------------------
-// Command names (PLAN.md §6.1, v1 subset)
+// Command names (docs/plans/PLAN.md §6.1, v1 subset)
 // ---------------------------------------------------------------------------
 
 const (
@@ -111,7 +111,7 @@ const (
 )
 
 // ---------------------------------------------------------------------------
-// Event names (PLAN.md §6.2, v1 subset)
+// Event names (docs/plans/PLAN.md §6.2, v1 subset)
 // ---------------------------------------------------------------------------
 
 const (
@@ -487,7 +487,7 @@ type AgentState struct {
 	ToolCalls []ToolCall    `json:"toolCalls"`
 }
 
-// SnapshotState is the backend-derivable state tree (PLAN.md §4.4, v1 subset).
+// SnapshotState is the backend-derivable state tree (docs/plans/PLAN.md §4.4, v1 subset).
 type SnapshotState struct {
 	AgentName        string            `json:"agentName"`
 	AgentSlug        string            `json:"agentSlug"`
