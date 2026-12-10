@@ -75,9 +75,9 @@ export default function SessionList({
                 <span className="text-xs text-mute">{relativeTime(s.startedAt)}
 </span>
                 {s.current && (
-                  <span className="text-[10px] uppercase tracking-wide text-ok">current</span>
+                  <span className="text-xs uppercase tracking-wide text-ok">current</span>
                 )}
-                <span className="ml-auto text-[10px] text-faint font-mono">{formatBytes(s.sizeBytes)}</span>
+                <span className="ml-auto text-xs text-faint font-mono">{formatBytes(s.sizeBytes)}</span>
               </div>
               {s.preview && <div className="mt-0.5 text-xs text-dim truncate">{s.preview}</div>}
             </button>

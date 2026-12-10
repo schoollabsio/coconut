@@ -56,7 +56,7 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel }: ChatFormPr
             void onSend()
           }
         }}
-        className="select-text min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-base leading-loose text-ink outline-none placeholder-faint"
+        className="select-text min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-base leading-body text-ink outline-none placeholder-faint"
       />
       {busy ? (
         <button

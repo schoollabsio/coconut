@@ -90,7 +90,7 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
         className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-surface2 transition-colors"
       >
         <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-faint" />
-        <span className="font-mono text-[10px] text-faint">no provider</span>
+        <span className="font-mono text-xs text-faint">no provider</span>
       </button>
     )
   }
@@ -148,11 +148,11 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
           onClick={() => toggle('provider')}
           disabled={busy}
           title="Switch provider (signed-in list)"
-          className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors"
+          className="font-mono text-xs text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors"
         >
           {providerName(active)}
         </button>
-        <span className="font-mono text-[10px] text-faint">/</span>
+        <span className="font-mono text-xs text-faint">/</span>
         <button
           onClick={() => toggle('model')}
           disabled={busy || !configured}
@@ -186,12 +186,12 @@ function ThinkingSegment({ levels, currentLevel, disabled, onPick }: { levels: s
   if (levels.length === 0) return null
   return (
     <>
-      <span className="font-mono text-[10px] text-faint">/</span>
+      <span className="font-mono text-xs text-faint">/</span>
       <button
         onClick={onPick}
         disabled={disabled}
         title={`Thinking: ${currentLevel || 'unset'} — click to change`}
-        className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint"
+        className="font-mono text-xs text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint"
       >
         {currentLevel || '…'}
       </button>

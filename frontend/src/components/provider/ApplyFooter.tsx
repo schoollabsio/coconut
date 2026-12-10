@@ -15,9 +15,9 @@ export function ApplyFooter({
 }) {
   return (
     <div className="flex items-center justify-between border-t border-line px-5 py-2.5 shrink-0">
-      <span className="text-[10px] text-faint">applying restarts the agent with the new provider</span>
+      <span className="text-xs text-faint">applying restarts the agent with the new provider</span>
       <div className="flex items-center gap-3">
-        {error && <span className="text-[11px] text-danger">{error}</span>}
+        {error && <span className="text-sm text-danger">{error}</span>}
         <button
           onClick={onApply}
           disabled={disabled}

@@ -181,7 +181,7 @@ export default function App() {
       </div>
 
       {!connected && !needsWorkspace && (
-        <div className="fixed inset-x-0 top-0 z-30 text-center text-[11px] text-dim bg-base/80 py-0.5">
+        <div className="fixed inset-x-0 top-0 z-30 text-center text-sm text-dim bg-base/80 py-0.5">
           connecting…
         </div>
       )}

@@ -13,7 +13,7 @@
   --text: #FFFFFF;        /* Primary text */
   --muted: #C9CED6;       /* Secondary text */
   --dim: #8C939C;         /* Muted text */
-  --faint: #5B626B;       /* Disabled text */
+  --faint: #838C97;       /* Disabled text */
 
   /* Green accent (leafy) */
   --accent: #58C97E;                       /* Leafy green accent */
@@ -34,6 +34,62 @@
   --warning: #D9A05B;   /* Warning / husk */
   --danger: #E06458;    /* Danger / errors */
   --info: #7BA6C8;      /* Info / neutral */
+
+  /* Blue link/action color (view diff etc.); mirrors --info. */
+  --blue: #7BA6C8;      /* Link / action blue */
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Font stacks */
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale: xs (eyebrows, meta) sm (secondary meta, helper text)
+     base (body) md (strong card title / message lead)
+     lg (section heading) xl (page/title) 2xl (rare hero) */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-md: 17px;
+  --text-lg: 24px;
+  --text-xl: 32px;
+  --text-2xl: 40px;
+
+  /* Line heights: headings tight, card titles snug, prose loose, code snug-to-normal */
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-body: 1.6;
+  --lh-code: 1.4;
+
+  /* Code: small inline padding, no big pill, tight leading */
+  --code-size: 0.9em;
+  --code-weight: 500;
+  --code-bg: #22262d;
+  --code-border: #333a44;
+  --code-radius: 6px;
+  --code-padding-x: 6px;
+  --code-padding-y: 2px;
+
+  /* Buttons: primary filled green with dark text; tertiary ghost/text muted;
+     link/action small, --blue, clear hover */
+  --btn-height: 40px;
+  --btn-radius: 10px;
+  --btn-pad-x: 16px;
+  --btn-weight: 600;
+
+  /* Tables: roomy cells, distinct-but-light header row */
+  --table-cell-pad: 12px 14px;
+  --table-row-gap: 1px;
+  --table-header-size: 12px;
+  --table-header-weight: 700;
+  --table-header-tracking: 0.04em;
 }
 
 /* Tailwind v4 theme: semantic utilities (bg-base, text-mute, …). */
@@ -49,6 +105,7 @@
   --color-ink: #FFFFFF;
   --color-mute: #C9CED6;
   --color-dim: #8C939C;
+  --color-faint: #838C97;
   --color-accent: #58C97E;
   --color-accenthover: #71E19B;
   --color-accentsoft: rgb(88 201 126 / 0.14);
@@ -63,6 +120,19 @@
   --color-warn: #D9A05B;
   --color-danger: #E06458;
   --color-info: #7BA6C8;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-md: 17px;
+  --text-lg: 24px;
+  --text-xl: 32px;
+  --text-2xl: 40px;
+  --leading-tight: 1.15;
+  --leading-snug: 1.3;
+  --leading-body: 1.6;
+  --leading-code: 1.4;
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 /* Custom scrollbars for a consistent dark aesthetic.
@@ -125,13 +195,114 @@ html, body, #root {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-ui);
   overscroll-behavior: none;
   user-select: none;
 }
 
 ::selection {
   background: rgba(88, 201, 126, 0.28);
+}
+
+/* Headings/titles: soft wrap balance where supported (progressive enhancement;
+   browsers without support ignore it). Prose measure is set by the prose
+   surfaces (see .react-markdown), not globally, so chat rail rows and tool
+   surfaces keep their full width. */
+h1, h2, h3, h4, h5, h6 {
+  text-wrap: balance;
+}
+
+/* Visible focus states for buttons, links and inputs — the default browser
+   outline is dropped by the app's own outline-none utilities, so the focus
+   ring is restated here for every interactive element. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Inline code (any surface): small padding, tight leading, no big pill. */
+.assistant-text code:not([class]),
+code.inline-code {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--code-radius);
+  padding: var(--code-padding-y) var(--code-padding-x);
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+  font-weight: var(--code-weight);
+  line-height: var(--lh-code);
+  color: var(--text);
+}
+
+/* Block code surfaces (fenced markdown, terminal-style command/output wells) */
+.code-block {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--lh-code);
+  color: var(--text);
+  overflow-x: auto;
+}
+
+/* Tables: roomy cells, distinct-but-not-heavy header row — all from the
+   --table-* tokens. */
+.react-markdown thead th {
+  padding: var(--table-cell-pad);
+  font-size: var(--table-header-size);
+  font-weight: var(--table-header-weight);
+  letter-spacing: var(--table-header-tracking);
+}
+.react-markdown td {
+  padding: var(--table-cell-pad);
+}
+
+/* Prose spacing: one consistent gap between blocks, extra air before
+   section headings, text-wrap balance handled above. Long unbroken words
+   (identifiers) overflow/scroll instead of being force-broken mid-token. */
+.react-markdown > * + * {
+  margin-top: var(--space-4);
+}
+.react-markdown h1,
+.react-markdown h2,
+.react-markdown h3 {
+  margin-top: var(--space-6);
+}
+.react-markdown h4 {
+  margin-top: var(--space-5);
+}
+.react-markdown h1:first-child,
+.react-markdown h2:first-child,
+.react-markdown h3:first-child,
+.react-markdown h4:first-child {
+  margin-top: 0;
+}
+
+/* Marker-column lists: every marker (bullet/number) sits in a fixed column,
+   so the text column lines up regardless of marker width. */
+.marker-list {
+  list-style: none;
+  padding-left: 0;
+}
+.marker-list li {
+  position: relative;
+  padding-left: 1.35em;
+}
+.marker-list li::before {
+  position: absolute;
+  left: 0;
+  color: var(--dim);
+  content: "•";
+}
+ol.marker-list {
+  counter-reset: marker-item;
+}
+ol.marker-list li::before {
+  counter-increment: marker-item;
+  content: counter(marker-item) ".";
 }
 
 /* macOS hidden-titlebar integration: the header row acts as the window
@@ -209,7 +380,7 @@ html, body, #root {
   top: 0;
   z-index: 20;
   background: var(--bg);
-  padding: 6px 0 12px;
+  padding: var(--space-1) 0 var(--space-3);
 }
 .user-row {
   display: flex;
@@ -217,11 +388,12 @@ html, body, #root {
 }
 .user-bubble {
   max-width: 85%;
+  font-size: var(--text-base);
   border-radius: 1.5rem;
   background: var(--surface-2);
   color: var(--text);
-  padding: 0.75rem 1rem;
-  line-height: 1.45;
+  padding: var(--space-3) var(--space-4);
+  line-height: var(--lh-body);
   white-space: pre-wrap;
 }
 /* Cap the sticky prompt so a large paste can't cover the whole conversation;
@@ -249,49 +421,42 @@ html, body, #root {
 .assistant-text {
   color: var(--muted);
 }
-.assistant-text code {
-  background: var(--surface-2);
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-family: ui-monospace, monospace;
-  font-size: 12.5px;
-  color: var(--text);
-}
 
 /* Inline approval card in the chat timeline (mockup v8). */
 .approval {
   border: 1px solid rgba(217, 160, 91, 0.35);
   background: rgba(217, 160, 91, 0.06);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: var(--space-3) var(--space-4);
 }
 .approval .k {
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: var(--text-xs);
+  line-height: var(--lh-snug);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: rgba(217, 160, 91, 0.8);
-  margin-bottom: 2px;
+  margin-bottom: var(--space-1);
 }
 .approval .what {
-  font-size: 15px;
+  font-size: var(--text-base);
   color: var(--text);
-  line-height: 1.4;
+  line-height: var(--lh-snug);
 }
 .approval .why {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
-  margin-top: 6px;
-  line-height: 1.45;
+  margin-top: var(--space-4);
+  line-height: var(--lh-body);
 }
 .approval .command {
-  margin-top: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  border-radius: 8px;
+  margin-top: var(--space-3);
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
+  border-radius: var(--code-radius);
   padding: 10px 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--lh-code);
   color: var(--text);
   overflow-x: auto;
   white-space: pre-wrap;
@@ -299,34 +464,43 @@ html, body, #root {
 .approval .actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 12px;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
   flex-wrap: wrap;
 }
 .btn-approve {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--btn-height);
+  padding: 0 var(--btn-pad-x);
   background: var(--success);
   color: var(--inset);
   border: none;
-  border-radius: 8px;
-  padding: 6px 14px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: var(--btn-radius);
+  font-size: var(--text-base);
+  font-weight: var(--btn-weight);
   cursor: pointer;
 }
 .btn-approve:hover {
   filter: brightness(1.1);
 }
 .btn-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--btn-height);
+  padding: 0 var(--btn-pad-x);
   background: none;
   border: none;
-  color: var(--dim);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
   cursor: pointer;
-  padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--btn-radius);
 }
 .btn-dismiss:hover {
-  color: var(--muted);
+  color: var(--text);
   background: var(--surface-2);
 }
 .approval .details-link {
@@ -335,53 +509,56 @@ html, body, #root {
   border: none;
   padding: 6px 8px;
   border-radius: 8px;
-  font-size: 11px;
-  color: var(--faint);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--blue);
   cursor: pointer;
 }
 .approval .details-link:hover {
-  color: var(--dim);
+  color: var(--ink);
+  text-decoration: underline;
+  background: rgba(123, 166, 200, 0.14);
 }
 .approval .hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--faint);
   font-style: italic;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 /* Numbered steps inside an approval card / tool-call view (mockup v9). */
 .steps {
-  margin: 10px 0 2px;
+  margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
   counter-reset: step;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-1);
 }
 .steps li {
   position: relative;
-  padding-left: 26px;
-  font-size: 12.5px;
+  padding-left: 32px;
+  font-size: var(--text-xs);
   color: var(--muted);
-  line-height: 1.45;
+  line-height: var(--lh-body);
 }
 .steps li::before {
   counter-increment: step;
   content: counter(step);
   position: absolute;
   left: 0;
-  top: 2px;
-  width: 16px;
-  height: 16px;
+  top: 1px;
+  width: 20px;
+  height: 20px;
   border-radius: 99px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--dim);
-  font-size: 9.5px;
-  line-height: 14px;
+  font-size: var(--text-xs);
+  line-height: 18px;
   text-align: center;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 /* The "view diff ⤢" link on an approval card (persistent) and on a resolved row (hover-reveal). */
@@ -389,23 +566,35 @@ html, body, #root {
   margin-left: auto;
   background: none;
   border: 0;
-  color: var(--info);
-  font-size: 11px;
+  color: var(--blue);
+  font-size: var(--text-sm);
+  font-weight: 500;
   padding: 6px 8px;
   border-radius: 8px;
   cursor: pointer;
   text-align: left;
 }
 .diff-link:hover {
-  color: var(--text);
+  color: var(--ink);
+  background: rgba(123, 166, 200, 0.14);
 }
 
 /* Hover-revealed view-diff line under a resolved tool row. */
 .hover-line {
   display: none;
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--info);
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--blue);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.hover-line:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 .toolrow-group:hover .hover-line,
 .toolrow-group:focus-visible .hover-line {
@@ -425,7 +614,7 @@ html, body, #root {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1;
   cursor: pointer;
 }

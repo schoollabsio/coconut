@@ -66,7 +66,7 @@ export function ApiKeyForm({
         />
         <button
           onClick={() => setShowKey((v) => !v)}
-          className="px-2 text-[10px] text-dim hover:text-mute transition-colors"
+          className="px-2 text-xs text-dim hover:text-mute transition-colors"
         >
           {showKey ? 'hide' : 'show'}
         </button>
@@ -78,8 +78,8 @@ export function ApiKeyForm({
           {busy ? 'saving…' : 'Save key'}
         </button>
       </div>
-      {message && <p className={`text-[11px] ${message.level === 'ok' ? 'text-accent' : 'text-danger'}`}>{message.text}</p>}
-      {hasOAuth && <p className="text-[10px] text-faint">or use the API key above — sign in with OAuth instead</p>}
+      {message && <p className={`text-sm ${message.level === 'ok' ? 'text-accent' : 'text-danger'}`}>{message.text}</p>}
+      {hasOAuth && <p className="text-xs text-faint">or use the API key above — sign in with OAuth instead</p>}
     </div>
   )
 }

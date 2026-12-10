@@ -36,7 +36,7 @@ export default function AgentList({
           <div className="flex items-center gap-1.5">
             <span className="text-sm text-ink truncate">{a.name}</span>
             {a.slug === currentSlug && (
-              <span className="shrink-0 text-[10px] uppercase tracking-wide text-ok">open</span>
+              <span className="shrink-0 text-xs uppercase tracking-wide text-ok">open</span>
             )}
             {a.hasSystemPrompt && (
               <span title="Has a custom system prompt" className="shrink-0 w-1.5 h-1.5 rounded-full bg-accent" />
@@ -55,7 +55,7 @@ export default function AgentList({
               </svg>
             </button>
           </div>
-          <div className="text-[11px] text-dim font-mono truncate">{a.slug}</div>
+          <div className="text-sm text-dim font-mono truncate">{a.slug}</div>
         </div>
       ))}
       <div className="p-2">

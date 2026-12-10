@@ -26,21 +26,21 @@ export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProp
     <button
       type="button"
       onClick={() => store.toggleGroup(group.key)}
-      className={`grid w-full grid-cols-[20px_1fr] gap-x-1.5 rounded-[6px] text-left text-[13.5px] leading-[1.4] transition-colors ${expanded ? 'pb-[14px]' : 'pb-[22px]'}`}
+      className={`grid w-full grid-cols-[20px_1fr] gap-x-1.5 rounded-md text-left text-sm leading-snug transition-colors ${expanded ? 'pb-[14px]' : 'pb-[22px]'}`}
     >
       <RailMarker
         railKey={railKey}
         spanClassName={`relative z-10 flex h-[10px] w-[10px] items-center justify-center rounded-full ${markerClass(groupStatus())}`}
         spanStyle={{ transform: 'translateY(-4px)' }}
       >
-        <span style={{ transform: 'translateY(-1px)' }} className="text-[9px] leading-none">{expanded ? '−' : '+'}</span>
+        <span style={{ transform: 'translateY(-1px)' }} className="text-xs leading-none">{expanded ? '−' : '+'}</span>
       </RailMarker>
       <div className="min-w-0">
         <div className="flex items-baseline gap-2">
           <span className={`font-medium ${expanded ? 'text-ink' : 'italic text-dim'}`}>{group.label}</span>
-          <span className="text-[11px] text-faint">{group.toolCalls.length} calls</span>
+          <span className="text-sm text-faint">{group.toolCalls.length} calls</span>
         </div>
-        {firstWhy && <div className="truncate text-[11.5px] leading-[1.4] text-faint">{firstWhy}</div>}
+        {firstWhy && <div className="truncate text-sm leading-snug text-faint">{firstWhy}</div>}
       </div>
     </button>
   )

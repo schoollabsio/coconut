@@ -25,7 +25,7 @@ export function LoginStepLine({ ev }: { ev: AuthEvent }) {
         </span>
         <div className="flex items-center gap-2">
           <code className="font-mono text-base tracking-widest text-ink select-all">{ev.userCode}</code>
-          <span className="text-[10px] text-dim">click to copy</span>
+          <span className="text-xs text-dim">click to copy</span>
         </div>
         {link && (
           <a href={link} target="_blank" rel="noreferrer" className="block text-xs text-accent hover:underline break-all">
@@ -36,7 +36,7 @@ export function LoginStepLine({ ev }: { ev: AuthEvent }) {
     )
   }
   if (ev.type === 'progress') {
-    return <div className="text-[11px] text-dim">{ev.message}</div>
+    return <div className="text-sm text-dim">{ev.message}</div>
   }
   return <div className="text-xs text-mute">{ev.message}</div>
 }

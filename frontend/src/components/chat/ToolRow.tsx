@@ -54,7 +54,7 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
       />
       <span className={`min-w-0 flex-1 ml-1.5 ${pending ? '' : 'opacity-90'}`}>
         <span className="block truncate font-medium">{displayText}</span>
-        {call.why && <span className="block truncate ml-1 italic text-[12px] leading-[1.4] text-faint">{call.why}</span>}
+        {call.why && <span className="block truncate ml-1 italic text-xs leading-snug text-faint">{call.why}</span>}
         {showDiffLink && (
           <button type="button" onClick={viewDiff} className="hover-line">
             view diff ⤢
@@ -74,7 +74,7 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
 function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
   const indent = lane === 'child' ? 'flex pb-[14px]' : 'flex pb-[22px]'
   const tone = pending ? 'text-warn' : focused ? 'text-ink' : 'text-dim hover:text-mute'
-  return `${indent} group toolrow-group w-full items-start rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
+  return `${indent} group toolrow-group w-full items-start rounded-md py-1.5 text-left text-sm leading-body transition-colors cursor-pointer ${tone}`
 }
 
 /** The rail dot: error and dismissed are red, running pulses, anything else is the idle outline. */

@@ -113,11 +113,11 @@ export function ContentPicker({
                   <div className="flex items-baseline gap-2">
                     <span className="text-xs text-ink font-mono truncate">{entry.name}</span>
                     {entry.format === 'html' && (
-                      <span className="shrink-0 text-[9px] uppercase tracking-wide text-info">html</span>
+                      <span className="shrink-0 text-xs uppercase tracking-wide text-info">html</span>
                     )}
-                    <span className="ml-auto shrink-0 text-[10px] text-faint">{relativeTimeMs(entry.updatedAt)}</span>
+                    <span className="ml-auto shrink-0 text-xs text-faint">{relativeTimeMs(entry.updatedAt)}</span>
                   </div>
-                  <div className="text-[10px] text-faint font-mono">{formatBytes(entry.sizeBytes)}</div>
+                  <div className="text-xs text-faint font-mono">{formatBytes(entry.sizeBytes)}</div>
                 </button>
               ))}
             </div>

@@ -20,7 +20,7 @@ function CommandSection({ isBash, command }: { isBash: boolean; command?: string
   if (!isBash || !command) return null
   return (
     <Field label="Command">
-      <pre className="border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre-wrap break-all">{command}</pre>
+      <pre className="code-block whitespace-pre-wrap">{command}</pre>
     </Field>
   )
 }
@@ -30,7 +30,7 @@ function OutputSection({ output }: { output?: string }) {
   if (!output) return null
   return (
     <Field label="Output">
-      <pre className="max-h-56 overflow-auto border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre-wrap break-words select-text">{output}</pre>
+      <pre className="code-block whitespace-pre-wrap select-text max-h-56 overflow-auto">{output}</pre>
     </Field>
   )
 }
@@ -46,10 +46,10 @@ export function ToolCallView({ call }: { call: ToolCall }) {
   const isBash = call.tool === 'run' || call.tool === 'bash'
   return (
     <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 select-text">
-      <div className="flex flex-col gap-3 max-w-2xl w-full mx-auto">
+      <div className="flex flex-col gap-3 max-w-[72ch] w-full mx-auto">
         <div>
           <div className="text-xs text-faint uppercase tracking-wider">{call.tool}</div>
-          <h2 className="mt-1 text-lg text-ink">{call.label}</h2>
+          <h2 className="mt-1 text-md text-ink leading-snug">{call.label}</h2>
           {call.path && <div className="mt-1 text-xs text-dim font-mono">{call.path}</div>}
         </div>
 
@@ -86,7 +86,7 @@ export function ToolCallView({ call }: { call: ToolCall }) {
         <Field label="Status">
           <div className="flex items-center gap-2">
             <span className={`h-2 w-2 rounded-full ${toolStatusDotClass(call)}`} />
-            <span className="text-base text-ink leading-relaxed">{formatToolStatus(call.status)}</span>
+            <span className="text-base text-ink leading-body">{formatToolStatus(call.status)}</span>
           </div>
         </Field>
 
