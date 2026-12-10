@@ -456,31 +456,31 @@
           <td>Capture <code>steps</code> in toolStartInfo; weave into the ToolCall and the bridged approval.</td></tr>
       <tr><td><span class="mono">frontend/src/protocol.ts</span></td>
           <td>Mirror — same fields (hand-written).</td></tr>
-      <tr><td><span class="mono">frontend/src/components/chat/ApprovalCardRow.tsx</span></td>
+      <tr><td><span class="mono">frontend/src/components/chat/approval-card-row.tsx</span></td>
           <td>Render what + why + steps; <code>view diff ⤢</code> link (persistent while pending). Resolved state handled by the plain tool row (not here).</td></tr>
-      <tr><td><span class="mono">frontend/src/components/chat/ToolRow.tsx</span></td>
+      <tr><td><span class="mono">frontend/src/components/chat/tool-row.tsx</span></td>
           <td>Two-line row (label + why, muted). Hover reveals <code>view diff ⤢</code> at the bottom (file edits only, resolved rows). Click → focus the tool-call view. No card badges, no separate approval state.</td></tr>
-      <tr><td><span class="mono">frontend/src/components/content/ToolCallView.tsx</span></td>
+      <tr><td><span class="mono">frontend/src/components/content/tool-call-view.tsx</span></td>
           <td>Keep and extend: what, why, steps, command / output — <b>excluding the full diff</b>, with a muted “diff via view-diff link” hint. ✕ dismiss in header.</td></tr>
-      <tr><td><span class="mono">frontend/src/panelView.ts</span></td>
+      <tr><td><span class="mono">frontend/src/panel-view.ts</span></td>
           <td>Precedence: focused tool → pinned diff (view diff) → pinned content → content → empty. Remove the approval tier and the PendingChip tier.</td></tr>
-      <tr><td><span class="mono">frontend/src/components/content/ContentPanel.tsx</span></td>
+      <tr><td><span class="mono">frontend/src/components/content/content-panel.tsx</span></td>
           <td>✕ dismiss button (top-right of header) for non-document views (tool call, diff). Documents keep picker pin/unpin only. Dismiss restores baseline (pinned content → latest content → empty) and un-highlights the focused chat row.</td></tr>
-      <tr><td><span class="mono">frontend/src/components/content/DiffView.tsx</span> + <span class="mono">panelView.ts</span></td>
+      <tr><td><span class="mono">frontend/src/components/content/diff-view.tsx</span> + <span class="mono">panel-view.ts</span></td>
           <td>New <code>{ kind: 'diff' }</code> panel view, pin-able from the <code>view diff</code> link; ✕ clears the pin (baseline restore). Reuse existing diff rendering.</td></tr>
       <tr><td><span class="mono">frontend/src/components/content/ApprovalView.tsx</span> + <span class="mono">PendingChip.tsx</span></td>
-          <td><b>Delete both</b> (D3). Approval tier gone from panelView + ContentPanel import tree.</td></tr>
-      <tr><td><span class="mono">frontend/src/store.ts</span> + <span class="mono">storeAgentEvents.ts</span></td>
+          <td><b>Delete both</b> (D3). Approval tier gone from panel-view + ContentPanel import tree.</td></tr>
+      <tr><td><span class="mono">frontend/src/store.ts</span> + <span class="mono">store-agent-events.ts</span></td>
           <td>Stop auto-focusing an approval on request. Clicking a card keeps <span class="mono">focusedApprovalId</span> for ⌘⏎ targeting (chat ring only). Clicking a tool row sets the tool-call view; dismiss clears it.</td></tr>
-      <tr><td><span class="mono">frontend/src/approvalActions.ts</span></td>
+      <tr><td><span class="mono">frontend/src/approval-actions.ts</span></td>
           <td>⌘⏎ targets the chat-focused card or the first pending card — same request, no panel focus involved.</td></tr>
       <tr><td><span class="mono">tests</span></td>
-          <td><span class="mono">panelView.test.ts</span> (approval tier removed, diff pin, tool view precedence), <span class="mono">storeAgentEvents</span>/<span class="mono">store.test.ts</span> (no auto-focus), <span class="mono">approvalActions.test.ts</span> (⌘⏎ unchanged), new <span class="mono">ApprovalCardRow</span> step-rendering test + tool-call view / dismiss-restore tests.</td></tr>
+          <td><span class="mono">panel-view.test.ts</span> (approval tier removed, diff pin, tool view precedence), <span class="mono">store-agent-events</span>/<span class="mono">store.test.ts</span> (no auto-focus), <span class="mono">approval-actions.test.ts</span> (⌘⏎ unchanged), new <span class="mono">ApprovalCardRow</span> step-rendering test + tool-call view / dismiss-restore tests.</td></tr>
     </tbody>
   </table>
 
   <hr/>
-  <p class="faint" style="font-size:11.5px">Static mockup — no scripts, no app code, nothing imported. Rendered against the current sources: <span class="mono">pi-extension/coconut.ts</span>, <span class="mono">internal/core/{normalize,commands,diff}.go</span>, <span class="mono">internal/protocol/protocol.go</span>, <span class="mono">frontend/src/{timeline,toolGrouping,panelView,approvalActions,toolStatus,storeAgentEvents,storeStreams}.ts</span> and <span class="mono">frontend/src/components/{Chat,ContentPanel}.tsx</span>. Transcript and diff text are illustrative.</p>
+  <p class="faint" style="font-size:11.5px">Static mockup — no scripts, no app code, nothing imported. Rendered against the current sources: <span class="mono">pi-extension/coconut.ts</span>, <span class="mono">internal/core/{normalize,commands,diff}.go</span>, <span class="mono">internal/protocol/protocol.go</span>, <span class="mono">frontend/src/{timeline,tool-grouping,panel-view,approval-actions,tool-status,store-agent-events,store-streams}.ts</span> and <span class="mono">frontend/src/components/{chat,content-panel}.tsx</span>. Transcript and diff text are illustrative.</p>
 
 </div>
 </body>

@@ -176,7 +176,7 @@
       <th style="width:22%">frontend state</th><th style="width:36%">what the user ends up seeing</th></tr></thead>
     <tbody>
       <tr><td class="k">tool_execution_start<span class="sub">toolName + full args</span></td>
-        <td>builds <code>ToolCall{id,seq,tool,label,path,what,why,status,groupLabel}</code><span class="sub"><code>toolLabel()</code> → "Read ToolRow.tsx"</span></td>
+        <td>builds <code>ToolCall{id,seq,tool,label,path,what,why,status,groupLabel}</code><span class="sub"><code>toolLabel()</code> → "Read tool-row.tsx"</span></td>
         <td>appended to <code>agent.toolCalls</code><span class="sub">args are not kept beyond that projection</span></td>
         <td>one truncated line, one per call<span class="sub">text = <code>call.what || call.label</code> → the agent's sentence, not the label <span class="co bad">1</span></span></td></tr>
       <tr><td class="k">tool_execution_update<span class="sub">cumulative partial output</span></td>
@@ -328,7 +328,7 @@
         <div class="panelcard">
           <div class="phead">
             <span class="dot" style="background:var(--warn)"></span>
-            <span class="f">frontend/src/components/chat/ToolRow.tsx</span>
+            <span class="f">frontend/src/components/chat/tool-row.tsx</span>
             <span class="chip"><span class="dot" style="width:6px;height:6px;background:var(--warn)"></span>2 pending</span>
             <span class="st warn">pending approval</span>
           </div>
@@ -340,8 +340,8 @@
                 sentences; the path becomes visible and why stops living in a tooltip.</p></div>
             <div class="field warn"><div class="l">Diff</div>
               <div class="diff">
-<div class="d-file">--- a/frontend/src/components/chat/ToolRow.tsx</div>
-<div class="d-file">+++ b/frontend/src/components/chat/ToolRow.tsx</div>
+<div class="d-file">--- a/frontend/src/components/chat/tool-row.tsx</div>
+<div class="d-file">+++ b/frontend/src/components/chat/tool-row.tsx</div>
 <div class="d-hunk">@@ proposed changes @@</div>
 <div class="d-ctx"> export default memo(function ToolRow({ railKey, call, lane, focused }) {</div>
 <div class="d-del">-  const displayText = call.what || call.label</div>
@@ -358,7 +358,7 @@
         </div>
 
         <p style="font-size:12px;color:var(--faint);margin-top:12px">Precedence
-          (<span class="mono">panelView.ts</span>): focused approval → focused tool → pinned content →
+          (<span class="mono">panel-view.ts</span>): focused approval → focused tool → pinned content →
           <b>first</b> pending approval → latest content → empty. With 2 pending, approval #2 can only be
           reached by clicking its chat row — which may be inside a collapsed group.
           <span class="co bad">12</span><span class="co bad">18</span></p>
@@ -431,13 +431,13 @@
   <hr/>
   <h2><span class="n">§4</span> Findings</h2>
 
-  <h3>Chat timeline rows — <span class="mono">chat/ToolRow.tsx</span></h3>
+  <h3>Chat timeline rows — <span class="mono">chat/tool-row.tsx</span></h3>
   <table>
     <thead><tr><th style="width:6%">ID</th><th style="width:44%">Symptom</th><th style="width:50%">Cause / code</th></tr></thead>
     <tbody>
       <tr><td class="fid bad">F1</td>
         <td>Every row is the agent's sentence, so the timeline reads like prose and tool identity is invisible.
-          <span class="mono">label</span> ("Read ToolRow.tsx") is computed and then never shown.</td>
+          <span class="mono">label</span> ("Read tool-row.tsx") is computed and then never shown.</td>
         <td><code>const displayText = call.what || call.label</code> — <span class="mono">what</span> is required on
           every schema (and auto-filled), so <span class="mono">label</span> is dead in chat.</td></tr>
       <tr><td class="fid bad">F2</td>
@@ -472,7 +472,7 @@
     </tbody>
   </table>
 
-  <h3>Grouping — <span class="mono">toolGrouping.ts · chat/GroupRow.tsx</span></h3>
+  <h3>Grouping — <span class="mono">tool-grouping.ts · chat/group-row.tsx</span></h3>
   <table>
     <thead><tr><th style="width:6%">ID</th><th style="width:44%">Symptom</th><th style="width:50%">Cause / code</th></tr></thead>
     <tbody>
@@ -504,7 +504,7 @@
         <td><code>normalizeGroupLabel('_default') === ''</code>; <code>defaultGroupers = [agentGrouper, readGrouper]</code>.</td></tr>
     </tbody>
   </table>
-  <h3>Approvals — <span class="mono">chat/ApprovalCardRow.tsx · content/ApprovalView.tsx</span></h3>
+  <h3>Approvals — <span class="mono">chat/approval-card-row.tsx · content/ApprovalView.tsx</span></h3>
   <table>
     <thead><tr><th style="width:6%">ID</th><th style="width:44%">Symptom</th><th style="width:50%">Cause / code</th></tr></thead>
     <tbody>
@@ -661,7 +661,7 @@
     <div class="card">
       <h4>V-A · identity-led row <span class="faint" style="font-weight:400;font-size:11px">(D1a · fixes F1)</span></h4>
       <div class="skel"><span class="dot" style="background:var(--ok)"></span>
-        <span class="pill">read</span><span style="color:var(--ink)">ToolRow.tsx</span>
+        <span class="pill">read</span><span style="color:var(--ink)">tool-row.tsx</span>
         <span class="sp">chat · 3.1s</span></div>
       <div class="skel"><span class="dot" style="background:var(--ok)"></span>
         <span class="pill">grep</span><span style="color:var(--ink)">toolOutput</span>
@@ -700,7 +700,7 @@
         <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
           <span class="bullet b-warn" style="translate:none;width:8px;height:8px"></span>
           <span style="color:var(--warn)">1 approval waiting</span>
-          <span class="mono" style="font-size:11px;color:var(--faint)">ToolRow.tsx · 3 edits</span>
+          <span class="mono" style="font-size:11px;color:var(--faint)">tool-row.tsx · 3 edits</span>
           <span class="pill mono" style="font:10px/1 ui-monospace,monospace;padding:4px 6px;border-radius:4px;background:var(--surface2);color:var(--dim);margin-left:auto">jump ⏎</span>
         </div>
       </div>
@@ -731,7 +731,7 @@
     <div class="card">
       <h4>V-E · decidable approval card <span class="faint" style="font-weight:400;font-size:11px">(D6, D7 · fixes F16, F19)</span></h4>
       <div class="approval" style="margin-top:8px">
-        <div class="k">Edit · <span style="text-transform:none;letter-spacing:0">frontend/src/chat/ToolRow.tsx</span>
+        <div class="k">Edit · <span style="text-transform:none;letter-spacing:0">frontend/src/chat/tool-row.tsx</span>
           <span style="float:right">3 edits · +12 −4</span></div>
         <div class="what">Lead the tool row with tool identity</div>
         <div class="why">The timeline should read as what happened; the path is currently invisible.</div>
@@ -767,7 +767,7 @@
     <div class="card">
       <h4>V-G · dismissed is a visible outcome <span class="faint" style="font-weight:400;font-size:11px">(D4 · fixes F6, F20)</span></h4>
       <div class="skel"><span class="dot" style="background:var(--surface2);border:1px solid var(--faint)"></span>
-        <span class="pill">edit</span><span style="color:var(--faint)">yamlPatch.ts</span>
+        <span class="pill">edit</span><span style="color:var(--faint)">yaml-patch.ts</span>
         <span class="sp" style="color:var(--warn)">dismissed — your reply</span></div>
       <div class="skel"><span class="dot" style="background:var(--surface2);border:1px solid var(--faint)"></span>
         <span class="pill">run</span><span style="color:var(--faint)">rm -rf build/</span>
@@ -780,7 +780,7 @@
       <h4>V-H · stacked panel <span class="faint" style="font-weight:400;font-size:11px">(D11 · fixes F28)</span></h4>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
         <div style="border:1px solid rgba(217,160,91,.3);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--warn)">
-          approval · ToolRow.tsx · 3 edits <span style="float:right;color:var(--faint)">Approve / Dismiss</span></div>
+          approval · tool-row.tsx · 3 edits <span style="float:right;color:var(--faint)">Approve / Dismiss</span></div>
         <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--dim)">
           tool · normalize.go <span style="float:right;color:var(--faint)">done · 1.8s</span></div>
         <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--dim)">
@@ -796,13 +796,13 @@
     <thead><tr><th style="width:20%">Change</th><th style="width:48%">Files</th><th style="width:32%">Protocol impact</th></tr></thead>
     <tbody>
       <tr><td class="k">Row = tool + target <span class="faint">(V-A)</span></td>
-        <td><span class="mono">chat/ToolRow.tsx</span> (displayText, drop the <span class="mono">title</span> tooltip),
-          <span class="mono">content/panelHeader.ts</span>, a TS mirror of <code>toolLabel()</code></td>
+        <td><span class="mono">chat/tool-row.tsx</span> (displayText, drop the <span class="mono">title</span> tooltip),
+          <span class="mono">content/panel-header.ts</span>, a TS mirror of <code>toolLabel()</code></td>
         <td>none — <span class="mono">label</span>/<span class="mono">path</span> already arrive</td></tr>
       <tr><td class="k">Live + final output <span class="faint">(V-D)</span></td>
-        <td><span class="mono">storeStreams.ts</span> (add the <code>Stream.ToolOutput</code> branch),
-          <span class="mono">storeAgentEvents.ts</span>, <span class="mono">toolState</span> slice in
-          <span class="mono">storeState.ts</span>, <span class="mono">storeSnapshot.ts</span>, row + panel render</td>
+        <td><span class="mono">store-streams.ts</span> (add the <code>Stream.ToolOutput</code> branch),
+          <span class="mono">store-agent-events.ts</span>, <span class="mono">toolState</span> slice in
+          <span class="mono">store-state.ts</span>, <span class="mono">store-snapshot.ts</span>, row + panel render</td>
         <td>D13 — <span class="mono">output</span> on completion (or a snapshot re-pull), plus a cap</td></tr>
       <tr><td class="k">Error text <span class="faint">(D3)</span></td>
         <td><span class="mono">normalize.go</span> (<code>tool_execution_end</code>),
@@ -810,21 +810,21 @@
         <td>new <span class="mono">message</span> on <code>agent.tool.completed</code></td></tr>
       <tr><td class="k">Dismissed state <span class="faint">(V-G)</span></td>
         <td><span class="mono">commands.go:cmdApprovalRespond</span>, <span class="mono">normalize.go</span>,
-          <span class="mono">toolStatus.ts</span>, <span class="mono">ToolRow/GroupRow</span>, both protocol mirrors</td>
+          <span class="mono">tool-status.ts</span>, <span class="mono">ToolRow/GroupRow</span>, both protocol mirrors</td>
         <td>new status <code>dismissed</code> (or a flag) — touches the snapshot contract</td></tr>
       <tr><td class="k">One dot implementation <span class="faint">(D10)</span></td>
         <td>delete <span class="mono">ToolRow.markerClass</span>, use <span class="mono">toolStatusDotClass</span>;
           add the missing <code>pending_approval</code> case</td>
         <td>none</td></tr>
       <tr><td class="k">Approval queue <span class="faint">(V-F)</span></td>
-        <td><span class="mono">panelView.ts</span>, <span class="mono">PendingChip.tsx</span>,
-          <span class="mono">approvalActions.ts</span>, <span class="mono">Chat.tsx</span> (⌘⏎ hint + target),
-          <span class="mono">storeAgentEvents.ts</span> (stop auto-focusing <span class="mono">[0]</span>)</td>
+        <td><span class="mono">panel-view.ts</span>, <span class="mono">PendingChip.tsx</span>,
+          <span class="mono">approval-actions.ts</span>, <span class="mono">chat.tsx</span> (⌘⏎ hint + target),
+          <span class="mono">store-agent-events.ts</span> (stop auto-focusing <span class="mono">[0]</span>)</td>
         <td><span class="mono">createdAt</span> only (for age)</td></tr>
       <tr><td class="k">Decidable card + summary <span class="faint">(V-E)</span></td>
         <td><span class="mono">diff.go</span> (return counts/edits), <span class="mono">normalize.go</span>,
-          <span class="mono">ApprovalCardRow.tsx</span>, <span class="mono">ApprovalView.tsx</span>,
-          <span class="mono">DiffView.tsx</span> (fold + virtualise)</td>
+          <span class="mono">approval-card-row.tsx</span>, <span class="mono">ApprovalView.tsx</span>,
+          <span class="mono">diff-view.tsx</span> (fold + virtualise)</td>
         <td><span class="mono">files[]</span>, <span class="mono">editCount</span>,
           <span class="mono">addedLines/removedLines</span> on <code>ApprovalRequest</code></td></tr>
       <tr><td class="k">Auto-allow actions <span class="faint">(D7)</span></td>
@@ -833,8 +833,8 @@
           <span class="mono">ApprovalView</span></td>
         <td>new command + decision payload beyond allow/dismiss</td></tr>
       <tr><td class="k">Group rollup <span class="faint">(V-C)</span></td>
-        <td><span class="mono">toolGrouping.ts</span> (status/tool aggregation, escape hatch),
-          <span class="mono">chat/GroupRow.tsx</span>, <span class="mono">timeline.ts</span> if grouping changes</td>
+        <td><span class="mono">tool-grouping.ts</span> (status/tool aggregation, escape hatch),
+          <span class="mono">chat/group-row.tsx</span>, <span class="mono">timeline.ts</span> if grouping changes</td>
         <td>none</td></tr>
       <tr><td class="k">Kind naming <span class="faint">(F15)</span></td>
         <td><span class="mono">protocol.go</span> + <span class="mono">protocol.ts</span> (<code>bash</code> →
@@ -854,7 +854,7 @@
     Rendered from the current sources: <span class="mono">pi-extension/coconut.ts</span>,
     <span class="mono">internal/core/normalize.go</span>, <span class="mono">internal/core/commands.go</span>,
     <span class="mono">internal/core/diff.go</span>, <span class="mono">internal/protocol/protocol.go</span>,
-    <span class="mono">frontend/src/{timeline,toolGrouping,panelView,approvalActions,storeAgentEvents,storeStreams}.ts</span>,
+    <span class="mono">frontend/src/{timeline,tool-grouping,panel-view,approval-actions,store-agent-events,store-streams}.ts</span>,
     <span class="mono">frontend/src/components/{Chat,ContentPanel}.tsx</span>,
     <span class="mono">frontend/src/components/chat/*</span>, <span class="mono">frontend/src/components/content/*</span>,
     <span class="mono">frontend/src/index.css</span>. Metrics, colours and copy are the app's own; the transcript text

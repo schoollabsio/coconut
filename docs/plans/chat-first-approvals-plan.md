@@ -70,57 +70,57 @@ D8 auto-approve unchanged — countdown strip stays on the chat card; view-diff 
 
 ## Phase D — Chat (frontend)
 
-- [x] **D1. `components/chat/ApprovalCardRow.tsx`** (pending card)
+- [x] **D1. `components/chat/approval-card-row.tsx`** (pending card)
   - [ ] Render numbered steps list (agent-written, pending only).
   - [ ] Bash cards: raw command verbatim under the steps (no segment split).
   - [ ] File-edit cards: persistent "view diff ⤢" link (not hover-reveal — D4).
   - [ ] Bash cards: no view-diff link (files only).
   - [ ] Countdown strip (`ApprovalClock`) unchanged (D8); Approve/Dismiss buttons unchanged.
   - [ ] Click on the card body focuses the approval (⌘⏎ target + chat ring) — unchanged.
-- [x] **D2. `components/chat/ToolRow.tsx`** (resolved rows)
+- [x] **D2. `components/chat/tool-row.tsx`** (resolved rows)
   - [ ] Two lines: label/what + dim why on the second line (no badge — D5).
   - [ ] `status: 'dismissed'` renders the red rail marker + row with why (still plain, no badge).
   - [ ] Hover reveals "view diff ⤢" at the bottom — edits only (not bash), resolved rows only.
   - [ ] Click focuses the tool call (panel) — unchanged.
-- [x] **D3. `components/chat/RailMarker.tsx`** — `dismissed` → red marker.
-- [x] **D4. `components/chat/ChatList.tsx`** — thread `steps` + kind/path through to `ApprovalCardRow` (and pass `status` so the card's resolved-vs-pending rendering is driven correctly).
-- [x] **D5. `components/chat/toolStatus.ts`** — status text: `dismissed` → "dismissed".
+- [x] **D3. `components/chat/rail-marker.tsx`** — `dismissed` → red marker.
+- [x] **D4. `components/chat/chat-list.tsx`** — thread `steps` + kind/path through to `ApprovalCardRow` (and pass `status` so the card's resolved-vs-pending rendering is driven correctly).
+- [x] **D5. `components/chat/tool-status.ts`** — status text: `dismissed` → "dismissed".
 
 ---
 
 ## Phase E — Panel (frontend)
 
-- [x] **E1. `panelView.ts`**
+- [x] **E1. `panel-view.ts`**
   - [ ] Remove the approval tier; remove the pending-approval fallback tier.
   - [ ] Add a pinned-diff tier (D4).
   - [ ] Precedence: **focused tool → pinned diff → pinned content → content → empty**.
-- [x] **E2. `storeState.ts` / `store.ts` / `storeSnapshot.ts`**
+- [x] **E2. `store-state.ts` / `store.ts` / `store-snapshot.ts`**
   - [ ] New state: `diffPin: { id: string; title: string; path: string; diff: string } | null` — copied at pin time (survives resync; local to the UI).
   - [ ] New setters: `setDiffPin(p)` / `clearDiffPin()`.
   - [ ] `focusToolCall` — **do not** clear `contentPinned` (pin survives to restore on ✕ — D3).
   - [ ] `focusApproval(null)` / `focusToolCall(null)` — leave the diff pin alone.
   - [ ] `snapshotPatch` — diff pin survives resync; keep existing focus/pin reconciliation.
   - [ ] Session reset / `setAgent` paths — **clear the diff pin** (confirmed: cleared on new agent).
-- [x] **E3. `components/ContentPanel.tsx`**
+- [x] **E3. `components/content-panel.tsx`**
   - [ ] Remove the approval branch + `PendingChip` + `ApprovalView` import/usage.
   - [ ] Header: for tool and diff views — ✕ dismiss button at the rightmost end of the line (right before the picker, i.e. inside the header); documents take no ✕ (picker unchanged).
   - [ ] ✕ behavior: clear `focusedToolCallId` + `diffPin`, un-highlight the chat row (`focusedApprovalId`/`focusedToolCallId` → null), restore the baseline (pinned content → latest content → empty).
-- [x] **E4. `components/content/ToolCallView.tsx`** — keep + extend: what, why, steps, command (bash), output (final result text, capped), muted diff hint for edits ("full diff available — pin it via the tool call"). Never renders the full diff. (Originally shipped without output; threaded in Phase I below.)
-- [x] **E5. `components/content/DiffView.tsx`** — unchanged rendering; now reached via `kind: 'diff'` + the pin.
-- [x] **E6. `components/content/panelHeader.ts`** — header line per view kind (tool / diff / content / empty); remove approval cases; document + pinned-content views show picker, tool/diff views show ✕.
+- [x] **E4. `components/content/tool-call-view.tsx`** — keep + extend: what, why, steps, command (bash), output (final result text, capped), muted diff hint for edits ("full diff available — pin it via the tool call"). Never renders the full diff. (Originally shipped without output; threaded in Phase I below.)
+- [x] **E5. `components/content/diff-view.tsx`** — unchanged rendering; now reached via `kind: 'diff'` + the pin.
+- [x] **E6. `components/content/panel-header.ts`** — header line per view kind (tool / diff / content / empty); remove approval cases; document + pinned-content views show picker, tool/diff views show ✕.
 - [x] **E7. Delete** `ApprovalView.tsx` and `PendingChip.tsx` (+ any test files that import them — move their cases to the surviving tests).
-- [x] **E8. `components/content/EmptyPanel.tsx`** — keep as-is; empty state now covers "no content, no focus, no pin".
+- [x] **E8. `components/content/empty-panel.tsx`** — keep as-is; empty state now covers "no content, no focus, no pin".
 
 ---
 
 ## Phase F — Chat focus / pin wiring
 
-- [x] **F1. `storeAgentEvents.ts`**
+- [x] **F1. `store-agent-events.ts`**
   - [ ] `AgentApprovalRequested` — **stop auto-focusing** (no focusedApprovalId auto-set, no contentPinned clearing, no focusedToolCallId clear). Keep the pendingApprovals list + tool-call pairing.
   - [ ] `AgentApprovalResolved` — unchanged (status → reasoning; keep focus if the user had it).
-- [x] **F2. `approvalActions.ts`** — ⌘⏎ targeting unchanged (focused approval); still works when panel free/empty.
+- [x] **F2. `approval-actions.ts`** — ⌘⏎ targeting unchanged (focused approval); still works when panel free/empty.
 - [x] **F3. `store.ts`** — focus-null paths keep the diff pin; `focusToolCall` keeps `contentPinned`.
-- [x] **F4. `ChatList.tsx`** — resolved tool rows keep total click-through to `focusToolCall`; remove the "⤢ tool details" hint that duplicates the panel (keep the view-diff link if present).
+- [x] **F4. `chat-list.tsx`** — resolved tool rows keep total click-through to `focusToolCall`; remove the "⤢ tool details" hint that duplicates the panel (keep the view-diff link if present).
 
 ---
 
@@ -132,8 +132,8 @@ D8 auto-approve unchanged — countdown strip stays on the chat card; view-diff 
 - [x] G3. Snapshot round-trip preserves dismissed status + steps.
 
 **Frontend (`frontend/src/…`, Vitest)**
-- [x] G4. `panelView.test.ts` — new tiers + precedence (focused tool → pinned diff → pinned content → content → empty); approval tier gone.
-- [x] G5. `storeSnapshot.test.ts` — diff pin survives resync; focus behavior unchanged (approval focus no longer auto-set).
+- [x] G4. `panel-view.test.ts` — new tiers + precedence (focused tool → pinned diff → pinned content → content → empty); approval tier gone.
+- [x] G5. `store-snapshot.test.ts` — diff pin survives resync; focus behavior unchanged (approval focus no longer auto-set).
 - [ ] G6. **Revised — auto-focus KEPT.** `agent.approval.requested` still auto-focuses the chat ring (the ⌘⏎ target); approvals are chat-only but remain the focus magnet. Render-test note: render-level coverage is manual; state-level coverage is in `store.test.ts`.
 - [x] G7. `ApprovalCardRow` — steps render; edit card shows view-diff; bash card shows raw command; no steps on ungated tools.
 - [x] G8. `ToolRow` — two-line label + why; dismissed marker; hover reveals view-diff link (edits only).
