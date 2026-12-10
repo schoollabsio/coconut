@@ -10,7 +10,7 @@ renders an event-driven chat timeline and content panel.
 flowchart LR
     subgraph Frontend["React Frontend (frontend/)"]
         UI["Components<br/>Chat · ContentPanel · SettingsModal"]
-        Store["UI Store<br/>store.ts, storeEvents.ts, ..."]
+        Store["UI Store<br/>store.ts, store-events.ts, ..."]
         BackendTS["backend.ts<br/>Command / Snapshot client"]
         UI --> Store --> BackendTS
     end

@@ -1,5 +1,5 @@
 import type { ChatMessage, ToolCall } from './protocol'
-import { groupToolCalls, type ToolCallGroup } from './toolGrouping'
+import { groupToolCalls, type ToolCallGroup } from './tool-grouping'
 
 export type TimelineEntry =
   | { kind: 'user'; message: ChatMessage; key: string }

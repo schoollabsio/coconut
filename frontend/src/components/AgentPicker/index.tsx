@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { BackendClient } from '../../backend'
 import { Cmd, type AgentPromptResult, type AgentSummary } from '../../protocol'
 import { store, useUIState, type UIState } from '../../store'
-import AgentList from './AgentList'
-import SessionList from './SessionList'
+import AgentList from './agent-list'
+import SessionList from './session-list'
 
 /** Agent/session picker: shown after opening a workspace that has agents,
  *  and on demand from the header. Picking sends agent.open; the backend

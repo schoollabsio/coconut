@@ -11,9 +11,14 @@
   },
   "plugins": [
     "@typescript-eslint",
-    "react-hooks"
+    "react-hooks",
+    "filename-rules"
   ],
   "rules": {
+    "filename-rules/match": [
+      "error",
+      "kebabcase"
+    ],
     "max-lines": [
       "error",
       {

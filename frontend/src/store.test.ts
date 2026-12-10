@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UIStore } from './store'
-import { AUTO_APPROVE_DEFAULTS } from './autoApprove'
+import { AUTO_APPROVE_DEFAULTS } from './auto-approve'
 import type { BackendEvent, SnapshotMessage } from './protocol'
 import { Ev, Stream } from './protocol'
 
@@ -293,7 +293,7 @@ describe('window-sender filtering', () => {
   it('applies sent events before the snapshot identifies the window', () => {
     const s = new UIStore()
     // windowName unknown yet — cannot filter; pass-through is correct
-    // (App.tsx buffers these until the snapshot lands anyway).
+    // (app.tsx buffers these until the snapshot lands anyway).
     s.applyBackendMessage(ev(1, Ev.AgentStatusChanged, { status: 'reasoning' }), 'main')
     expect(s.state.agent.status).toBe('reasoning')
   })
