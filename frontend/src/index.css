@@ -188,21 +188,6 @@ html, body, #root {
 .ellipsis span:nth-child(2) { animation-delay: .28s; }
 .ellipsis span:nth-child(3) { animation-delay: .56s; }
 
-/* The auto-approve countdown. The bar drains off the budget the timer was armed
-   with (duration/delay are set inline from the deadline), so it reaches zero at
-   exactly the instant the decision is sent rather than on the last React tick
-   before it — which is why the whole width, not a percent, is animated. */
-@keyframes clock-drain {
-  from { width: 100%; }
-  to { width: 0%; }
-}
-.clock-drain {
-  animation-name: clock-drain;
-  animation-timing-function: linear;
-  /* Hold at empty: after the clock fires, an unfilled bar is the truth. */
-  animation-fill-mode: forwards;
-}
-
 /* Sticky user prompt in the chat timeline (Gemini-style). */
 .user-sticky {
   position: sticky;
@@ -260,8 +245,7 @@ html, body, #root {
 
 /* Inline approval card in the chat timeline (mockup v8). */
 .approval {
-  border: 1px solid rgba(217, 160, 91, 0.35);
-  background: rgba(217, 160, 91, 0.06);
+  background: rgba(217, 160, 91, 0.14);
   border-radius: 12px;
   padding: 12px 14px;
 }
@@ -457,11 +441,5 @@ html, body, #root {
   }
   .animate-spin {
     animation: none;
-  }
-  /* .clock-drain is NOT disabled: freezing it would misreport a live deadline
-     for the whole countdown, worse than a very small amount of motion. Steps
-     keep it legible without a smooth sweep. */
-  .clock-drain {
-    animation-timing-function: steps(12, end);
   }
 }

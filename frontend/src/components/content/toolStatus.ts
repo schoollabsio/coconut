@@ -4,7 +4,7 @@ import type { ToolCall, ToolCallStatus } from '../../protocol'
 export function toolStatusDotClass(call: ToolCall): string {
   switch (call.status) {
     case 'running':
-      return 'bg-accent animate-pulse'
+      return 'bg-warn animate-pulse'
     case 'error':
     case 'dismissed':
       return 'bg-danger'

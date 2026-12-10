@@ -1,19 +1,22 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { Budgetable } from '../autoApprove'
-import { clockSnapshot, clockView, subscribeClock } from '../approvalClock'
+import { clockSnapshot, clockView, runningClockPercent, subscribeClock } from '../approvalClock'
 import { store, useUIState } from '../store'
 
 /**
  * ApprovalClock — the countdown strip on an approval card and in the panel.
  *
- * The bar drains on a CSS animation sized from the armed budget, not off the
- * per-second ticker: it reaches zero at exactly the instant the store's timer
- * fires the decision. Ticking the bar through React could never land there — a
- * whole-second ticker plus a rounded percent means the last frame painted before
- * expiry always still has a slice left. The ticker now only keeps the seconds
- * label current, and each tick re-seeks the animation to the true elapsed time
- * (a negative animation-delay), which also heals a window that was throttled
- * while hidden.
+ * The label and the bar both derive from one source of truth — the armed
+ * deadline (expiresAt, totalMs) plus the wall clock read at paint time — so
+ * they can never disagree with each other or with the timer that will
+ * actually fire the decision. The bar is a single width driven one frame at a
+ * time (requestAnimationFrame), not a CSS animation: an animation sized from
+ * elapsed time re-derives its end time whenever the component re-renders, so a
+ * tick, a re-mount and a throttled window all land it somewhere slightly
+ * different — visibly run out early, growing with the budget. Reading
+ * (expiresAt - now) / totalMs every frame is the same number the label shows,
+ * at frame resolution. The per-second ticker still keeps the seconds label
+ * current, and both agree by construction.
  * Renders nothing while auto-approve is off, so default cards are unchanged —
  * which is why `className` styles the root here rather than the component
  * carrying a margin that would show up as a gap in an idle card.
@@ -30,6 +33,31 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
   // requires render to be pure.
   const now = useSyncExternalStore(running ? subscribeClock : noTick, clockSnapshot, clockSnapshot)
   const view = clockView(deadline, auto.on, now)
+  const barRef = useRef<HTMLDivElement | null>(null)
+
+  // The bar is driven from the same source as the label: the armed deadline and
+  // the wall clock at paint time. One frame at a time, with no React re-render
+  // and no CSS animation to fight about restart timing — so the bar reaches
+  // zero exactly when the decision fires, not several seconds early. A running
+  // deadline that is cancelled or fires leaves the effect (and its cleanup)
+  // with the consumer. Under prefers-reduced-motion the bar stays a static
+  // render-time width (updated by the ticker, like the label) instead of sweeping.
+  useEffect(() => {
+    if (!running || !deadline || deadline.mode !== 'running') return
+    const expiresAt = deadline.expiresAt
+    const totalMs = deadline.totalMs
+    const node = barRef.current
+    if (!node) return
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let raf = 0
+    const sync = () => {
+      node.style.width = `${runningClockPercent({ mode: 'running', expiresAt, totalMs }, Date.now())}%`
+      raf = requestAnimationFrame(sync)
+    }
+    raf = requestAnimationFrame(sync)
+    return () => cancelAnimationFrame(raf)
+  }, [running, deadline])
+
   if (view.kind === 'idle') return null
 
   if (view.kind === 'fired') {
@@ -54,9 +82,6 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
     )
   }
 
-  // Where this clock sits in its own budget, in ms since it was armed.
-  const elapsed = Math.max(0, Math.min(view.totalMs, view.totalMs - view.leftMs))
-
   return (
     <div className={`min-w-0 flex-1 ${className}`}>
       <div className="flex items-center gap-2 text-warn">
@@ -71,16 +96,9 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
         </button>
       </div>
       <div className="mt-1 h-[2px] w-full overflow-hidden rounded bg-line">
-        {/* .clock-drain supplies the name/timing/fill; the armed budget and the
-            elapsed offset are per-clock, so they go inline. A negative delay
-            starts the animation partway through, so a mid-countdown remount (or
-            the per-second tick) resumes at the true remaining width instead of
-            restarting from full. `width` alone is the fallback for a renderer
-            that does not run the animation. */}
-        <div
-          className="clock-drain h-full bg-warn"
-          style={{ width: `${view.percent}%`, animationDuration: `${view.totalMs}ms`, animationDelay: `${-elapsed}ms` }}
-        />
+        {/* Static width is the render-time fallback (and the reduced-motion
+            resting state); the effect keeps it honest frame by frame. */}
+        <div ref={barRef} className="h-full bg-warn" style={{ width: `${view.percent}%` }} />
       </div>
     </div>
   )

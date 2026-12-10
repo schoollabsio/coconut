@@ -4,6 +4,7 @@ import {
   CLOCK_MANUAL_LABEL,
   CLOCK_SPENT_LABEL,
   clockView,
+  runningClockPercent,
   runningCount,
 } from './approvalClock'
 import { AUTO_APPROVE_DEFAULTS, arm, type Deadline } from './autoApprove'
@@ -121,5 +122,38 @@ describe('runningCount', () => {
       e: { mode: 'manual' } as const,
     }
     expect(runningCount(deadlines)).toBe(2)
+  })
+})
+
+describe('runningClockPercent', () => {
+  it('is full at the instant the clock is armed', () => {
+    expect(runningClockPercent({ mode: 'running', expiresAt: NOW + 5_000, totalMs: 5_000 }, NOW)).toBe(100)
+  })
+
+  it('drains with the deadline, not the ticker', () => {
+    const deadline = { mode: 'running' as const, expiresAt: NOW + 5_000, totalMs: 5_000 }
+    expect(runningClockPercent(deadline, NOW + 2_500)).toBeCloseTo(50)
+    expect(runningClockPercent(deadline, NOW + 4_900)).toBeCloseTo(2)
+  })
+
+  it('reaches zero exactly at the deadline and never below', () => {
+    const deadline = { mode: 'running' as const, expiresAt: NOW + 5_000, totalMs: 5_000 }
+    expect(runningClockPercent(deadline, NOW + 5_000)).toBe(0)
+    expect(runningClockPercent(deadline, NOW + 5_100)).toBe(0)
+  })
+
+  it('never reads past a full bar when the deadline was armed for more left than it has', () => {
+    // A deadline armed for 10s but measured at a now that leaves 12s (the
+    // bar must not exceed the budget it will drain over).
+    expect(runningClockPercent({ mode: 'running', expiresAt: NOW + 12_000, totalMs: 10_000 }, NOW)).toBe(100)
+  })
+
+  it('does not trust a zero or negative budget', () => {
+    expect(runningClockPercent({ mode: 'running', expiresAt: NOW + 1, totalMs: 0 }, NOW)).toBe(0)
+  })
+
+  it('agrees with the label: left / totalMs, raw (not whole percents)', () => {
+    // 53s into a 120s budget: 67/120 = 55.83% — to the frame, not a whole percent.
+    expect(runningClockPercent({ mode: 'running', expiresAt: NOW + 120_000, totalMs: 120_000 }, NOW + 53_000)).toBeCloseTo(55.8333)
   })
 })

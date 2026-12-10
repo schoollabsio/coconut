@@ -1,6 +1,6 @@
 import type { TimelineEntry } from '../../timeline'
 import type { ToolCallGroup } from '../../toolGrouping'
-import type { ChatMessage, ToolCall } from '../../protocol'
+import type { AgentStatus, ChatMessage, ToolCall } from '../../protocol'
 
 export type RenderRow =
   | { kind: 'user'; key: string; message: ChatMessage }
@@ -111,6 +111,16 @@ export function sameGroup(a: ToolCallGroup, b: ToolCallGroup): boolean {
     a.toolCalls.length === b.toolCalls.length &&
     a.toolCalls.every((call, index) => call === b.toolCalls[index])
   )
+}
+
+/**
+ * Should the plain "Generating…" placeholder row be appended while the agent
+ * is busy? That row is the plain generating case only. It must not appear over
+ * an approval wait — the approval card carries the state — or over a running
+ * tool call — the in-progress tool row carries it.
+ */
+export function shouldShowGeneratingRow(status: AgentStatus): boolean {
+  return status !== 'awaiting_tool_approval' && status !== 'running_tool'
 }
 
 export function isNearBottom(scrollHeight: number, scrollTop: number, clientHeight: number, thresholdPx = 24): boolean {

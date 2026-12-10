@@ -7,7 +7,7 @@ import { buildTimeline } from '../timeline'
 import { buildRailPaths, type RailMeasure, type RailPath } from '../railGeometry'
 import { ChatForm } from './chat/ChatForm'
 import { ChatList } from './chat/ChatList'
-import { buildRailRows, type RenderRow } from './chat/chatUtils'
+import { buildRailRows, shouldShowGeneratingRow, type RenderRow } from './chat/chatUtils'
 import { useTailFollow } from './chat/useTailFollow'
 
 /** Distance from the bottom treated as "still at the tail" — a tolerance for the
@@ -29,8 +29,10 @@ export function Chat({ client }: { client: BackendClient }) {
   const hasLiveThinking = timeline.some((entry) => entry.kind === 'thinking' && !entry.message.thinkingDone)
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
   // The placeholder row is the plain generating case. The approval-wait case
-  // keeps its own flat hint instead.
-  const plainBusy = showBusy && status !== 'awaiting_tool_approval'
+  // keeps its own flat hint instead, and the running-tool case carries the
+  // state on the in-progress tool row — the "Generating…" node must not appear
+  // over it either.
+  const plainBusy = showBusy && shouldShowGeneratingRow(status)
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
     return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows

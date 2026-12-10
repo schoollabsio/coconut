@@ -20,8 +20,9 @@ export type ClockView =
   /** Nothing to show: the mode is off, or this approval has no clock. */
   | { kind: 'idle' }
   /** Counting down. `percent` is the time REMAINING, so the bar drains. It is
-   *  the static fallback: the live drain is the CSS animation sized on
-   *  `totalMs`, which lands on zero at exactly `expiresAt`. */
+   *  the static fallback for the bar; the live bar is driven frame by frame
+   *  from the same deadline (see runningClockPercent) so it reaches zero at
+   *  exactly the instant the decision fires. */
   | { kind: 'running'; label: string; percent: number; totalMs: number; leftMs: number }
   /** The clock ran out and fired; nothing left to count. */
   | { kind: 'fired'; label: string }
@@ -58,6 +59,22 @@ export function runningCount(deadlines: Record<string, Deadline>): number {
   return Object.values(deadlines).filter((deadline) => deadline.mode === 'running').length
 }
 
+/**
+ * Bar width (percent) for a running deadline — the same math the label's
+ * leftMs / totalMs derives, at frame resolution rather than whole percents,
+ * so the bar reaches zero exactly at the instant the clock fires. Derived
+ * only from the deadline and the wall clock, so it agrees with the label by
+ * construction — it can never drift early or stall past the real deadline.
+ */
+export function runningClockPercent(
+  deadline: { mode: 'running'; expiresAt: number; totalMs: number },
+  now: number,
+): number {
+  const left = Math.max(0, deadline.expiresAt - now)
+  const raw = deadline.totalMs > 0 ? (left / deadline.totalMs) * 100 : 0
+  return Math.min(100, Math.max(0, raw))
+}
+
 // ---------------------------------------------------------------- ticker ----
 
 type TickListener = () => void
@@ -88,8 +105,8 @@ export function refreshClock(): void {
 
 /** Re-render on the second. Shared by every visible countdown so ten pending
  *  approvals cost one interval, which stops when the last countdown unmounts.
- *  One second is enough for the seconds label, and the bar no longer depends on
- *  this ticker at all — see the drain animation in components/ApprovalClock.tsx. */
+ *  One second is enough for the seconds label — the bar is driven frame by
+ *  frame by the clock component, not by this ticker. */
 export function subscribeClock(listener: TickListener): () => void {
   tickListeners.add(listener)
   if (tickTimer === null) {
