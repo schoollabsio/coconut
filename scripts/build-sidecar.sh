@@ -3,7 +3,7 @@
 # runtime assets into build/sidecar/. Also compiles the coconut-login
 # helper (auth flows) next to the sidecar binary.
 #
-# Validated recipe (see task 3 spike, pi 0.84.2):
+# Validated recipe (pi 0.84.2):
 #   1. bun build --compile <pi-pkg>/dist/bun/cli.js   ← the BUN entry, not dist/cli.js
 #
 # Why the bun entry: pi lazy-loads its OAuth flow modules (auth/oauth/load.js)

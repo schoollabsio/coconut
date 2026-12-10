@@ -27,7 +27,6 @@ dev_mode:
       - frontend
       - bin
       - build/sidecar
-      - spike
       - testdata
       - .coconut   # agent sessions/transcripts — written on every turn
     file:
