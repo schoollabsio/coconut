@@ -232,6 +232,10 @@ export interface ContentSelectPayload {
 export interface WorkspaceInfo {
   path: string
   name: string
+  /** Host home directory at the time the workspace was last set; the header
+   *  collapses it to `~` when rendering the path. Optional so older backends
+   *  that omit it still parse. */
+  homeDir?: string
 }
 
 /** One settings validation finding; "error" blocks saving. */

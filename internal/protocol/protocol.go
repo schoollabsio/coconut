@@ -479,6 +479,9 @@ type ContentDoc struct {
 type WorkspaceInfo struct {
 	Path string `json:"path"`
 	Name string `json:"name"` // base name of the directory
+	// HomeDir is the host's home directory at the time the workspace last changed;
+	// the frontend collapses it to `~` when rendering the path.
+	HomeDir string `json:"homeDir"`
 }
 
 type AgentState struct {

@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
 import type { AgentSummary } from '../protocol'
 import { store, useUIState } from '../store'
 import { useAuthStatus } from '../useAuthStatus'
+import { collapseHome, truncateMiddle } from '../pathLabel'
 import { ProviderModelPicker } from './ProviderModelPicker'
 import { AutoApproveToggle } from './AutoApproveToggle'
 
@@ -15,6 +16,41 @@ export function Header({ client }: { client: BackendClient }) {
   const isFullscreen = useUIState((s) => s.isFullscreen)
   const authStatus = useAuthStatus(client)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // The path label is collapsed to `~/…` and middle-truncated to the cell it is
+  // allotted: once it would run into the auto-approve button, it keeps its
+  // beginning and end visible instead of spilling past it. The probe is an
+  // invisible full-width copy used purely to measure how many characters fit.
+  const pathLabel = workspace ? collapseHome(workspace.path, workspace.homeDir) : 'choose workspace…'
+  const pathSpanRef = useRef<HTMLSpanElement>(null)
+  const probeRef = useRef<HTMLSpanElement>(null)
+  const [maxChars, setMaxChars] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const span = pathSpanRef.current
+    const probe = probeRef.current
+    if (!span || !probe) return
+    const label = pathLabel
+    const recompute = () => {
+      const avail = span.clientWidth
+      const full = probe.offsetWidth
+      if (avail <= 0 || full <= 0 || label.length === 0) return
+      if (full <= avail) {
+        setMaxChars((cur) => (cur === label.length ? cur : label.length))
+        return
+      }
+      const avg = full / label.length
+      const next = Math.max(6, Math.floor(avail / avg))
+      setMaxChars((cur) => (cur === next ? cur : next))
+    }
+    recompute()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(recompute)
+    ro.observe(span)
+    return () => ro.disconnect()
+  }, [pathLabel])
+
+  const shownLabel = maxChars != null && pathLabel.length > maxChars ? truncateMiddle(pathLabel, maxChars) : pathLabel
 
   const fitName = () => {
     const el = inputRef.current
@@ -89,7 +125,7 @@ export function Header({ client }: { client: BackendClient }) {
       <button
         onClick={pickWorkspace}
         title={workspace ? `${workspace.path} — click to change` : 'Choose a workspace folder'}
-        className="no-drag flex items-center gap-2 min-w-0 rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
+        className="no-drag relative flex items-center gap-2 min-w-0 max-w-[40vw] rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
       >
         <svg
           className="w-3.5 h-3.5 shrink-0 text-faint group-hover:text-mute"
@@ -104,8 +140,12 @@ export function Header({ client }: { client: BackendClient }) {
             d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"
           />
         </svg>
-        <span className="font-mono text-xs text-dim truncate max-w-[40vw] group-hover:text-mute">
-          {workspace ? workspace.path : 'choose workspace…'}
+        <span ref={pathSpanRef} className="min-w-0 overflow-hidden whitespace-nowrap font-mono text-xs text-dim group-hover:text-mute">
+          {shownLabel}
+        </span>
+        {/* Invisible full-width copy, used to measure how much of the label fits. */}
+        <span ref={probeRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 invisible whitespace-nowrap font-mono text-xs">
+          {pathLabel}
         </span>
       </button>
       <div className="ml-auto flex items-center gap-1">

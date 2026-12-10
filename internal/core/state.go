@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -106,9 +107,13 @@ func (s *domainState) resetAgent() {
 }
 
 func (s *domainState) workspaceInfo() protocol.WorkspaceInfo {
+	// Best-effort: an unreachable home directory degrades the header's
+	// path to the raw absolute path rather than failing the snapshot.
+	home, _ := os.UserHomeDir()
 	return protocol.WorkspaceInfo{
-		Path: s.workspacePath,
-		Name: filepath.Base(s.workspacePath),
+		Path:    s.workspacePath,
+		Name:    filepath.Base(s.workspacePath),
+		HomeDir: home,
 	}
 }
 

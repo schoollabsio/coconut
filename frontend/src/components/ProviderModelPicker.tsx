@@ -93,7 +93,7 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
         className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-surface2 transition-colors"
       >
         <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-faint" />
-        <span className="font-mono text-[10px] text-faint">no provider</span>
+        <span className="font-mono text-[10px] text-faint whitespace-nowrap">no provider</span>
       </button>
     )
   }
@@ -113,11 +113,11 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
           onClick={() => toggle('provider')}
           disabled={busy}
           title="Switch provider (signed-in list)"
-          className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors"
+          className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors whitespace-nowrap"
         >
           {providerName(active)}
         </button>
-        <span className="font-mono text-[10px] text-faint">/</span>
+        <span className="font-mono text-[10px] text-faint whitespace-nowrap">/</span>
         <button
           onClick={() => toggle('model')}
           disabled={busy || !configured}
@@ -185,8 +185,10 @@ function chipLabels(activeModel: string, activeId: string, activeModels: AuthMod
   }
 }
 
+/** flex-wrap keeps the provider/model/status text from ever wrapping mid-token:
+ *  any wrap happens at a separator (the `/`) or between the two halves. */
 function chipClass(busy: boolean): string {
-  return `flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${busy ? 'opacity-60' : ''}`
+  return `flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 rounded-md px-2 py-1 transition-colors ${busy ? 'opacity-60' : ''}`
 }
 
 function dotClass(configured: boolean): string {
@@ -200,5 +202,5 @@ function modelTitle(configured: boolean, currentModelId: string): string {
 /** An unset model is a warning the session cannot run yet; a set one is plain text. */
 function modelClass(hasModel: boolean): string {
   const tone = hasModel ? 'text-mute hover:text-ink' : 'text-warn hover:text-ink'
-  return `font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
+  return `font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors whitespace-nowrap disabled:text-faint ${tone}`
 }
