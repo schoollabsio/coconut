@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -691,5 +692,427 @@ func TestBootSpecTwoEngines(t *testing.T) {
 	collectorB.mu.Unlock()
 	if firstSeq != 1 {
 		t.Fatalf("B first seq = %d, want 1 (seq spaces must be per-engine)", firstSeq)
+	}
+}
+
+// TestThinkingLevelFlow drives the runtime thinking-level controls against
+// fakepi: get (with levels) → set → wire event → snapshot.
+func TestThinkingLevelFlow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	fakepi := buildFakepi(t)
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go engine.Run(ctx)
+	defer engine.Shutdown()
+
+	// workspace.set starts the sidecar.
+	resp := sendCommand(t, engine, protocol.CmdWorkspaceSet, map[string]any{"path": t.TempDir()})
+	if !resp.OK {
+		t.Fatalf("workspace.set failed: %+v", resp.Error)
+	}
+	if _, ok := collector.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted")
+	}
+
+	// get: the live level comes from the state (seeded from get_state) and the
+	// levels come from the fakepi response.
+	resp = sendCommand(t, engine, protocol.CmdAgentThinkingGet, map[string]any{})
+	if !resp.OK {
+		t.Fatalf("agent.thinking.get failed: %+v", resp.Error)
+	}
+	var get protocol.ThinkingGetResult
+	unmarshalPayload(t, resp, &get)
+	if get.Level == "" {
+		t.Fatalf("get.Level empty: %+v", get)
+	}
+	if len(get.Levels) == 0 {
+		t.Fatalf("get.Levels empty: %+v", get)
+	}
+
+	// set: fakepi stores the level and emits the wire event, which the
+	// backend bridges into agent.thinking.changed.
+	resp = sendCommand(t, engine, protocol.CmdAgentThinkingSet, map[string]any{"level": "high"})
+	if !resp.OK {
+		t.Fatalf("agent.thinking.set failed: %+v", resp.Error)
+	}
+
+	payload, ok := collector.waitFor(t, 10*time.Second, "agent.thinking.changed", func(envType, name string, p json.RawMessage) bool {
+		if envType != "event" || name != protocol.EvAgentThinkingChanged {
+			return false
+		}
+		var tp protocol.ThinkingChangedPayload
+		if err := json.Unmarshal(p, &tp); err != nil {
+			return false
+		}
+		return tp.Level == "high"
+	})
+	if !ok {
+		t.Fatal("agent.thinking.changed never emitted")
+	}
+	var changed protocol.ThinkingChangedPayload
+	if err := json.Unmarshal(payload, &changed); err != nil {
+		t.Fatalf("changed payload: %v", err)
+	}
+
+	// snapshot carries the level.
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snap.State.ThinkingLevel != "high" {
+		t.Fatalf("snapshot thinkingLevel = %q, want high", snap.State.ThinkingLevel)
+	}
+}
+
+// runApprovalTurn drives one prompt → approval → approval.allow → completed cycle.
+func runApprovalTurn(t *testing.T, c *envelopeCollector, e *Engine, seenApprovals map[string]bool, prompt string) {
+	t.Helper()
+	resp := sendCommand(t, e, protocol.CmdAgentStart, map[string]any{"prompt": prompt})
+	if !resp.OK {
+		t.Fatalf("agent.start: %+v", resp.Error)
+	}
+	ap, ok := c.waitFor(t, 10*time.Second, "approval", func(envType, name string, p json.RawMessage) bool {
+		if envType != "event" || name != protocol.EvApprovalRequested {
+			return false
+		}
+		var apr protocol.ApprovalRequest
+		if err := json.Unmarshal(p, &apr); err != nil {
+			return false
+		}
+		return !seenApprovals[apr.ID]
+	})
+	if !ok {
+		t.Fatal("approval.requested never emitted")
+	}
+	var apr protocol.ApprovalRequest
+	if err := json.Unmarshal(ap, &apr); err != nil {
+		t.Fatalf("approval payload: %v", err)
+	}
+	seenApprovals[apr.ID] = true
+	resp = sendCommand(t, e, protocol.CmdApprovalRespond, map[string]any{
+		"approvalId": apr.ID,
+		"decision":   protocol.DecisionAllow,
+	})
+	if !resp.OK {
+		t.Fatalf("approval.respond: %+v", resp.Error)
+	}
+	if _, ok := c.waitFor(t, 10*time.Second, "completed", isEvent(protocol.EvAgentCompleted)); !ok {
+		t.Fatal("agent.completed never emitted")
+	}
+}
+
+func toolCallsSeen(snap protocol.Snapshot, tools ...string) bool {
+	seen := map[string]bool{}
+	for _, tc := range snap.State.Agent.ToolCalls {
+		if tc.Status == protocol.ToolDone {
+			seen[tc.Tool] = true
+		}
+	}
+	for _, tool := range tools {
+		if !seen[tool] {
+			return false
+		}
+	}
+	return true
+}
+
+func countEvents(c *envelopeCollector, name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, raw := range c.envs {
+		var head struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		if head.Type == "event" && head.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
+const modelSwitchSettingsYAML = `provider: radiance
+model: inkling-2-mini
+bashWhitelist:
+  - ls
+  - cat
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    apiKey: sk-local-test
+    models:
+      - id: inkling-2-mini
+      - id: inkling-2-mini-pro
+`
+
+const modelSwitchSettingsYAMLNew = `provider: radiance
+model: inkling-2-mini-pro
+bashWhitelist:
+  - ls
+  - cat
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    apiKey: sk-local-test
+    models:
+      - id: inkling-2-mini
+      - id: inkling-2-mini-pro
+`
+
+func writeSettingsYAML(t *testing.T, configDir, yaml string) {
+	t.Helper()
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "settings.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSessionRestoresPreviousTranscriptOnRestart is the regression test for
+// the restore-ordering bug (lastSessionFile overwritten by the fresh transcript
+// before the restore target was computed). The fresh-session fakepi seam forces
+// a new transcript per boot — like the real pi — so phase 2 must switch back to
+// the phase-1 transcript, not lose the history.
+func TestSessionRestoresPreviousTranscriptOnRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	fakepi := buildFakepi(t)
+	scenario, err := filepath.Abs("../../testdata/scenarios/todo-app.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	configDir := t.TempDir()
+
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+	t.Setenv("COCONUT_PI_SCENARIO", scenario)
+	t.Setenv("COCONUT_FAKEPI_FRESH_SESSION", "1")
+
+	seenApprovals := map[string]bool{}
+	checks := []string{"read", "propose_edit", "show_content"}
+
+	// ---- Phase 1 ----
+	c1 := &envelopeCollector{}
+	engine1, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c1.emit})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	go engine1.Run(ctx1)
+
+	resp := sendCommand(t, engine1, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+	if _, ok := c1.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted (phase 1)")
+	}
+
+	runApprovalTurn(t, c1, engine1, seenApprovals, "The delete button in my todo app isn't doing anything")
+	runApprovalTurn(t, c1, engine1, seenApprovals, "mark complete")
+
+	var snap1 protocol.Snapshot
+	if err := json.Unmarshal(engine1.RequestSnapshot(), &snap1); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if !toolCallsSeen(snap1, checks...) {
+		t.Fatalf("phase 1: missing tool calls: %+v", snap1.State.Agent.ToolCalls)
+	}
+
+	engine1.Shutdown()
+
+	// ---- Phase 2 ----
+	c2 := &envelopeCollector{}
+	engine2, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c2.emit})
+	if err != nil {
+		t.Fatalf("NewEngine (restart): %v", err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	defer engine2.Shutdown()
+	go engine2.Run(ctx2)
+
+	resp = sendCommand(t, engine2, protocol.CmdSessionRestore, map[string]any{})
+	if !resp.OK {
+		t.Fatalf("session.restore: %+v", resp.Error)
+	}
+	if _, ok := c2.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted (phase 2)")
+	}
+
+	var snap2 protocol.Snapshot
+	if err := json.Unmarshal(engine2.RequestSnapshot(), &snap2); err != nil {
+		t.Fatalf("snapshot (restart): %v", err)
+	}
+	if snap2.State.Workspace.Path != workspace {
+		t.Fatalf("workspace = %q, want %q", snap2.State.Workspace.Path, workspace)
+	}
+	if !toolCallsSeen(snap2, checks...) {
+		t.Fatalf("phase 2: tool calls not restored: %+v", snap2.State.Agent.ToolCalls)
+	}
+	if snap2.State.Content == nil || snap2.State.Content.Path != "content.md" {
+		t.Fatalf("phase 2: content not restored: %+v", snap2.State.Content)
+	}
+}
+
+// TestSettingsSaveModelOnlySkipsRestart pins the cheap path: a same-provider
+// model-only settings.save persists the config and applies set_model in flight
+// — no sidecar restart, no new session.restored.
+func TestSettingsSaveModelOnlySkipsRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	fakepi := buildFakepi(t)
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+
+	configDir := t.TempDir()
+	workspace := t.TempDir()
+	writeSettingsYAML(t, configDir, modelSwitchSettingsYAML)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go engine.Run(ctx)
+	defer engine.Shutdown()
+
+	resp := sendCommand(t, engine, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+	if _, ok := collector.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted")
+	}
+
+	beforeRestored := countEvents(collector, protocol.EvSessionRestored)
+	beforeSettings := countEvents(collector, protocol.EvSettingsChanged)
+
+	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	if !resp.OK {
+		t.Fatalf("settings.save failed: %+v", resp.Error)
+	}
+
+	if got := countEvents(collector, protocol.EvSessionRestored); got != beforeRestored {
+		t.Errorf("session.restored emitted %d times (was %d) — sidecar restarted", got, beforeRestored)
+	}
+	if got := countEvents(collector, protocol.EvSettingsChanged); got != beforeSettings+1 {
+		t.Errorf("settings.changed emitted %d times (was %d), want +1", got, beforeSettings)
+	}
+
+	disk, err := os.ReadFile(filepath.Join(configDir, "settings.yaml"))
+	if err != nil {
+		t.Fatalf("settings.yaml: %v", err)
+	}
+	if !strings.Contains(string(disk), "inkling-2-mini-pro") {
+		t.Errorf("settings.yaml on disk missing the new model:\n%s", disk)
+	}
+}
+
+// TestSettingsSaveRefusedWhileAgentRuns pins the busy gate: a run in flight
+// refuses the save (and nothing is persisted) until the run settles.
+func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	fakepi := buildFakepi(t)
+	scenario, err := filepath.Abs("../../testdata/scenarios/todo-app.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configDir := t.TempDir()
+	workspace := t.TempDir()
+	writeSettingsYAML(t, configDir, modelSwitchSettingsYAML)
+
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+	t.Setenv("COCONUT_PI_SCENARIO", scenario)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go engine.Run(ctx)
+	defer engine.Shutdown()
+
+	resp := sendCommand(t, engine, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+	if _, ok := collector.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted")
+	}
+
+	resp = sendCommand(t, engine, protocol.CmdAgentStart, map[string]any{"prompt": "The delete button in my todo app isn't doing anything"})
+	if !resp.OK {
+		t.Fatalf("agent.start: %+v", resp.Error)
+	}
+	ap, ok := collector.waitFor(t, 10*time.Second, "approval", isEvent(protocol.EvApprovalRequested))
+	if !ok {
+		t.Fatal("approval.requested never emitted")
+	}
+	var apr protocol.ApprovalRequest
+	if err := json.Unmarshal(ap, &apr); err != nil {
+		t.Fatalf("approval payload: %v", err)
+	}
+
+	// The run is in flight — the save must be refused...
+	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	if resp.OK {
+		t.Fatal("settings.save should be refused while the agent is running")
+	}
+	if resp.Error == nil || resp.Error.Code != "agent_busy" {
+		t.Fatalf("expected agent_busy error, got %+v", resp.Error)
+	}
+
+	// ...and nothing was persisted.
+	disk, err := os.ReadFile(filepath.Join(configDir, "settings.yaml"))
+	if err != nil {
+		t.Fatalf("settings.yaml: %v", err)
+	}
+	if string(disk) != modelSwitchSettingsYAML {
+		t.Errorf("settings.yaml should not have changed while the run is in flight:\n%s", disk)
+	}
+
+	// Let the run finish, then the save takes the cheap path.
+	resp = sendCommand(t, engine, protocol.CmdApprovalRespond, map[string]any{
+		"approvalId": apr.ID,
+		"decision":   protocol.DecisionAllow,
+	})
+	if !resp.OK {
+		t.Fatalf("approval.respond: %+v", resp.Error)
+	}
+	if _, ok := collector.waitFor(t, 10*time.Second, "completed", isEvent(protocol.EvAgentCompleted)); !ok {
+		t.Fatal("agent.completed never emitted")
+	}
+
+	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	if !resp.OK {
+		t.Fatalf("settings.save failed after the run settled: %+v", resp.Error)
 	}
 }

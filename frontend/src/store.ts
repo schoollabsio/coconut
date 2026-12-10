@@ -33,6 +33,8 @@ import {
   syncClocks as syncAutoClocks,
   type ClockTimers,
 } from './storeClocks'
+import * as settingsDrafts from './storeDraft'
+import * as authActions from './storeAuth'
 
 // The state shape lives in storeState.ts; re-exported so existing call sites
 // keep importing these types from './store'.
@@ -70,7 +72,7 @@ export class UIStore implements EventCtx {
    *  other windows are dropped — v3 broadcasts custom events app-wide. */
   windowName: string | null = null
 
-  subscribe = (listener: Listener): Unsubscribe => {
+  subscribe = (listener: Listener): () => void => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
@@ -98,11 +100,9 @@ export class UIStore implements EventCtx {
   }
   openAgentPicker(agents: AgentSummary[]) {
     this.set({ agentPickerOpen: true, agentList: agents })
-    this.notify()
   }
   closeAgentPicker() {
     this.set({ agentPickerOpen: false })
-    this.notify()
   }
   /** Update an agent's hasSystemPrompt badge locally after a save/clear. */
   setAgentHasPrompt(slug: string, has: boolean) {
@@ -113,6 +113,14 @@ export class UIStore implements EventCtx {
   setSettingsOpen(open: boolean) {
     this.set({ settingsOpen: open })
   }
+
+  /** Advanced-pane working draft (settings.yaml text the user is editing).
+   *  Kept in the store so it survives tab switches and modal close/reopen.
+   *  Passing null discards it. */
+  setSettingsDraft(text: string | null) {
+    settingsDrafts.setSettingsDraft(this, text)
+  }
+
   focusApproval(id: string | null) {
     // Content pin + diff pin survive: approval focus is chat-only (⌘⏎ + ring).
     this.set({ focusedApprovalId: id, focusedToolCallId: null })
@@ -155,25 +163,27 @@ export class UIStore implements EventCtx {
   // ------------------------------------------------------------------
 
   setAuthStatus(status: AuthStatusResult | null) {
-    const a = this.state.auth
-    // A new status snapshot supersedes any stale login flow for another
-    // provider; an in-flight flow for the SAME provider stays live.
-    const login = a.login && a.login.result === null ? a.login : null
-    this.set({ auth: { status, models: a.models, modelsFor: a.modelsFor, login } })
+    authActions.setAuthStatus(this, status)
   }
 
   setAuthModels(models: AuthModel[], provider: string) {
-    this.set({ auth: { ...this.state.auth, models, modelsFor: provider } })
+    authActions.setAuthModels(this, models, provider)
+  }
+
+  /** Drop the cached auth.models result so the next read refetches it. Called
+   *  when settings change — models.json may have been rewritten. */
+  clearAuthModels() {
+    authActions.clearAuthModels(this)
   }
 
   /** Begin tracking a login flow (from the auth.login response). */
   beginAuthLogin(payload: AuthLoginStartPayload & { loginId: string }) {
-    this.set({ auth: { ...this.state.auth, login: { loginId: payload.loginId, provider: payload.provider, steps: [], prompt: null, result: null } } })
+    authActions.beginAuthLogin(this, payload)
   }
 
   /** Drop a finished flow (user closed the panel after the outcome). */
   clearAuthLogin() {
-    this.set({ auth: { ...this.state.auth, login: null } })
+    authActions.clearAuthLogin(this)
   }
   dismissNotification(id: number) {
     this.set({ notifications: this.state.notifications.filter((n) => n.id !== id) })
@@ -324,9 +334,7 @@ export class UIStore implements EventCtx {
 
 }
 
-type Unsubscribe = () => void
-
-// ---------------------------------------------------------------------------
+// ───────────────────────────────────────────────────────────────────────────
 // React binding
 // ---------------------------------------------------------------------------
 

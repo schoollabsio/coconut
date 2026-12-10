@@ -100,6 +100,12 @@ export interface UIState {
   diffPin: DiffPin | null
   /** Raw settings.yaml text; edited in the settings modal. */
   settingsYaml: string | null
+  /** Advanced-pane working draft (settings.yaml text the user is editing). Not
+   *  backend truth — lives here so it survives tab switches and unmounts.
+   *  Null when there is no draft (the disk file is the source of truth). */
+  settingsDraft: string | null
+  /** Live thinking level (runtime; seeded from the snapshot). */
+  thinkingLevel: string
   settingsOpen: boolean
   /** Agent/session picker modal. */
   agentPickerOpen: boolean
@@ -131,6 +137,8 @@ export const initialState: UIState = {
   contentPinned: false,
   diffPin: null,
   settingsYaml: null,
+  settingsDraft: null,
+  thinkingLevel: '',
   settingsOpen: false,
   agentPickerOpen: false,
   agentList: [],

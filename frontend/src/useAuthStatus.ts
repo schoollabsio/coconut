@@ -33,9 +33,11 @@ export function useAuthStatus(client: BackendClient): AuthStatusResult | null {
 
     const off = client.onMessage((msg) => {
       if (msg.type === 'event' && msg.name === Ev.SettingsChanged) {
-        // Credentials may have moved or the active provider changed —
-        // drop the cache and re-resolve.
+        // Credentials may have moved, the active provider changed, and
+        // models.json may have been rewritten — drop both caches and
+        // re-resolve.
         store.setAuthStatus(null)
+        store.clearAuthModels()
         refresh()
       }
     })

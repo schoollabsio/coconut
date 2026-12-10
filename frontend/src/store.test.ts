@@ -461,6 +461,29 @@ describe('UIStore auth login flow', () => {
     expect(s.state.auth.modelsFor).toBe('b')
     expect(s.state.auth.models).toHaveLength(0)
   })
+
+  it('clearAuthModels empties the cache but keeps the in-flight login flow', () => {
+    const s = new UIStore()
+    s.setAuthModels([{ id: 'm1', name: 'M1', provider: 'a' }], 'a')
+    s.beginAuthLogin({ loginId: 'L1', provider: 'a', authType: 'oauth' })
+    s.clearAuthModels()
+    expect(s.state.auth.models).toEqual([])
+    expect(s.state.auth.modelsFor).toBe('')
+    expect(s.state.auth.login?.loginId).toBe('L1')
+  })
+})
+
+describe('settings draft (Advanced pane)', () => {
+  it('sets, ignores a no-op set and clears the draft', () => {
+    const s = new UIStore()
+    expect(s.state.settingsDraft).toBeNull()
+    s.setSettingsDraft('provider: x\n')
+    expect(s.state.settingsDraft).toBe('provider: x\n')
+    s.setSettingsDraft('provider: x\n') // same content — a no-op
+    expect(s.state.settingsDraft).toBe('provider: x\n')
+    s.setSettingsDraft(null)
+    expect(s.state.settingsDraft).toBeNull()
+  })
 })
 
 describe('content pin + library', () => {
@@ -689,5 +712,31 @@ describe('UIStore auto-approve', () => {
     restored.state.pendingApprovals = [approval('ap-1')]
     s.applyBackendMessage(restored)
     expect(s.state.autoApprove.deadlines['ap-1'].mode).toBe('cancelled')
+  })
+})
+
+describe('thinking level', () => {
+  it('agent.thinking.changed updates the live level', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.AgentThinkingChanged, { level: 'high' }))
+    expect(s.state.thinkingLevel).toBe('high')
+  })
+
+  it('a snapshot re-seeds the live level', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.AgentThinkingChanged, { level: 'max' }))
+    const next = snap(3)
+    next.state.thinkingLevel = 'low'
+    s.applyBackendMessage(next)
+    expect(s.state.thinkingLevel).toBe('low')
+  })
+
+  it('ignores a thinking event with an empty level', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.AgentThinkingChanged, { level: '' }))
+    expect(s.state.thinkingLevel).toBe('')
   })
 })

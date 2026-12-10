@@ -153,6 +153,10 @@ async function handleLogin(id: string, provider: string, authType: string) {
 
 async function handleStatus(id: string) {
   try {
+    // Re-read models.json (and the provider list) before serving — the
+    // backend may have saved new config since this process started.
+    // allowNetwork: false — the runtime defaults to the network otherwise.
+    await rt.refresh({ allowNetwork: false });
     // checkAuth is the reliable status source: it resolves stored credentials
     // and ambient sources. (getProviderAuthStatus/isUsingOAuth report
     // configured:false for stored OAuth credentials — verified against
@@ -179,6 +183,11 @@ async function handleStatus(id: string) {
 
 async function handleModels(id: string, provider?: string) {
   try {
+    // Same reasoning as handleStatus; targeted at one provider when known.
+    await rt.refresh({
+      allowNetwork: false,
+      ...(provider ? { providers: [provider] } : {}),
+    });
     const models = (await rt.getAvailable(provider)).map((m: any) => ({
       id: m.id,
       name: m.name,

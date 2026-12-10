@@ -3,7 +3,7 @@
  * plus approval request/resolve, which mutate the tool-call list alongside.
  */
 import { Ev } from './protocol'
-import type { AgentStatus, ApprovalRequest, ChatMessage, ThinkingCompletedPayload, ToolCall } from './protocol'
+import type { AgentStatus, ApprovalRequest, ChatMessage, ThinkingChangedPayload, ThinkingCompletedPayload, ToolCall } from './protocol'
 import type { EventCtx, EventHandler } from './storeEvents'
 
 /** Clear `streaming` without touching unchanged messages, so memoized chat
@@ -53,6 +53,12 @@ export const AGENT_EVENT_HANDLERS: Record<string, EventHandler> = {
       messages[idx] = { ...messages[idx], thinkingDone: true, thinkingMs: tp.durationMs }
     }
     ctx.setAgent({ messages })
+  },
+
+  [Ev.AgentThinkingChanged]: (ctx, payload) => {
+    const p = payload as ThinkingChangedPayload | undefined
+    if (!p || typeof p.level !== 'string' || p.level === '') return
+    ctx.set({ thinkingLevel: p.level })
   },
 
   // Finalize anything still streaming: a RAF-buffered token stream may have

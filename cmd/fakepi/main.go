@@ -95,6 +95,9 @@ type server struct {
 	cmdWaiter  *cmdWaiter
 	respWaiter *respWaiter
 
+	// thinkingLevel is the live thinking level, applied via set_thinking_level
+	// (mirrored in get_state and the thinking_level_changed wire event).
+	thinkingLevel string
 	cmdCh chan Command
 	done  chan struct{} // closed when stdin reaches EOF
 
@@ -190,8 +193,28 @@ func (s *server) dispatch(c Command) {
 	case "new_session":
 		s.st.clear()
 		s.aborted.Store(false)
+		s.thinkingLevel = ""
 		s.newSessionFile()
 		s.respondOK(c, map[string]any{"cancelled": false})
+	case "set_thinking_level":
+		level, _ := c.Msg["level"].(string)
+		if level == "" {
+			s.respondErr(c, "missing level")
+			return
+		}
+		s.thinkingLevel = level
+		s.emitEvent(map[string]any{"type": "thinking_level_changed", "level": level})
+		s.respondOK(c, map[string]any{"success": true})
+	case "set_model":
+		provider, _ := c.Msg["provider"].(string)
+		modelId, _ := c.Msg["modelId"].(string)
+		if provider == "" || modelId == "" {
+			s.respondErr(c, "missing provider/modelId")
+			return
+		}
+		s.respondOK(c, map[string]any{"success": true})
+	case "get_available_thinking_levels":
+		s.respondOK(c, map[string]any{"levels": []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}})
 	case "switch_session":
 		if p, _ := c.Msg["sessionPath"].(string); p != "" {
 			s.sessionFile.Store(p)
@@ -372,7 +395,10 @@ func fakeModel() map[string]any {
 // initSessionFile is called once at process startup. It reuses the
 // latest existing transcript file (so an on-disk session persists across
 // fakepi restarts, mirroring how the real pi persists to its config dir),
-// or creates a new one if none exists.
+// or creates a new one if none exists. The COCONUT_FAKEPI_FRESH_SESSION
+// env flag forces a fresh session file per boot — the real sidecar boots
+// into a new transcript and restores by switching back, which is what
+// restart/restore tests need to exercise.
 func (s *server) initSessionFile() {
 	s.transcriptMu.Lock()
 	defer s.transcriptMu.Unlock()
@@ -388,6 +414,7 @@ func (s *server) initSessionFile() {
 	}
 
 	// Find the latest existing transcript file by number.
+	fresh := os.Getenv("COCONUT_FAKEPI_FRESH_SESSION") != ""
 	var latestNum int
 	if entries, err := os.ReadDir(s.transcriptDir); err == nil {
 		for _, e := range entries {
@@ -399,7 +426,7 @@ func (s *server) initSessionFile() {
 		}
 	}
 
-	if latestNum > 0 {
+	if latestNum > 0 && !fresh {
 		path := filepath.Join(s.transcriptDir, fmt.Sprintf("session-%d.jsonl", latestNum))
 		s.sessionFile.Store(path)
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
@@ -408,8 +435,8 @@ func (s *server) initSessionFile() {
 		return
 	}
 
-	// No previous transcript — create a fresh one.
-	path := filepath.Join(s.transcriptDir, "session-1.jsonl")
+	// Fresh start — no previous transcript, or fresh-session mode: create a new one.
+	path := filepath.Join(s.transcriptDir, fmt.Sprintf("session-%d.jsonl", latestNum+1))
 	s.sessionFile.Store(path)
 	if f, err := os.Create(path); err == nil {
 		s.transcriptFile = f
@@ -482,10 +509,19 @@ func (s *server) openTranscriptFile(path string) {
 	}
 }
 
+// thinkingLevelForState reports the stored level, falling back to the
+// default when unset (new sessions with no explicit set yet).
+func (s *server) thinkingLevelForState() string {
+	if s.thinkingLevel == "" {
+		return "medium"
+	}
+	return s.thinkingLevel
+}
+
 func (s *server) stateData() map[string]any {
 	d := map[string]any{
 		"model":                 fakeModel(),
-		"thinkingLevel":         "medium",
+		"thinkingLevel":         s.thinkingLevelForState(),
 		"isStreaming":           s.streaming.Load(),
 		"isCompacting":          false,
 		"steeringMode":          "one-at-a-time",

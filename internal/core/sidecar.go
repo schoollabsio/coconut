@@ -106,10 +106,14 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 			return
 		}
 		var st struct {
-			SessionFile string `json:"sessionFile"`
-			SessionName string `json:"sessionName"`
+			SessionFile   string `json:"sessionFile"`
+			SessionName   string `json:"sessionName"`
+			ThinkingLevel string `json:"thinkingLevel"`
 		}
 		_ = json.Unmarshal(resp.Data, &st)
+		if st.ThinkingLevel != "" {
+			e.state.thinkingLevel = st.ThinkingLevel
+		}
 		agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
 		if st.SessionName != "" && st.SessionName != agent.Name {
 			// pi is display-name authoritative after a restore.
@@ -143,29 +147,60 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 			})
 		}
 
-		if st.SessionFile != "" && st.SessionFile != agent.LastSessionFile {
-			agent.LastSessionFile = st.SessionFile
-			_ = saveState(e.cfg.ConfigDir, e.state.app)
-		}
+		// Capture the session the user had open BEFORE this fresh transcript
+		// overwrites it. The fresh transcript is only kept when nothing gets
+		// restored (or restore fails and we fall back to fresh).
+		recorded := agent.LastSessionFile
 
 		target := switchTo
 		if target == "" && !fresh {
-			target = agent.LastSessionFile
+			target = recorded
 		}
+
+		restoreTo := ""
 		if target != "" && st.SessionFile != target && fileExists(target) {
-			e.sendPi("switch_session", map[string]any{"sessionPath": target}, func(resp piadapter.Response, err error) {
-				if err != nil || !resp.Success {
-					e.notify("warning", "could not restore previous session; starting fresh")
-				} else {
-					agent.LastSessionFile = target
-					sessionFile = target
+			restoreTo = target
+		}
+
+		if restoreTo == "" {
+			// No restore — keep the fresh transcript.
+			if st.SessionFile != "" && agent.LastSessionFile != st.SessionFile {
+				agent.LastSessionFile = st.SessionFile
+				_ = saveState(e.cfg.ConfigDir, e.state.app)
+			}
+			finish()
+			return
+		}
+
+		e.sendPi("switch_session", map[string]any{"sessionPath": restoreTo}, func(resp piadapter.Response, err error) {
+			if err != nil || !resp.Success {
+				// Restore failed — fall back to the fresh transcript.
+				e.notify("warning", "could not restore previous session; starting fresh")
+				if st.SessionFile != "" && agent.LastSessionFile != st.SessionFile {
+					agent.LastSessionFile = st.SessionFile
 					_ = saveState(e.cfg.ConfigDir, e.state.app)
 				}
 				finish()
+				return
+			}
+			agent.LastSessionFile = restoreTo
+			sessionFile = restoreTo
+			_ = saveState(e.cfg.ConfigDir, e.state.app)
+			// Refresh the live thinking level (a new session may
+			// carry a different level) before restoring history.
+			e.sendPi("get_state", nil, func(r2 piadapter.Response, err2 error) {
+				if err2 == nil && r2.Success {
+					var st2 struct {
+						ThinkingLevel string `json:"thinkingLevel"`
+					}
+					_ = json.Unmarshal(r2.Data, &st2)
+					if st2.ThinkingLevel != "" {
+						e.state.thinkingLevel = st2.ThinkingLevel
+					}
+				}
+				finish()
 			})
-			return
-		}
-		finish()
+		})
 	})
 }
 

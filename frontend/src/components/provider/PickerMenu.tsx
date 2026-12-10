@@ -89,3 +89,23 @@ export function ModelMenu({
     </>
   )
 }
+
+/** The thinking half: the levels the current model supports. */
+export function ThinkingMenu({
+  levels,
+  currentLevel,
+  onPick,
+}: {
+  levels: string[]
+  currentLevel: string
+  onPick: (level: string) => void
+}) {
+  return (
+    <>
+      <MenuLabel>thinking</MenuLabel>
+      {levels.map((lv) => (
+        <MenuRow key={lv} checked={currentLevel === lv} label={lv} onClick={() => onPick(lv)} />
+      ))}
+    </>
+  )
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
@@ -30,6 +31,10 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 		e.cmdAgentPromptGet(cmd, respond)
 	case protocol.CmdAgentPromptSet:
 		e.cmdAgentPromptSet(cmd, respond)
+	case protocol.CmdAgentThinkingGet:
+		e.cmdAgentThinkingGet(cmd, respond)
+	case protocol.CmdAgentThinkingSet:
+		e.cmdAgentThinkingSet(cmd, respond)
 	case protocol.CmdWorkspaceSet:
 		e.cmdWorkspaceSet(cmd, respond)
 	case protocol.CmdAgentStart:
@@ -439,18 +444,19 @@ func (e *Engine) cmdSettingsValidate(cmd protocol.Command, respond chan []byte) 
 
 // cmdSettingsSave validates the submitted YAML and refuses to persist when
 // it contains errors (the frontend shows the problems and keeps the modal
-// open). On success the sidecar restarts so the new config takes effect.
+// open). A model-only change against the running sidecar takes a cheap path
+// — apply set_model/set_thinking_level in flight, no restart, transcript
+// intact — while everything else (new models.json inputs, whitelist, keys,
+// provider, in-flight runs) falls back to the restart path so the new
+// config takes effect on a fresh launch.
 func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 	var p protocol.SettingsSavePayload
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		respond <- respondErr(cmd, "bad_payload", "settings.save needs {yaml}")
 		return
 	}
-	cfg, problems, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
-	if err != nil {
-		respond <- respondErr(cmd, "persist_failed", err.Error())
-		return
-	}
+
+	_, problems := parseSettingsYAML(p.YAML)
 	if HasErrors(problems) {
 		b, _ := json.Marshal(protocol.CommandResponse{
 			Type:      "command_response",
@@ -462,7 +468,28 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 		respond <- b
 		return
 	}
+
+	// A run in flight cannot safely adopt a new model/provider mid-turn —
+	// refuse the save instead of persisting a config that can't take effect.
+	if runInFlight(e.state.agentStatus) {
+		respond <- respondErr(cmd, "agent_busy", "agent is running — wait for it to finish, then save settings")
+		return
+	}
+
+	prev, _ := loadSettingsYAML(e.cfg.ConfigDir)
+
+	cfg, problems, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
+	if err != nil {
+		respond <- respondErr(cmd, "persist_failed", err.Error())
+		return
+	}
+
 	e.state.settings = cfg
+	if extra := os.Getenv("COCONUT_BASH_WHITELIST"); extra != "" {
+		// Runtime-only injection: the file never stores it, but the next
+		// launch must see it.
+		e.state.settings.EnsureBashWhitelist(strings.Split(extra, ",")...)
+	}
 	e.state.settingsRaw = p.YAML
 	e.emitEvent(protocol.EvSettingsChanged, protocol.SettingsYAMLPayload{YAML: p.YAML}, cmd.ID)
 
@@ -470,18 +497,102 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 	// to pi's credential store (auth.json). Best-effort, notified.
 	e.migrateYAMLApiKeyLocked(cfg)
 
-	// Launch-relevant settings may have changed; restart the sidecar.
-	if e.piUp {
-		e.stopSidecarLocked()
-		e.state.resetAgent()
-		e.startSidecarLocked(e.state.agentSlug, "", false, func(err error) {
-			if err != nil {
-				respond <- respondErr(cmd, "pi_start_failed", err.Error())
-				return
-			}
-			respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: p.YAML})
-		})
+	// Materialize models.json immediately rather than waiting for the
+	// sidecar restart — prepareSidecarConfig normally writes it on every
+	// boot, but when the agent is down no boot will happen. Best-effort:
+	// settings.yaml is already persisted and must not be rolled back.
+	if err := prepareSidecarConfig(e.cfg.ConfigDir, cfg); err != nil {
+		e.notify("warning", "models.json materialization failed: "+err.Error())
+	}
+
+	if e.tryApplyModelSwitch(cmd, respond, prev, cfg, p.YAML) {
 		return
 	}
-	respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: p.YAML})
+
+	e.restartForSettingsSave(cmd, respond, p.YAML)
+}
+
+// tryApplyModelSwitch returns true when the save was fully handled without
+// a sidecar restart. Only same-provider model-only changes qualify;
+// everything else falls through to the restart path.
+func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, prev, cfg Settings, raw string) bool {
+	if prev.Provider != cfg.Provider {
+		return false
+	}
+	if !settingsEqualExceptModel(prev, cfg) {
+		return false
+	}
+	if !e.piUp || e.pi == nil {
+		return false
+	}
+
+	oldProvider, oldModelId, oldSuffix, oldOk := resolveModelSwitch(prev.Model, prev.Provider)
+	newProvider, newModelId, newSuffix, newOk := resolveModelSwitch(cfg.Model, cfg.Provider)
+	if !oldOk || !newOk {
+		return false
+	}
+	if oldProvider != newProvider || newProvider != cfg.Provider {
+		return false
+	}
+	if oldModelId == newModelId && oldSuffix == newSuffix {
+		// Comment/format-only change — nothing to apply.
+		respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: raw})
+		return true
+	}
+
+	if newModelId != oldModelId {
+		// Change the model in flight; the session keeps its transcript and
+		// history. Failure falls back to the restart path.
+		e.sendPi("set_model", map[string]any{"provider": cfg.Provider, "modelId": newModelId},
+			func(resp piadapter.Response, err error) {
+				if err != nil || !resp.Success {
+					e.restartForSettingsSave(cmd, respond, raw)
+					return
+				}
+				e.applyThinkingSuffix(cmd, respond, raw, newSuffix)
+			})
+		return true
+	}
+
+	// Same model — only the thinking suffix may have changed.
+	e.applyThinkingSuffix(cmd, respond, raw, newSuffix)
+	return true
+}
+
+// applyThinkingSuffix applies the new suffix, if any, via set_thinking_level;
+// an empty suffix leaves the level untouched (mirrors the launch path, which
+// only seeds the level from the model string when set).
+func (e *Engine) applyThinkingSuffix(cmd protocol.Command, respond chan []byte, raw string, newSuffix string) {
+	if newSuffix == "" {
+		respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: raw})
+		return
+	}
+	e.sendPi("set_thinking_level", map[string]any{"level": newSuffix},
+		func(resp piadapter.Response, err error) {
+			if err != nil || !resp.Success {
+				e.restartForSettingsSave(cmd, respond, raw)
+				return
+			}
+			respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: raw})
+		})
+}
+
+// restartForSettingsSave is the fallback path: stop the sidecar, reset the
+// agent, and relaunch with the new config. The transcript is kept on disk
+// and restored at launch. An agent that is already down gets no restart —
+// the save just persists the config for the next launch.
+func (e *Engine) restartForSettingsSave(cmd protocol.Command, respond chan []byte, raw string) {
+	if !e.piUp {
+		respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: raw})
+		return
+	}
+	e.stopSidecarLocked()
+	e.state.resetAgent()
+	e.startSidecarLocked(e.state.agentSlug, "", false, func(err error) {
+		if err != nil {
+			respond <- respondErr(cmd, "pi_start_failed", err.Error())
+			return
+		}
+		respond <- respondOK(cmd, protocol.SettingsYAMLPayload{YAML: raw})
+	})
 }

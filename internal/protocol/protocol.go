@@ -88,6 +88,8 @@ const (
 	CmdAgentList        = "agent.list"       // scan workspace agents + sessions
 	CmdAgentPromptGet   = "agent.prompt.get" // read an agent's custom system prompt
 	CmdAgentPromptSet   = "agent.prompt.set" // write (or clear) an agent's custom system prompt
+	CmdAgentThinkingSet   = "agent.thinking.set" // set the live thinking level (runtime, no restart)
+	CmdAgentThinkingGet   = "agent.thinking.get" // current level + the levels the model supports
 	CmdWorkspacePick    = "workspace.pick"   // opens native dir picker
 	CmdWorkspaceSet     = "workspace.set"
 	CmdAgentStart       = "agent.start"
@@ -135,6 +137,7 @@ const (
 	EvNotification           = "notification.created"
 	EvAgentThinkingCompleted = "agent.thinking.completed"
 	EvAgentPromptChanged     = "agent.prompt.changed" // custom system prompt saved/cleared
+	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
 
 	// Auth login flow (all carry a loginId; the frontend renders the
 	// steps as they arrive).
@@ -187,6 +190,23 @@ type AgentPromptSetPayload struct {
 type AgentPromptResult struct {
 	Slug   string `json:"slug"`
 	Prompt string `json:"prompt"`
+}
+
+// ThinkingSetPayload sets the live thinking level.
+type ThinkingSetPayload struct {
+	Level string `json:"level"`
+}
+
+// ThinkingGetResult is the agent.thinking.get response: the live level plus
+// the levels the current model supports.
+type ThinkingGetResult struct {
+	Level  string   `json:"level"`
+	Levels []string `json:"levels"`
+}
+
+// ThinkingChangedPayload is the agent.thinking.changed event payload.
+type ThinkingChangedPayload struct {
+	Level string `json:"level"`
 }
 
 // AgentSummary is one agent in a workspace scan.
@@ -497,6 +517,7 @@ type SnapshotState struct {
 	ContentLibrary   []ContentEntry    `json:"contentLibrary,omitempty"`
 	PendingApprovals []ApprovalRequest `json:"pendingApprovals"`
 	SettingsYAML     string            `json:"settingsYaml"`
+	ThinkingLevel    string            `json:"thinkingLevel,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

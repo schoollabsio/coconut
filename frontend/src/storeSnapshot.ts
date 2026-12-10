@@ -37,6 +37,7 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     focusedApprovalId,
     focusedToolCallId: reconcileToolFocus(focusedApprovalId, prev, s),
     settingsYaml: s.settingsYaml,
+    thinkingLevel: s.thinkingLevel ?? '',
   }
 }
 

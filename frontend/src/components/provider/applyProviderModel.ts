@@ -1,6 +1,7 @@
 import { BackendClient } from '../../backend'
 import { Cmd, type SettingsValidateResult } from '../../protocol'
 import { withProviderModel } from '../../yamlPatch'
+import { store } from '../../store'
 
 /**
  * Whether Apply can run at all: a provider must be selected, and if the
@@ -26,6 +27,13 @@ export async function saveProviderModel(
 ): Promise<string | null> {
   const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
   const base = cur.ok && cur.payload ? cur.payload.yaml : fallbackYaml
+  // A dirty Advanced-pane draft lives only in the store — the on-disk YAML
+  // never includes it. Saving over it would silently drop the user's edits;
+  // refuse instead and ask them to save or discard it first.
+  const pendingDraft = store.state.settingsDraft
+  if (pendingDraft != null && pendingDraft !== base) {
+    return 'Save or discard your unsaved changes in Settings → Advanced first'
+  }
   const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, {
     yaml: withProviderModel(base, provider, model || null),
   })

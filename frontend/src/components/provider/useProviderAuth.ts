@@ -70,8 +70,7 @@ export function useProviderAuth(client: BackendClient) {
   // Models for the selected provider.
   useEffect(() => {
     if (provider) fetchModels(provider)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider])
+  }, [provider, settingsYaml, fetchModels])
 
   // When a login completes, re-pull status so the chip flips to signed-in.
   useEffect(() => {

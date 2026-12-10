@@ -231,6 +231,26 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 		}
 	}
 
+	// Reasoning warning: a model declared in a custom providers: entry without
+	// reasoning: true cannot surface thinking levels — the dropdown offers only
+	// "off" even though the endpoint may still reason.
+	if s.Provider != "" && s.Model != "" {
+		if provider, modelId, _, ok := resolveModelSwitch(s.Model, s.Provider); ok {
+			if p, found := s.Providers[provider]; found {
+				for _, m := range p.Models {
+					mid, _ := m["id"].(string)
+					if strings.TrimSpace(mid) != modelId {
+						continue
+					}
+					if reasoning, _ := m["reasoning"].(bool); !reasoning {
+						prob("warning", "providers.%s: model %q declares no reasoning: true — thinking levels will be limited to off", provider, modelId)
+					}
+					break
+				}
+			}
+		}
+	}
+
 	// Credential visibility check (warning only — a proxy may need no key,
 	// and OAuth/ambient setups are beyond our inspection).
 	if s.Provider != "" {

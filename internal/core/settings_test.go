@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jschool/coconut/internal/protocol"
 	"gopkg.in/yaml.v3"
 )
 
@@ -360,4 +361,169 @@ func TestWriteModelsJSON(t *testing.T) {
 	}
 }
 
+// settings.save must materialize models.json even when the sidecar is down —
+// the agent directory is normally rewritten on every sidecar boot, but with
+// no boot there would be no other write.
+func TestSettingsSaveMaterializesModelsJSONWithNoSidecar(t *testing.T) {
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No sidecar was started, so the save path must write models.json itself.
+	raw := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    models:
+      - id: m1
+`
+	payload, _ := json.Marshal(protocol.SettingsSavePayload{YAML: raw})
+	cmd := protocol.Command{Name: protocol.CmdSettingsSave, Payload: payload}
+	respCh := make(chan []byte, 1)
+	engine.cmdSettingsSave(cmd, respCh)
+	var resp protocol.CommandResponse
+	if err := json.Unmarshal(<-respCh, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK {
+		t.Fatalf("save failed: %+v", resp.Error)
+	}
+	data, err := os.ReadFile(filepath.Join(engine.cfg.ConfigDir, "agent", "models.json"))
+	if err != nil {
+		t.Fatalf("models.json was not materialized at save time: %v", err)
+	}
+	var doc struct {
+		Providers map[string]map[string]any `json:"providers"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Providers["myproxy"] == nil {
+		t.Fatalf("models.json missing the custom provider: %s", data)
+	}
+}
+
 func boolPtr(b bool) *bool { return &b }
+
+func TestValidateCustomModelReasoningWarns(t *testing.T) {
+	yaml := `
+provider: radiance
+model: inkling-2-mini
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    models:
+      - id: inkling-2-mini
+      - id: inkling-2-mini-pro
+        reasoning: true
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if hasSeverity(msgs, "error") {
+		t.Fatalf("expected no errors, got %v", msgs)
+	}
+	if !containsMsg(msgs, "inkling-2-mini") || !containsMsg(msgs, "reasoning: true") {
+		t.Fatalf("expected a reasoning warning for the active model, got %v", msgs)
+	}
+	if containsMsg(msgs, "inkling-2-mini-pro") {
+		t.Fatalf("must not warn for the model that declares reasoning: %v", msgs)
+	}
+}
+
+func TestValidateCustomModelReasoningNotWarnedWhenSet(t *testing.T) {
+	yaml := `
+provider: radiance
+model: inkling-2-mini
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    apiKey: sk-test
+    models:
+      - id: inkling-2-mini
+        reasoning: true
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if len(msgs) != 0 {
+		t.Fatalf("expected no warnings, got %v", msgs)
+	}
+}
+
+func TestValidateCustomModelReasoningWarnsExplicitFalse(t *testing.T) {
+	yaml := `
+provider: radiance
+model: inkling-2-mini
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    models:
+      - id: inkling-2-mini
+        reasoning: false
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if !containsMsg(msgs, "reasoning: true") {
+		t.Fatalf("expected explicit reasoning: false to warn, got %v", msgs)
+	}
+}
+
+func TestValidateCustomModelReasoningNotWarnedForUnknownActiveModel(t *testing.T) {
+	// The active model is not declared in the providers: entry — validation
+	// has nothing to say about it here (launch failures are pi's domain).
+	yaml := `
+provider: radiance
+model: inkling-2-mini
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    models:
+      - id: something-else
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if containsMsg(msgs, "reasoning") {
+		t.Fatalf("expected no reasoning warning, got %v", msgs)
+	}
+}
+
+func TestValidateCustomModelReasoningWithThinkingSuffix(t *testing.T) {
+	yaml := `
+provider: radiance
+model: inkling-2-mini:high
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    models:
+      - id: inkling-2-mini
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if !containsMsg(msgs, "inkling-2-mini") || containsMsg(msgs, "inkling-2-mini:high") {
+		t.Fatalf("expected the warning to name the model id (not the suffix), got %v", msgs)
+	}
+}
+
+func TestValidateCustomModelReasoningGlobPatternSkips(t *testing.T) {
+	yaml := `
+provider: radiance
+model: inkling-2-*/pattern
+bashWhitelist: [ls]
+providers:
+  radiance:
+    baseUrl: http://localhost/radiance/v1
+    api: openai-completions
+    models:
+      - id: inkling-2-mini
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if containsMsg(msgs, "reasoning") {
+		t.Fatalf("expected no warning for an unresolvable model pattern, got %v", msgs)
+	}
+}

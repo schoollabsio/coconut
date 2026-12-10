@@ -47,6 +47,8 @@ type domainState struct {
 	pendingByID       map[string]pendingApproval
 	restoredToolCalls []restoredToolCall
 	dismissedToolCalls map[string]bool // toolCallId → user dismissed the approval
+	// live thinking level (refreshed from get_state + thinking_level_changed)
+	thinkingLevel string
 }
 
 type toolStartInfo struct {
@@ -98,6 +100,7 @@ func (s *domainState) resetAgent() {
 	s.pendingByID = map[string]pendingApproval{}
 	s.restoredToolCalls = nil
 	s.dismissedToolCalls = map[string]bool{}
+	s.thinkingLevel = ""
 	s.timelineSeq = 0
 	s.thinkText = ""
 	s.thinkStart = time.Time{}
@@ -149,6 +152,7 @@ func (s *domainState) snapshot() protocol.SnapshotState {
 		ContentLibrary:   library,
 		PendingApprovals: appr,
 		SettingsYAML:     s.settingsRaw,
+		ThinkingLevel:    s.thinkingLevel,
 	}
 }
 

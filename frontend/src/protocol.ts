@@ -68,6 +68,8 @@ export const Cmd = {
   AgentList: 'agent.list',
   AgentPromptGet: 'agent.prompt.get',
   AgentPromptSet: 'agent.prompt.set',
+  AgentThinkingGet: 'agent.thinking.get',
+  AgentThinkingSet: 'agent.thinking.set',
   WorkspacePick: 'workspace.pick',
   WorkspaceSet: 'workspace.set',
   AgentStart: 'agent.start',
@@ -115,6 +117,7 @@ export const Ev = {
   Notification: 'notification.created',
   AgentThinkingCompleted: 'agent.thinking.completed',
   AgentPromptChanged: 'agent.prompt.changed',
+  AgentThinkingChanged: 'agent.thinking.changed',
 
   // Auth login flow (all carry a loginId)
   AuthLoginStarted: 'auth.login.started',
@@ -409,6 +412,7 @@ export interface SnapshotState {
   contentLibrary?: ContentEntry[]
   pendingApprovals: ApprovalRequest[]
   settingsYaml: string
+  thinkingLevel?: string
 }
 
 /** One agent in a workspace scan (agent.list / workspace.changed). */
@@ -436,6 +440,22 @@ export interface AgentPromptSetPayload {
 export interface AgentPromptResult {
   slug: string
   prompt: string
+}
+
+/** agent.thinking.set payload. */
+export interface ThinkingSetPayload {
+  level: string
+}
+
+/** agent.thinking.get response: the live level plus the levels the model supports. */
+export interface ThinkingGetResult {
+  level: string
+  levels: string[]
+}
+
+/** agent.thinking.changed event payload. */
+export interface ThinkingChangedPayload {
+  level: string
 }
 
 export interface SessionSummary {

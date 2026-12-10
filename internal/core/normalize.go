@@ -265,6 +265,16 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 	case "agent_end":
 		// agent_settled follows when the run is truly done; nothing here.
 
+	case "thinking_level_changed":
+		var m struct {
+			Level string `json:"level"`
+		}
+		if err := json.Unmarshal(ev.Raw, &m); err != nil || m.Level == "" {
+			return
+		}
+		e.state.thinkingLevel = m.Level
+		e.emitEvent(protocol.EvAgentThinkingChanged, protocol.ThinkingChangedPayload{Level: m.Level}, "")
+
 	case "agent_settled":
 		e.setStatus(protocol.StatusIdle, "")
 		e.emitEvent(protocol.EvAgentCompleted, nil, "")

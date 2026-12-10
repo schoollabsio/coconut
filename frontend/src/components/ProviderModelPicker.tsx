@@ -4,31 +4,41 @@ import {
   Cmd,
   type AuthModel,
   type AuthStatusResult,
-  type SettingsValidateResult,
 } from '../protocol'
 import { store, useUIState } from '../store'
-import { modelDisplayName, resolveModelId } from '../modelRef'
-import { withProviderModel } from '../yamlPatch'
-import { ModelMenu, ProviderMenu } from './provider/PickerMenu'
+import { ModelMenu, ProviderMenu, ThinkingMenu } from './provider/PickerMenu'
+import { useThinkingLevels } from './provider/useThinkingLevels'
 import { providerName } from './provider/pieces'
+import {
+  activeSelection,
+  chipClass,
+  chipLabels,
+  dotClass,
+  modelClass,
+  modelTitle,
+  saveSelection,
+} from './provider/chipUtils'
 
 /**
- * Header chip: "<provider> / <model>" for the live session. Each half is a
- * quick picker — the provider half lists signed-in providers (switching
- * clears the model so the user re-picks for the new provider), the model
- * half lists the active provider's models. Both apply immediately via
- * settings.save (the sidecar restarts with the new selection) and track
- * the live session through auth.status, which useAuthStatus refreshes on
- * every settings.changed.
+ * Header chip: "<provider> / <model> / <thinking>" for the live session. The
+ * provider half lists signed-in providers (switching clears the model so the
+ * user re-picks for the new provider), the model half lists the active
+ * provider's models and the thinking half lists the live model's levels —
+ * applied in place, no sidecar restart. Provider and model apply immediately
+ * via settings.save and track the live session through auth.status, which
+ * useAuthStatus refreshes on every settings.changed.
  */
 export function ProviderModelPicker({ client, status }: { client: BackendClient; status: AuthStatusResult | null }) {
   const models = useUIState((s) => s.auth.models)
   const modelsFor = useUIState((s) => s.auth.modelsFor)
-  const [open, setOpen] = useState<'none' | 'provider' | 'model'>('none')
+  const thinkingLevel = useUIState((s) => s.thinkingLevel)
+  const [open, setOpen] = useState<'none' | 'provider' | 'model' | 'thinking'>('none')
   const [busy, setBusy] = useState(false)
 
   const { activeId, active, configured, activeModel } = activeSelection(status)
   const activeModels = modelsFor === activeId ? models : []
+
+  const { levels: thinkingLevels, setLevel: setThinkingLevel } = useThinkingLevels(client, activeId, activeModel, configured)
 
   // Warm the model cache for the active provider so the chip can show the
   // friendly model name and the popover opens with the list ready.
@@ -47,7 +57,7 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
     return () => {
       cancelled = true
     }
-  }, [client, activeId, configured])
+  }, [client, activeId, configured, modelsFor])
 
   // Escape closes the popover (backdrop click handled inline below).
   useEffect(() => {
@@ -64,20 +74,7 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
     setBusy(true)
     setOpen('none')
     try {
-      // Pull the freshest YAML (the Advanced pane may hold unsaved edits).
-      const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
-      if (!cur.ok || !cur.payload) {
-        store.pushNotification('error', cur.error?.message ?? 'failed to read settings')
-        return
-      }
-      const next = withProviderModel(cur.payload.yaml, provider, model)
-      const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: next })
-      if (!resp.ok) {
-        const problems = resp.payload?.problems?.map((p) => p.message).join(' · ')
-        store.pushNotification('error', problems ?? resp.error?.message ?? 'settings save failed')
-      }
-      // Success: settings.changed lands -> useAuthStatus refetches
-      // auth.status -> the chip re-renders with the new provider/model.
+      await saveSelection(client, provider, model)
     } catch (err) {
       store.pushNotification('error', String(err))
     } finally {
@@ -103,7 +100,45 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
     .filter((p) => p.configured)
     .sort((a, b) => providerName(a).localeCompare(providerName(b)))
 
-  const toggle = (which: 'provider' | 'model') => setOpen((cur) => (cur === which ? 'none' : which))
+  const toggle = (which: 'provider' | 'model' | 'thinking') => setOpen((cur) => (cur === which ? 'none' : which))
+
+  const renderPopoverMenu = () => {
+    if (open === 'provider') {
+      return (
+        <ProviderMenu
+          providers={signedIn}
+          activeId={activeId}
+          onPick={(id) => void apply(id, null)}
+          onClose={() => setOpen('none')}
+          onManage={() => {
+            setOpen('none')
+            store.setSettingsOpen(true)
+          }}
+        />
+      )
+    }
+    if (open === 'thinking') {
+      return (
+        <ThinkingMenu
+          levels={thinkingLevels}
+          currentLevel={thinkingLevel}
+          onPick={(lv) => {
+            setOpen('none')
+            void setThinkingLevel(lv)
+          }}
+        />
+      )
+    }
+    return (
+      <ModelMenu
+        providerLabel={providerName(active)}
+        models={activeModels}
+        loading={modelsFor !== activeId}
+        currentModelId={currentModelId}
+        onPick={(id) => void apply(activeId, id)}
+      />
+    )
+  }
 
   return (
     <div className="no-drag relative">
@@ -126,32 +161,19 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
         >
           {modelLabel}
         </button>
+        <ThinkingSegment
+          levels={thinkingLevels}
+          currentLevel={thinkingLevel}
+          disabled={busy || !configured}
+          onPick={() => toggle('thinking')}
+        />
       </div>
 
       {open !== 'none' && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen('none')} />
           <div className="absolute right-0 top-full z-50 mt-1 w-64 max-h-80 overflow-y-auto rounded-lg border border-line bg-base py-1 shadow-xl">
-            {open === 'provider' ? (
-              <ProviderMenu
-                providers={signedIn}
-                activeId={activeId}
-                onPick={(id) => void apply(id, null)}
-                onClose={() => setOpen('none')}
-                onManage={() => {
-                  setOpen('none')
-                  store.setSettingsOpen(true)
-                }}
-              />
-            ) : (
-              <ModelMenu
-                providerLabel={providerName(active)}
-                models={activeModels}
-                loading={modelsFor !== activeId}
-                currentModelId={currentModelId}
-                onPick={(id) => void apply(activeId, id)}
-              />
-            )}
+            {renderPopoverMenu()}
           </div>
         </>
       )}
@@ -159,46 +181,20 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
   )
 }
 
-// ---------------------------------------------------------------------------
-// Derivations. The chip is small but reads a lot of state: what is selected,
-// how it is labelled, and how much of it is dimmed while a save is in flight.
-// Each is a pure lookup so the component reads as the chip it draws.
-// ---------------------------------------------------------------------------
-
-function activeSelection(status: AuthStatusResult | null) {
-  const activeId = status?.activeProvider ?? ''
-  const active = status?.providers.find((p) => p.id === activeId) ?? null
-  return {
-    activeId,
-    active,
-    configured: !!active?.configured,
-    activeModel: status?.activeModel ?? '',
-  }
-}
-
-/** The model half shows the friendly name and keeps the raw id as the tooltip. */
-function chipLabels(activeModel: string, activeId: string, activeModels: AuthModel[]) {
-  if (!activeModel) return { currentModelId: '', modelLabel: 'choose model…' }
-  return {
-    currentModelId: resolveModelId(activeModel, activeId, activeModels),
-    modelLabel: modelDisplayName(activeModel, activeId, activeModels),
-  }
-}
-
-function chipClass(busy: boolean): string {
-  return `flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${busy ? 'opacity-60' : ''}`
-}
-
-function dotClass(configured: boolean): string {
-  return `w-1.5 h-1.5 rounded-full shrink-0 ${configured ? 'bg-accent' : 'bg-faint'}`
-}
-
-function modelTitle(configured: boolean, currentModelId: string): string {
-  return configured ? `Model: ${currentModelId || 'unset'} — click to pick` : 'Sign in to pick a model'
-}
-
-/** An unset model is a warning the session cannot run yet; a set one is plain text. */
-function modelClass(hasModel: boolean): string {
-  const tone = hasModel ? 'text-mute hover:text-ink' : 'text-warn hover:text-ink'
-  return `font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
+/** Third chip segment: the live thinking level — hidden when the model has none. */
+function ThinkingSegment({ levels, currentLevel, disabled, onPick }: { levels: string[]; currentLevel: string; disabled: boolean; onPick: () => void }) {
+  if (levels.length === 0) return null
+  return (
+    <>
+      <span className="font-mono text-[10px] text-faint">/</span>
+      <button
+        onClick={onPick}
+        disabled={disabled}
+        title={`Thinking: ${currentLevel || 'unset'} — click to change`}
+        className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint"
+      >
+        {currentLevel || '…'}
+      </button>
+    </>
+  )
 }
