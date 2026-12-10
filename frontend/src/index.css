@@ -188,19 +188,14 @@ html, body, #root {
 .ellipsis span:nth-child(2) { animation-delay: .28s; }
 .ellipsis span:nth-child(3) { animation-delay: .56s; }
 
-/* The auto-approve countdown. The bar drains off the budget the timer was armed
-   with (duration/delay are set inline from the deadline), so it reaches zero at
-   exactly the instant the decision is sent rather than on the last React tick
-   before it — which is why the whole width, not a percent, is animated. */
-@keyframes clock-drain {
-  from { width: 100%; }
-  to { width: 0%; }
-}
-.clock-drain {
-  animation-name: clock-drain;
-  animation-timing-function: linear;
-  /* Hold at empty: after the clock fires, an unfilled bar is the truth. */
-  animation-fill-mode: forwards;
+/* The auto-approve countdown bar. Its width is set inline from the same
+   clockView() (deadline + on + now) that drives the seconds label beside it,
+   so the label and the bar can never disagree about the remaining time — and
+   both land on zero at the same instant the store's timer fires the decision.
+   The 1s transition just smooths the per-second tick into a gentle drain; it
+   carries no timing of its own to drift out of sync. */
+.clock-bar {
+  transition: width 1000ms linear;
 }
 
 /* Sticky user prompt in the chat timeline (Gemini-style). */
@@ -260,8 +255,7 @@ html, body, #root {
 
 /* Inline approval card in the chat timeline (mockup v8). */
 .approval {
-  border: 1px solid rgba(217, 160, 91, 0.35);
-  background: rgba(217, 160, 91, 0.06);
+  background: rgba(217, 160, 91, 0.14);
   border-radius: 12px;
   padding: 12px 14px;
 }
@@ -458,10 +452,10 @@ html, body, #root {
   .animate-spin {
     animation: none;
   }
-  /* .clock-drain is NOT disabled: freezing it would misreport a live deadline
-     for the whole countdown, worse than a very small amount of motion. Steps
-     keep it legible without a smooth sweep. */
-  .clock-drain {
-    animation-timing-function: steps(12, end);
+  /* .clock-bar is NOT disabled: freezing it would misreport a live deadline
+     for the whole countdown. Snapping to the per-second width keeps it legible
+     without a smooth sweep. */
+  .clock-bar {
+    transition: none;
   }
 }

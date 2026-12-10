@@ -20,8 +20,8 @@ export type ClockView =
   /** Nothing to show: the mode is off, or this approval has no clock. */
   | { kind: 'idle' }
   /** Counting down. `percent` is the time REMAINING, so the bar drains. It is
-   *  the static fallback: the live drain is the CSS animation sized on
-   *  `totalMs`, which lands on zero at exactly `expiresAt`. */
+   *  the one number both the seconds label and the bar read, so neither can
+   *  disagree with the deadline the timer is armed with. */
   | { kind: 'running'; label: string; percent: number; totalMs: number; leftMs: number }
   /** The clock ran out and fired; nothing left to count. */
   | { kind: 'fired'; label: string }
@@ -88,8 +88,8 @@ export function refreshClock(): void {
 
 /** Re-render on the second. Shared by every visible countdown so ten pending
  *  approvals cost one interval, which stops when the last countdown unmounts.
- *  One second is enough for the seconds label, and the bar no longer depends on
- *  this ticker at all — see the drain animation in components/ApprovalClock.tsx. */
+ *  One second is enough for the seconds label and for the bar: both read from
+ *  this ticker and a single clockView, so they always agree. */
 export function subscribeClock(listener: TickListener): () => void {
   tickListeners.add(listener)
   if (tickTimer === null) {
