@@ -6,14 +6,13 @@ import { store, useUIState } from '../store'
 /**
  * ApprovalClock — the countdown strip on an approval card and in the panel.
  *
- * The bar drains on a CSS animation sized from the armed budget, not off the
- * per-second ticker: it reaches zero at exactly the instant the store's timer
- * fires the decision. Ticking the bar through React could never land there — a
- * whole-second ticker plus a rounded percent means the last frame painted before
- * expiry always still has a slice left. The ticker now only keeps the seconds
- * label current, and each tick re-seeks the animation to the true elapsed time
- * (a negative animation-delay), which also heals a window that was throttled
- * while hidden.
+ * Both the time-remaining label and the bar come out of the same `clockView`,
+ * which is derived from the deadline itself — the very window the decision timer
+ * will honour — and the shared per-frame clock (subscribeClock) both reads and
+ * drives, so the label and the bar always agree and the bar reaches zero at
+ * exactly the instant the store's timer fires the decision. Ticking the bar on a
+ * whole-second ticker could never land there — a rounded percent always leaves a
+ * slice on the last frame.
  * Renders nothing while auto-approve is off, so default cards are unchanged —
  * which is why `className` styles the root here rather than the component
  * carrying a margin that would show up as a gap in an idle card.
@@ -25,9 +24,8 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
   const deadline = auto.deadlines[approval.id]
   const running = auto.on && deadline?.mode === 'running'
   // Only a running clock subscribes: with the mode off — the default — no card
-  // ticks at all, and the shared interval never starts. The wall clock arrives
-  // as a subscription rather than a Date.now() call here, because React
-  // requires render to be pure.
+  // runs the loop, and nothing polls. The wall clock arrives as a subscription
+  // rather than a Date.now() call here, because React requires render to be pure.
   const now = useSyncExternalStore(running ? subscribeClock : noTick, clockSnapshot, clockSnapshot)
   const view = clockView(deadline, auto.on, now)
   if (view.kind === 'idle') return null
@@ -54,9 +52,6 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
     )
   }
 
-  // Where this clock sits in its own budget, in ms since it was armed.
-  const elapsed = Math.max(0, Math.min(view.totalMs, view.totalMs - view.leftMs))
-
   return (
     <div className={`min-w-0 flex-1 ${className}`}>
       <div className="flex items-center gap-2 text-warn">
@@ -71,16 +66,10 @@ export function ApprovalClock({ approval, className = '' }: { approval: Budgetab
         </button>
       </div>
       <div className="mt-1 h-[2px] w-full overflow-hidden rounded bg-line">
-        {/* .clock-drain supplies the name/timing/fill; the armed budget and the
-            elapsed offset are per-clock, so they go inline. A negative delay
-            starts the animation partway through, so a mid-countdown remount (or
-            the per-second tick) resumes at the true remaining width instead of
-            restarting from full. `width` alone is the fallback for a renderer
-            that does not run the animation. */}
-        <div
-          className="clock-drain h-full bg-warn"
-          style={{ width: `${view.percent}%`, animationDuration: `${view.totalMs}ms`, animationDelay: `${-elapsed}ms` }}
-        />
+        {/* Sized off the same fraction the label's seconds are derived from, so
+            the bar shrinks to empty at exactly the instant the deadline passes.
+            The frame loop keeps `now` current, so no animation is needed. */}
+        <div className="h-full bg-warn" style={{ width: `${view.fraction * 100}%` }} />
       </div>
     </div>
   )

@@ -43,7 +43,7 @@ describe('clockView', () => {
     expect(clockView(clock(NOW + 5_000), true, NOW)).toEqual({
       kind: 'running',
       label: 'auto-approves in 5s',
-      percent: 100,
+      fraction: 1,
       totalMs: 5_000,
       leftMs: 5_000,
     })
@@ -52,31 +52,31 @@ describe('clockView', () => {
   it('drains the bar as the clock runs down', () => {
     const expires = NOW + FLOOR
     const mid = clockView(clock(expires), true, NOW + FLOOR / 2)
-    expect(mid).toMatchObject({ label: 'auto-approves in 3s', percent: 50, leftMs: FLOOR / 2 })
+    expect(mid).toMatchObject({ label: 'auto-approves in 3s', fraction: 0.5, leftMs: FLOOR / 2 })
     const late = clockView(clock(expires), true, NOW + FLOOR - 100)
-    expect(late).toMatchObject({ label: 'auto-approves in 1s', percent: 2, leftMs: 100 })
+    expect(late).toMatchObject({ label: 'auto-approves in 1s', fraction: 0.02, leftMs: 100 })
   })
 
   it('says auto-approving once the budget is gone but the timer has not landed', () => {
     expect(clockView(clock(NOW - 1), true, NOW)).toEqual({
       kind: 'running',
       label: 'auto-approving…',
-      percent: 0,
+      fraction: 0,
       totalMs: FLOOR,
       leftMs: 0,
     })
   })
 
   it('never shows more than full or less than empty', () => {
-    expect(clockView(clock(NOW + FLOOR * 3), true, NOW)).toMatchObject({ percent: 100 })
-    expect(clockView(clock(NOW - FLOOR * 3), true, NOW)).toMatchObject({ percent: 0 })
+    expect(clockView(clock(NOW + FLOOR * 3), true, NOW)).toMatchObject({ fraction: 1 })
+    expect(clockView(clock(NOW - FLOOR * 3), true, NOW)).toMatchObject({ fraction: 0 })
   })
 
   it('sizes the bar off the budget the deadline was armed with', () => {
     // The approval's own prose would price at the floor; the deadline says
     // 20s, and the deadline wins — that is the number the timer will honour.
     const view = clockView(clock(NOW + 10_000, 20_000), true, NOW)
-    expect(view).toMatchObject({ percent: 50, totalMs: 20_000, leftMs: 10_000 })
+    expect(view).toMatchObject({ fraction: 0.5, totalMs: 20_000, leftMs: 10_000 })
   })
 
   describe('at a non-second-aligned instant (the bar-fires-early regression)', () => {
@@ -87,12 +87,12 @@ describe('clockView', () => {
     const deadline = arm(armedAt, approval)
 
     it('never advertises more than the budget it was armed with', () => {
-      expect(clockView(deadline, true, armedAt)).toMatchObject({ label: 'auto-approves in 5s', percent: 100 })
+      expect(clockView(deadline, true, armedAt)).toMatchObject({ label: 'auto-approves in 5s', fraction: 1 })
     })
 
     it('is empty at the instant the timer fires', () => {
       const fires = deadline.mode === 'running' ? deadline.expiresAt : NOW
-      expect(clockView(deadline, true, fires)).toMatchObject({ percent: 0, leftMs: 0 })
+      expect(clockView(deadline, true, fires)).toMatchObject({ fraction: 0, leftMs: 0 })
     })
 
     it('never over-reports the time left at any point in the countdown', () => {

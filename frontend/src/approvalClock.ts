@@ -19,10 +19,11 @@ export const CLOCK_MANUAL_LABEL = 'no timer · it was already waiting'
 export type ClockView =
   /** Nothing to show: the mode is off, or this approval has no clock. */
   | { kind: 'idle' }
-  /** Counting down. `percent` is the time REMAINING, so the bar drains. It is
-   *  the static fallback: the live drain is the CSS animation sized on
-   *  `totalMs`, which lands on zero at exactly `expiresAt`. */
-  | { kind: 'running'; label: string; percent: number; totalMs: number; leftMs: number }
+  /** Counting down. `fraction` is the time REMAINING as a 0..1 share of the
+   *  budget the timer was armed with, unrounded — the bar's width, so it shrinks
+   *  smoothly to empty. `label` and `fraction` come out of this one `view`, so
+   *  they always agree with each other and with the deadline. */
+  | { kind: 'running'; label: string; fraction: number; totalMs: number; leftMs: number }
   /** The clock ran out and fired; nothing left to count. */
   | { kind: 'fired'; label: string }
   /** The user took the countdown back, for good. */
@@ -45,11 +46,11 @@ export function clockView(deadline: Deadline | undefined, on: boolean, now: numb
 
   const left = remainingMs(deadline, now)
   const totalMs = deadline.totalMs
+  const fraction = Math.max(0, Math.min(1, left / totalMs))
   // The gap between this and `fired` is the window between the expiry the maths
   // can see and the moment the store's timer actually lands.
-  if (left === 0) return { kind: 'running', label: 'auto-approving…', percent: 0, totalMs, leftMs: 0 }
-  const percent = Math.max(0, Math.min(100, Math.round((left / totalMs) * 100)))
-  return { kind: 'running', label: `auto-approves in ${secondsLabel(left)}`, percent, totalMs, leftMs: left }
+  if (left === 0) return { kind: 'running', label: 'auto-approving…', fraction: 0, totalMs, leftMs: 0 }
+  return { kind: 'running', label: `auto-approves in ${secondsLabel(left)}`, fraction, totalMs, leftMs: left }
 }
 
 /** How many approvals are counting down right now. "On" alone does not say
@@ -58,18 +59,18 @@ export function runningCount(deadlines: Record<string, Deadline>): number {
   return Object.values(deadlines).filter((deadline) => deadline.mode === 'running').length
 }
 
-// ---------------------------------------------------------------- ticker ----
+// -------------------------------------------------------------------- now ----
 
 type TickListener = () => void
 
 const tickListeners = new Set<TickListener>()
-let tickTimer: ReturnType<typeof setInterval> | null = null
+let frameId: number | null = null
 
-/** The countdown's "now", in RAW milliseconds, refreshed only by the ticker.
+/** The countdown's "now", in RAW milliseconds, read by the rAF loop below.
  *
  *  useSyncExternalStore needs a getSnapshot that is stable until a change is
- *  announced, so the wall clock is read here on tick rather than in render. It
- *  is deliberately NOT quantised to whole seconds: flooring biased every painted
+ *  announced, so the wall clock lives here rather than in render. It is
+ *  deliberately NOT quantised to whole seconds: flooring biased every painted
  *  countdown up to a full second ahead of the time actually left, so a card
  *  still read "1s" with a 10-20% bar at the instant the timer fired. */
 let currentNow = Date.now()
@@ -78,31 +79,37 @@ export function clockSnapshot(): number {
   return currentNow
 }
 
-/** Re-read the wall clock and re-render every countdown. The interval calls this
- *  once a second; App.tsx also calls it when the window comes back, where the
- *  interval may have been throttled (or slept clean through) while hidden. */
+/** Re-read the wall clock and re-render every countdown. App.tsx also calls it
+ *  when the window comes back, where the frame loop may have been throttled
+ *  (or slept clean through) while the window was hidden. */
 export function refreshClock(): void {
   currentNow = Date.now()
   for (const listener of [...tickListeners]) listener()
 }
 
-/** Re-render on the second. Shared by every visible countdown so ten pending
- *  approvals cost one interval, which stops when the last countdown unmounts.
- *  One second is enough for the seconds label, and the bar no longer depends on
- *  this ticker at all — see the drain animation in components/ApprovalClock.tsx. */
+function frameStep(): void {
+  refreshClock()
+  frameId = tickListeners.size > 0 ? requestAnimationFrame(frameStep) : null
+}
+
+/** Re-render every visible countdown on EVERY frame, so the time-remaining
+ *  label and the drain bar always read the same instant — and the bar reaches
+ *  zero at exactly the instant the timer fires. The loop runs only while at
+ *  least one countdown is mounted, so ten pending approvals cost one frame
+ *  loop rather than ten, and an idle UI costs nothing. */
 export function subscribeClock(listener: TickListener): () => void {
   tickListeners.add(listener)
-  if (tickTimer === null) {
+  if (frameId === null) {
     // Baseline for the first paint: a fresh countdown must not render against
     // the stale `now` whatever counted down here last.
     currentNow = Date.now()
-    tickTimer = setInterval(refreshClock, 1_000)
+    frameId = requestAnimationFrame(frameStep)
   }
   return () => {
     tickListeners.delete(listener)
-    if (tickListeners.size === 0 && tickTimer) {
-      clearInterval(tickTimer)
-      tickTimer = null
+    if (tickListeners.size === 0 && frameId !== null) {
+      cancelAnimationFrame(frameId)
+      frameId = null
     }
   }
 }
