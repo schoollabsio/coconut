@@ -45,7 +45,7 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
         }
       }}
       title={call.why || undefined}
-      className={rowClassName(lane, pending, focused)}
+      className={rowClassName(lane, pending, call.status === 'running', focused)}
     >
       {lane === 'child' && <div className="w-[10px] shrink-0" />}
       <RailMarker
@@ -71,15 +71,17 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
 // Tailwind classes are assembled.
 // ---------------------------------------------------------------------------
 
-function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
+function rowClassName(lane: Lane, pending: boolean, running: boolean, focused: boolean): string {
   const indent = lane === 'child' ? 'flex pb-[14px]' : 'flex pb-[22px]'
-  const tone = pending ? 'text-warn' : focused ? 'text-ink' : 'text-dim hover:text-mute'
+  // In-progress tool calls read orange/yellow, like pending-approval rows —
+  // green is not in play for an in-progress tool call.
+  const tone = pending || running ? 'text-warn' : focused ? 'text-ink' : 'text-dim hover:text-mute'
   return `${indent} group toolrow-group w-full items-start rounded-[6px] py-1.5 text-left text-[13px] leading-[1.5] transition-colors cursor-pointer ${tone}`
 }
 
-/** The rail dot: error and dismissed are red, running pulses, anything else is the idle outline. */
+/** The rail dot: error and dismissed are red, running pulses orange, anything else is the idle outline. */
 export function markerClass(status: ToolCallStatus): string {
   if (status === 'error' || status === 'dismissed') return 'bg-danger'
-  if (status === 'running') return 'bg-ok animate-pulse'
+  if (status === 'running') return 'bg-warn animate-pulse'
   return 'bg-dim border-info'
 }
