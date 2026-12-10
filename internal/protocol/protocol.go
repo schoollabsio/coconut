@@ -477,8 +477,9 @@ type ContentDoc struct {
 }
 
 type WorkspaceInfo struct {
-	Path string `json:"path"`
-	Name string `json:"name"` // base name of the directory
+	Path    string `json:"path"`
+	Name    string `json:"name"` // base name of the directory
+	HomeDir string `json:"homeDir,omitempty"` // the user's home directory; lets the client collapse a leading home prefix to ~
 }
 
 type AgentState struct {
