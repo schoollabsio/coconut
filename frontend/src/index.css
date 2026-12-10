@@ -258,10 +258,13 @@ html, body, #root {
   color: var(--text);
 }
 
-/* Inline approval card in the chat timeline (mockup v8). */
+/* Inline approval card in the chat timeline (mockup v8). No border: the card
+   reads as a filled surface, and the focused `ring-1` on the card shell (see
+   ApprovalCardRow) is the focus indicator. The background stays warm but
+   clearly lighter than before, so the approval request reads as the loud
+   moment it is. */
 .approval {
-  border: 1px solid rgba(217, 160, 91, 0.35);
-  background: rgba(217, 160, 91, 0.06);
+  background: rgba(217, 160, 91, 0.14);
   border-radius: 12px;
   padding: 12px 14px;
 }

@@ -28,9 +28,11 @@ export function Chat({ client }: { client: BackendClient }) {
   const lastMsg = messages[messages.length - 1]
   const hasLiveThinking = timeline.some((entry) => entry.kind === 'thinking' && !entry.message.thinkingDone)
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
-  // The placeholder row is the plain generating case. The approval-wait case
-  // keeps its own flat hint instead.
-  const plainBusy = showBusy && status !== 'awaiting_tool_approval'
+  // The placeholder row is the plain generating case. The approval-wait and
+  // running-tool cases keep their own markers instead: the approval keeps its
+  // flat hint, and a live tool call already shows a pulsing rail marker, so
+  // "Generating..." on top of it would double-signal.
+  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && status !== 'running_tool'
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
     return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows
