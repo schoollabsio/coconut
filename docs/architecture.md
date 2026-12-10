@@ -3,6 +3,8 @@
 Coconut is a desktop coding-agent app. A `pi` sidecar process runs the agent
 loop; a Go backend owns domain state and bridges the UI; a React frontend
 renders an event-driven chat timeline and content panel.
+See [vocabulary.md](vocabulary.md) for the canonical definitions of the core
+concepts used in this document.
 
 ## High-Level Diagram
 

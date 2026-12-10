@@ -31,6 +31,16 @@ Read `docs/plans/PLAN.md` (the full technical spec) and `README.md` first.
 
 ---
 
+## Vocabulary
+
+`docs/vocabulary.md` is the canonical reference for the proper nouns used
+across this repo (pi sidecar, coconut extension, login helper, Engine, UI
+store, content library, approvals, seq/snapshots, ...). When a change
+introduces, renames, or redefines a core concept, update that file in the
+same pass.
+
+---
+
 ## Key design principles
 
 ### 1. Approval-gated editing
