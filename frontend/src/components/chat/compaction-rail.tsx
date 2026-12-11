@@ -10,7 +10,7 @@ import * as compactionActions from '../../store-compaction'
  *  - while compaction runs: a pulsing marker + spinner flank a dark-pink,
  *    italic "Compacting…" label, with pink lines extending to either edge;
  *  - once done: the marker/spinner/lines drop away and the label becomes a
- *    clickable "Compacted" that opens the summary in the content panel.
+ *    clickable "Compacted" that opens the summary in the content modal.
  */
 export function CompactionRail() {
   const compaction = useUIState((s) => s.compaction)

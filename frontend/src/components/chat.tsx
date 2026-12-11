@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
-import { useUIState } from '../store'
+import { store, useUIState } from '../store'
 import { dismissPendingApprovals } from '../approval-actions'
 import { buildTimeline } from '../timeline'
 import { buildRailPaths, type RailMeasure, type RailPath } from '../rail-geometry'
@@ -155,7 +155,7 @@ export function Chat({ client }: { client: BackendClient }) {
         bodyRef={bodyRef}
         onScroll={onScroll}
       />
-      <ChatForm draft={draft} setDraft={setDraft} busy={busy} onSend={send} onCancel={cancel} />
+      <ChatForm draft={draft} setDraft={setDraft} busy={busy} onSend={send} onCancel={cancel} onOpenContent={() => store.setContentModalOpen(true)} />
     </>
   )
 }

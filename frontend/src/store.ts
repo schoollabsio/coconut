@@ -114,6 +114,11 @@ export class UIStore implements EventCtx {
     this.set({ settingsOpen: open })
   }
 
+  /** Open / close the content modal (document icon, show_content, Compacted rail). */
+  setContentModalOpen(open: boolean) {
+    this.set({ contentModalOpen: open })
+  }
+
   /** Advanced-pane working draft (settings.yaml text the user is editing).
    *  Kept in the store so it survives tab switches and modal close/reopen.
    *  Passing null discards it. */
@@ -138,24 +143,12 @@ export class UIStore implements EventCtx {
     this.set({ contentPinned: true, focusedApprovalId: null, focusedToolCallId: null, diffPin: null })
   }
 
-  /** Pin the panel to a diff view (from a "view diff ⤢" link). Deliberate,
+  /** Pin the modal to a diff view (from a "view diff ⤢" link). Deliberate,
    *  user-driven: wins over a transient tool-call focus (cleared here) but not
    *  over approval focus (⌘⏎ target). The pin survives resync; the ✕ in the
-   *  panel header is the way out. */
+   *  modal header is the way out. */
   pinDiff(pin: DiffPin) {
     this.set({ diffPin: pin, focusedToolCallId: null })
-  }
-
-  /** Clear the pinned diff view (✕ in the panel header). Does NOT touch tool
-   *  focus — the ✕ caller decides whether to also un-highlight the chat row. */
-  clearDiffPin() {
-    this.set({ diffPin: null })
-  }
-
-  /** Remove the chat-row highlight for a tool call (✕ in the panel header).
-   *  Keeps approval focus (⌘⏎ target) intact. */
-  unfocusToolCall() {
-    this.set({ focusedToolCallId: null })
   }
 
   // ------------------------------------------------------------------

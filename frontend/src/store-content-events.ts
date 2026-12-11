@@ -1,5 +1,5 @@
 /**
- * Content-panel / session-lifecycle event handlers: what the panel shows,
+ * Content-modal / session-lifecycle event handlers: what the modal shows,
  * workspace + session switches, and the local notification channel.
  */
 import { Ev } from './protocol'
@@ -10,7 +10,7 @@ import type { EventHandler } from './store-events'
 export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
   [Ev.ContentUpdated]: (ctx, payload) => {
     const doc = (payload as ContentDoc | null) ?? null
-    // Fresh agent output shows itself (the panel is the document surface now,
+    // Fresh agent output shows itself (the modal is the document surface now,
     // not the approval surface): pin on arrival, drop on null.
     let contentPinned = ctx.state.contentPinned
     if (doc == null) contentPinned = false

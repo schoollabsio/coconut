@@ -61,6 +61,15 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
           </button>
         )}
       </span>
+      {call.tool === 'show_content' && (
+        <button
+          type="button"
+          onClick={() => store.setContentModalOpen(true)}
+          className="shrink-0 rounded-md border border-line px-2 py-0.5 text-xs text-mute hover:text-ink hover:border-linestrong transition-colors"
+        >
+          View
+        </button>
+      )}
     </div>
   )
 }, (prev, next) => prev.call === next.call && prev.lane === next.lane && prev.focused === next.focused)

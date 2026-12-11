@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { BackendClient } from '../backend'
 import { store, useUIState } from '../store'
 import type { PanelView } from '../panel-view'
@@ -12,19 +13,24 @@ import { panelHeader } from './content/panel-header'
 import type { ContentEntry } from '../protocol'
 
 /**
- * Right panel: the fenced content area. Precedence (see resolvePanelView):
- *  - tool:     a focused tool call renders tool detail (what/why/steps/command)
- *  - diff:     a user-pinned diff view (the "view diff ⤢" link) renders the
- *              full diff — nothing else shows it
- *  - content:  a show_content document (latest, or a pinned library entry)
- *  - empty:    placeholder
+ * The content modal: a blocking, right-edge panel that replaces the old right
+ * sidebar (issue #44). It renders the same three view kinds the sidebar did —
+ * a focused tool call, a user-pinned diff, and a `show_content` / library
+ * document — but now floats over the chat instead of sitting beside it.
  *
- * Approvals are NOT panel views — they live in the chat timeline.
+ * Precedence (see resolvePanelView) is unchanged:
+ *   1. an explicitly focused tool call
+ *   2. a user-pinned diff view
+ *   3. user-pinned content (picked from the library dropdown)
+ *   4. the latest content
+ *   5. empty
+ *
  * The header hosts the content-library picker for documents (tool/diff views
- * host a ✕ instead, which clears the transient view and returns the panel to
- * its baseline).
+ * host a ✕ instead, which closes the modal). Dismiss via the ✕, clicking the
+ * backdrop, or Escape.
  */
-export function ContentPanel({ client }: { client: BackendClient }) {
+export function ContentModal({ client }: { client: BackendClient }) {
+  const open = useUIState((s) => s.contentModalOpen)
   const content = useUIState((s) => s.content)
   const contentLibrary = useUIState((s) => s.contentLibrary)
   const toolCalls = useUIState((s) => s.agent.toolCalls)
@@ -32,24 +38,37 @@ export function ContentPanel({ client }: { client: BackendClient }) {
   const contentPinned = useUIState((s) => s.contentPinned)
   const diffPin = useUIState((s) => s.diffPin)
 
+  // Escape closes the modal.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') store.setContentModalOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  if (!open) return null
+
   const view = resolvePanelView({ focusedToolCallId, diffPin, contentPinned, content, toolCalls })
   const header = panelHeader(view, content?.path ?? null)
-
-  const closeView = () => {
-    store.clearDiffPin()
-    if (view.kind === 'tool') store.unfocusToolCall()
-  }
+  const close = () => store.setContentModalOpen(false)
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-base overflow-hidden">
-      <PanelHeaderRow view={view} header={header} contentLibrary={contentLibrary} client={client} onClose={closeView} />
-      <PanelBody view={view} hasLibrary={contentLibrary.length > 0} />
-    </div>
+    <>
+      {/* Backdrop: clicking it closes the modal. */}
+      <div className="fixed inset-0 z-40 bg-base/70" onClick={close} />
+      {/* The modal: a full-height right-edge panel, like the Settings modal. */}
+      <div className="fixed no-drag right-0 top-0 bottom-0 z-50 w-full max-w-3xl flex flex-col bg-base border-l border-line shadow-2xl overflow-hidden">
+        <ModalHeader view={view} header={header} contentLibrary={contentLibrary} client={client} onClose={close} />
+        <ModalBody view={view} hasLibrary={contentLibrary.length > 0} />
+      </div>
+    </>
   )
 }
 
-/** The header line: a picker for documents, a ✕ for tool/diff views. */
-function PanelHeaderRow({
+/** The header line: a picker for documents, a ✕ to close the modal. */
+function ModalHeader({
   view,
   header,
   contentLibrary,
@@ -76,18 +95,16 @@ function PanelHeaderRow({
       ) : (
         <span className="truncate text-sm text-dim font-mono">{header.fileLabel}</span>
       )}
-      {!isDocument && (
-        <button type="button" onClick={onClose} className="dismiss-btn ml-auto" title="Close this view" aria-label="Close this view">
-          ✕
-        </button>
-      )}
-      <span className={`text-xs uppercase tracking-wider ${header.statusClass} ${isDocument ? 'ml-auto' : ''}`}>{header.statusText}</span>
+      <span className={`text-xs uppercase tracking-wider ${header.statusClass}`}>{header.statusText}</span>
+      <button type="button" onClick={onClose} className="dismiss-btn" title="Close this view" aria-label="Close this view">
+        ✕
+      </button>
     </div>
   )
 }
 
-/** The panel's scrollable content, chosen by view kind. */
-function PanelBody({ view, hasLibrary }: { view: PanelView; hasLibrary: boolean }) {
+/** The modal's scrollable content, chosen by view kind. */
+function ModalBody({ view, hasLibrary }: { view: PanelView; hasLibrary: boolean }) {
   if (view.kind === 'tool') return <ToolCallView call={view.call} />
   if (view.kind === 'diff') {
     return (
