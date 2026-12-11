@@ -25,7 +25,7 @@ export function AutoApproveToggle() {
       aria-label="Auto-approve pending requests"
       title={title}
       onClick={() => store.setAutoApprove(!auto.on)}
-      className={`no-drag shrink-0 flex items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] leading-none transition-colors ${
+      className={`no-drag shrink-0 flex items-center gap-1 rounded-md border px-1.5 py-1 text-sm leading-none transition-colors ${
         auto.on
           ? 'border-warn/40 bg-warn/10 text-warn hover:bg-warn/20'
           : 'border-transparent text-faint hover:text-dim hover:bg-surface2'

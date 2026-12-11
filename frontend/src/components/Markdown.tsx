@@ -18,10 +18,10 @@ export function Markdown({ text, className }: { text: string; className?: string
             className ? (
               <code className={className}>{children}</code>
             ) : (
-              <code className="bg-surface2 text-ink rounded px-1.5 py-0.5 text-xs">{children}</code>
+              <code className="inline-code">{children}</code>
             ),
           pre: ({ children }) => (
-            <pre className="bg-base border border-line rounded-lg px-3 py-2.5 text-xs font-mono text-mute overflow-x-auto">
+            <pre className="block-code">
               {children}
             </pre>
           ),

@@ -16,7 +16,7 @@ type ThinkingParagraphRowProps = {
  */
 export default memo(function ThinkingParagraphRow({ railKey, paragraph, isLive }: ThinkingParagraphRowProps) {
   return (
-    <div className="flex w-full items-start pb-[14px] text-xs leading-[1.45]">
+    <div className="flex w-full items-start pb-[14px] text-xs leading-body">
       <div className="w-[10px] shrink-0" />
       <RailMarker
         railKey={railKey}

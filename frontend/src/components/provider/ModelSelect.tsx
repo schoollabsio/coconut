@@ -22,7 +22,7 @@ export function ModelSelect({
     <section>
       <div className="flex items-baseline justify-between">
         <Label>Model</Label>
-        {!value && !none && <span className="text-[10px] text-warn">pick a model to apply</span>}
+        {!value && !none && <span className="text-xs text-warn">pick a model to apply</span>}
       </div>
       <div className="relative mt-1.5">
         <select
@@ -44,9 +44,9 @@ export function ModelSelect({
         <Chevron />
       </div>
       {none && configured && (
-        <p className="mt-1.5 text-[10px] text-faint">no models listed — applying leaves the model unset</p>
+        <p className="mt-1.5 text-xs text-faint">no models listed — applying leaves the model unset</p>
       )}
-      {none && !configured && <p className="mt-1.5 text-[10px] text-faint">sign in to list available models</p>}
+      {none && !configured && <p className="mt-1.5 text-xs text-faint">sign in to list available models</p>}
     </section>
   )
 }

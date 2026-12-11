@@ -30,10 +30,10 @@ export function LoginOutcome({
       <span className="shrink-0">{ok ? '✓' : '✕'}</span>
       <span>{text}</span>
       <span className="ml-auto flex items-center gap-3 shrink-0">
-        <button onClick={ok ? onDone : onRetry} className="text-[10px] underline opacity-80 hover:opacity-100">
+        <button onClick={ok ? onDone : onRetry} className="text-xs underline opacity-80 hover:opacity-100">
           {ok ? 'refresh' : 'try again'}
         </button>
-        <button onClick={onDismiss} className="text-[10px] underline opacity-50 hover:opacity-100">
+        <button onClick={onDismiss} className="text-xs underline opacity-50 hover:opacity-100">
           dismiss
         </button>
       </span>

@@ -20,7 +20,7 @@ function CommandSection({ isBash, command }: { isBash: boolean; command?: string
   if (!isBash || !command) return null
   return (
     <Field label="Command">
-      <pre className="border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre-wrap break-all">{command}</pre>
+      <pre className="border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre-wrap">{command}</pre>
     </Field>
   )
 }
@@ -30,7 +30,7 @@ function OutputSection({ output }: { output?: string }) {
   if (!output) return null
   return (
     <Field label="Output">
-      <pre className="max-h-56 overflow-auto border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre-wrap break-words select-text">{output}</pre>
+      <pre className="max-h-56 overflow-auto border border-line bg-surface-2 rounded-lg p-3 font-mono text-xs text-ink whitespace-pre select-text">{output}</pre>
     </Field>
   )
 }

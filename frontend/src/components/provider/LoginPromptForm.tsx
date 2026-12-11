@@ -26,7 +26,7 @@ export function LoginPromptForm({
   const question = prompt.prompt.message ?? prompt.prompt.label
   return (
     <div className="space-y-2 pt-1 border-t border-line/60">
-      {question && <p className="text-[11px] text-mute">{question}</p>}
+      {question && <p className="text-sm text-mute">{question}</p>}
       {prompt.prompt.type === 'select' ? (
         <SelectAnswer prompt={prompt.prompt} value={value} setValue={setValue} />
       ) : (
@@ -41,7 +41,7 @@ export function LoginPromptForm({
           className="w-full rounded-lg border border-line bg-base px-3 py-2 text-xs text-ink outline-none focus:border-accent/60 placeholder:text-faint"
         />
       )}
-      {error && <p className="text-[11px] text-danger">{error}</p>}
+      {error && <p className="text-sm text-danger">{error}</p>}
       <div className="flex gap-2">
         <button
           onClick={onSubmit}
