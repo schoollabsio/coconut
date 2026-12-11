@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+#
+# Pre-commit hook (version-controlled, shared across the team).
+#
+# Enforces formatting/linting on every commit:
+#   - Go:      gofmt -w on staged .go files (auto-formats them in place).
+#   - Frontend: eslint --fix over frontend/src when staged .ts/.tsx files exist.
+#
+# Each tool only runs when the relevant files are staged. Auto-fixes are
+# re-staged automatically and the commit proceeds. The commit is BLOCKED
+# (non-zero exit) only when a fixable-by-hand violation remains (a gofmt syntax
+# error, or an eslint error that --fix could not resolve) — the hook never
+# silently passes on an unfixable violation.
+#
+# Install with:  task configure:hooks   (sets `git config core.hooksPath .githooks`)
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+frontend_dir="$repo_root/frontend"
+
+# Staged files added/copied/modified by this commit.
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACM)
+
+if [ "${#staged[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# --- Go: gofmt the staged .go files -----------------------------------------
+go_files=()
+for f in "${staged[@]}"; do
+  case "$f" in
+    *.go) go_files+=("$f") ;;
+  esac
+done
+
+if [ "${#go_files[@]}" -gt 0 ]; then
+  if ! command -v gofmt >/dev/null 2>&1; then
+    echo "pre-commit: gofmt not found on PATH; skipping Go formatting." >&2
+  else
+    for f in "${go_files[@]}"; do
+      [ -f "$f" ] || continue
+      if ! gofmt -w "$f" 2>/dev/null; then
+        echo "pre-commit: gofmt could not format '$f' (syntax error?). Fix or remove it before committing." >&2
+        exit 1
+      fi
+      git add "$f"
+    done
+  fi
+fi
+
+# --- Frontend: eslint --fix over frontend/src -------------------------------
+has_frontend=0
+for f in "${staged[@]}"; do
+  case "$f" in
+    frontend/src/*.ts|frontend/src/*.tsx) has_frontend=1 ;;
+  esac
+done
+
+if [ "$has_frontend" -eq 1 ] && [ -d "$frontend_dir" ]; then
+  # eslint's scope (`src`) is relative to the frontend dir, as in `npm run lint`.
+  cd "$frontend_dir"
+  if [ -x "$frontend_dir/node_modules/.bin/eslint" ]; then
+    eslint_cmd=("$frontend_dir/node_modules/.bin/eslint")
+  elif command -v npx >/dev/null 2>&1 && npx --no-install eslint --help >/dev/null 2>&1; then
+    eslint_cmd=(npx --no-install eslint)
+  else
+    echo "pre-commit: eslint is not installed in frontend/ (run 'bun install' there)." >&2
+    echo "         Skipping frontend lint for this commit." >&2
+    exit 0
+  fi
+
+  if ! "${eslint_cmd[@]}" src --ext .ts,.tsx --fix; then
+    echo "pre-commit: eslint reported errors that --fix could not resolve in frontend/src." >&2
+    echo "         Fix them before committing; the commit is blocked." >&2
+    exit 1
+  fi
+
+  # Re-stage any files eslint auto-fixed.
+  mapfile -t fixed < <(git -C "$repo_root" diff --name-only "frontend/src" 2>/dev/null || true)
+  if [ "${#fixed[@]}" -gt 0 ]; then
+    git -C "$repo_root" add "${fixed[@]}"
+  fi
+fi
+
+exit 0

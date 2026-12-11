@@ -43,3 +43,8 @@ tasks:
     summary: Builds the bundled pi sidecar (build/sidecar/; needs bun)
     cmds:
       - bash scripts/build-sidecar.sh
+
+  configure:hooks:
+    summary: Install version-controlled git hooks (gofmt + eslint pre-commit)
+    cmds:
+      - git config core.hooksPath .githooks
