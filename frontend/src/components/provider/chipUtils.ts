@@ -35,7 +35,7 @@ export function chipLabels(activeModel: string, activeId: string, activeModels: 
 }
 
 export function chipClass(busy: boolean): string {
-  return `flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${busy ? 'opacity-60' : ''}`
+  return `flex flex-wrap items-center gap-1.5 min-w-0 rounded-md px-2 py-1 transition-colors ${busy ? 'opacity-60' : ''}`
 }
 
 export function dotClass(configured: boolean): string {
@@ -49,7 +49,7 @@ export function modelTitle(configured: boolean, currentModelId: string): string 
 /** An unset model is a warning the session cannot run yet; a set one is plain text. */
 export function modelClass(hasModel: boolean): string {
   const tone = hasModel ? 'text-mute hover:text-ink' : 'text-warn hover:text-ink'
-  return `font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
+  return `whitespace-nowrap font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
 }
 
 /**

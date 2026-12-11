@@ -90,7 +90,7 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
         className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-surface2 transition-colors"
       >
         <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-faint" />
-        <span className="font-mono text-[10px] text-faint">no provider</span>
+        <span className="whitespace-nowrap font-mono text-[10px] text-faint">no provider</span>
       </button>
     )
   }
@@ -141,18 +141,18 @@ export function ProviderModelPicker({ client, status }: { client: BackendClient;
   }
 
   return (
-    <div className="no-drag relative">
+    <div className="no-drag relative min-w-0">
       <div className={chipClass(busy)}>
         <span className={dotClass(configured)} />
         <button
           onClick={() => toggle('provider')}
           disabled={busy}
           title="Switch provider (signed-in list)"
-          className="font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors"
+          className="whitespace-nowrap font-mono text-[10px] text-mute hover:text-ink rounded px-0.5 -mx-0.5 transition-colors"
         >
           {providerName(active)}
         </button>
-        <span className="font-mono text-[10px] text-faint">/</span>
+        <span className="whitespace-nowrap font-mono text-[10px] text-faint">/</span>
         <button
           onClick={() => toggle('model')}
           disabled={busy || !configured}

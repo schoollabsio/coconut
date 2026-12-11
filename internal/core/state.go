@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -109,9 +110,15 @@ func (s *domainState) resetAgent() {
 }
 
 func (s *domainState) workspaceInfo() protocol.WorkspaceInfo {
+	// The home directory travels with the workspace so the client can
+	// collapse a leading home prefix to "~" (it cannot know the home itself).
+	// An unavailable home (e.g. a stripped environment) is fine: the client
+	// then just shows the full path.
+	home, _ := os.UserHomeDir()
 	return protocol.WorkspaceInfo{
-		Path: s.workspacePath,
-		Name: filepath.Base(s.workspacePath),
+		Path:    s.workspacePath,
+		Name:    filepath.Base(s.workspacePath),
+		HomeDir: home,
 	}
 }
 
