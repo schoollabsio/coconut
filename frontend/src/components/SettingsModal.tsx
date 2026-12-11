@@ -56,10 +56,10 @@ export function SettingsModal({ client }: { client: BackendClient }) {
       <div className="no-drag w-full max-w-3xl h-[80vh] rounded-xl border border-line bg-surface shadow-2xl overflow-hidden flex">
         {/* Sidebar */}
         <div className="w-40 shrink-0 border-r border-line bg-base/40 p-2 flex flex-col gap-1">
-          <div className="px-2 py-1.5 text-[10px] font-mono uppercase tracking-wider text-faint">settings</div>
+          <div className="px-2 py-1.5 text-xs font-mono uppercase tracking-wider text-faint">settings</div>
           {navBtn('provider', 'Provider')}
           {navBtn('advanced', 'Advanced')}
-          <div className="mt-auto px-2 py-1.5 text-[10px] leading-relaxed text-faint">
+          <div className="mt-auto px-2 py-1.5 text-xs leading-relaxed text-faint">
             credentials live in pi's credential store, not this app
           </div>
         </div>

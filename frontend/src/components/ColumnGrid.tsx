@@ -84,7 +84,7 @@ export function ColumnGrid(props: { chat: ReactNode; content: ReactNode }) {
       <div className="w-px bg-surface transition-colors group-hover:bg-accenthover" />
       {contentCollapsed && (
         <span
-          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[10px] uppercase tracking-widest text-dim select-none whitespace-nowrap [writing-mode:vertical-rl] ${contentCollapsed ? 'rotate-180' : ''}`}
+          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-xs uppercase tracking-widest text-dim select-none whitespace-nowrap [writing-mode:vertical-rl] ${contentCollapsed ? 'rotate-180' : ''}`}
         >
           Content
         </span>

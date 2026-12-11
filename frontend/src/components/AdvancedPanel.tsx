@@ -123,7 +123,7 @@ export function AdvancedPanel({ client }: { client: BackendClient }) {
     <div className="flex flex-col h-full min-h-0">
       <div className="flex items-center justify-between px-4 py-2 shrink-0 border-b border-line/60">
         <span className="text-xs font-mono text-mute">settings.yaml</span>
-        {validating && <span className="text-[10px] text-dim">validating…</span>}
+        {validating && <span className="text-xs text-dim">validating…</span>}
       </div>
 
       <textarea
@@ -192,7 +192,7 @@ function AdvancedFooter({
   const title = hasErrors ? 'Fix the errors above to save' : !dirty ? 'No changes to save' : undefined
   return (
     <div className="flex items-center justify-between border-t border-line px-4 py-2.5 shrink-0">
-      <span className="text-[10px]">
+      <span className="text-xs">
         {dirty ? (
           <span className="text-warn">● unsaved changes — kept until you save or discard</span>
         ) : (

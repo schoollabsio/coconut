@@ -74,14 +74,14 @@ function PanelHeaderRow({
           client={client}
         />
       ) : (
-        <span className="truncate text-[11px] text-dim font-mono">{header.fileLabel}</span>
+        <span className="truncate text-sm text-dim font-mono">{header.fileLabel}</span>
       )}
       {!isDocument && (
         <button type="button" onClick={onClose} className="dismiss-btn ml-auto" title="Close this view" aria-label="Close this view">
           ✕
         </button>
       )}
-      <span className={`text-[10px] uppercase tracking-wider ${header.statusClass} ${isDocument ? 'ml-auto' : ''}`}>{header.statusText}</span>
+      <span className={`text-xs uppercase tracking-wider ${header.statusClass} ${isDocument ? 'ml-auto' : ''}`}>{header.statusText}</span>
     </div>
   )
 }

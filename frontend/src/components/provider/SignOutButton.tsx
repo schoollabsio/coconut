@@ -70,7 +70,7 @@ export function SignOutButton({
     <button
       onClick={() => void (confirming ? signOut() : ask())}
       disabled={busy || flowPresent}
-      className={`text-[11px] transition-colors disabled:opacity-40 ${
+      className={`text-sm transition-colors disabled:opacity-40 ${
         confirming ? 'text-danger font-medium underline' : 'text-dim hover:text-danger'
       }`}
     >

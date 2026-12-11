@@ -16,7 +16,7 @@ export interface CredentialMessage {
 }
 
 export function Label({ children }: { children: React.ReactNode }) {
-  return <div className="text-[10px] font-mono uppercase tracking-wider text-faint">{children}</div>
+  return <div className="text-xs font-mono uppercase tracking-wider text-faint">{children}</div>
 }
 
 export function Chevron() {
@@ -46,14 +46,14 @@ export function Spinner() {
 export function StatusChip({ p }: { p: AuthProviderStatus }) {
   if (p.configured) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 border border-accent/30 px-2 py-0.5 text-[10px] text-accent">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 border border-accent/30 px-2 py-0.5 text-xs text-accent">
         <span className="w-1.5 h-1.5 rounded-full bg-accent" />
         {p.source || p.type || 'signed in'}
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-[10px] text-dim">
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-xs text-dim">
       <span className="w-1.5 h-1.5 rounded-full bg-faint" />
       not signed in
     </span>

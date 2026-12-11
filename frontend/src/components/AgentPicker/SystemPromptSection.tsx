@@ -78,7 +78,7 @@ export default function SystemPromptSection({
                 Clear
               </button>
             )}
-            <span className="text-[10px] text-faint">applies to this agent's next message — no restart needed</span>
+            <span className="text-xs text-faint">applies to this agent's next message — no restart needed</span>
           </div>
         </div>
       )}
