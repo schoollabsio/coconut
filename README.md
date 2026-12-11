@@ -5,7 +5,7 @@ choose, watch its unified railed timeline of messages and tool calls, and
 approve every file edit before it lands. Agent output documents render
 into a fenced content panel.
 
-Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, [docs/plans/PLAN.md](docs/plans/PLAN.md) for the full spec):
+Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, [docs/plans/PLAN.md](docs/plans/PLAN.md) for the full spec, [docs/vocabulary.md](docs/vocabulary.md) for the canonical definitions of core concepts):
 
 ```
 ┌──────────────┐   JSONL RPC   ┌───────────────┐   Wails IPC   ┌──────────────┐
