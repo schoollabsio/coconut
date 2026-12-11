@@ -115,6 +115,7 @@
   --color-warn: #D9A05B;
   --color-danger: #E06458;
   --color-info: #7BA6C8;
+  --color-pink: #E0558A; /* dark pink: compaction rail (see compaction-rail) */
 
   /* Utility-generating aliases for the canonical tokens above. Spacing matches
      Tailwind's scale for 1–4 and intentionally diverges for 5–7 (see :root). */
@@ -255,6 +256,23 @@ html, body, #root {
 }
 .busy-pulse {
   animation: busy-pulse 1.6s ease-in-out infinite;
+}
+/* Compaction rail: the center dot breathes while compaction runs. */
+@keyframes compaction-pulse {
+  0%, 100% { opacity: .4; transform: scale(.88); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+.compaction-pulse {
+  transform-origin: center;
+  animation: compaction-pulse 1.4s ease-in-out infinite;
+}
+/* Compaction rail: the outer ring rotates. */
+.compaction-spinner {
+  transform-origin: center;
+  animation: compaction-spin 0.9s linear infinite;
+}
+@keyframes compaction-spin {
+  to { transform: rotate(360deg); }
 }
 /* Animated ellipsis on the "Generating" label. */
 @keyframes ellipsis-dot {
@@ -642,6 +660,10 @@ form:has(> textarea):focus-within {
     animation: none;
   }
   .busy-pulse {
+    animation: none;
+  }
+  .compaction-pulse,
+  .compaction-spinner {
     animation: none;
   }
   .ellipsis span {

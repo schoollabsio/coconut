@@ -35,6 +35,16 @@ export interface Notification {
   message: string
 }
 
+/** Context-compaction lifecycle (UI/display only). Set by the backend's
+ *  `compaction.changed` event; the compaction rail reads it. Null when idle.
+ *  The actual summarization lives in the sidecar — this never owns domain
+ *  truth. */
+export interface CompactionState {
+  phase: 'compacting' | 'compacted'
+  /** Summary of the compacted context, when the backend provided one. */
+  summary?: string
+}
+
 /** One in-flight login flow (auth.login.* events). */
 export interface AuthLoginFlow {
   loginId: string
@@ -96,6 +106,9 @@ export interface UIState {
   /** User explicitly pinned the panel to a library entry: content beats the
    *  pending-approval fallback until focus moves or a new approval lands. */
   contentPinned: boolean
+  /** Content panel collapsed to its "Content" tab (grid handle toggles this).
+   *  Lifted into the store so a "Compacted" rail click can open the panel. */
+  contentCollapsed: boolean
   /** User-pinned diff view (from a view-diff link). Local, not synced. */
   diffPin: DiffPin | null
   /** Raw settings.yaml text; edited in the settings modal. */
@@ -114,6 +127,8 @@ export interface UIState {
    *  + auth.login.* events; not part of the backend snapshot. */
   auth: AuthState
   notifications: Notification[]
+  /** Context-compaction lifecycle (compaction UX). Null when idle. */
+  compaction: CompactionState | null
   /** Expanded group keys for the tool call log (UI-only, not synced to backend). Groups default to collapsed. */
   expandedGroups: Set<string>
   /** Auto-approve clocks (UI-only; see AutoApproveState). */
@@ -149,6 +164,8 @@ export const initialState: UIState = {
     login: null,
   },
   notifications: [],
+  compaction: null,
+  contentCollapsed: false,
   expandedGroups: new Set<string>(),
   autoApprove: { on: false, deadlines: {} },
 }

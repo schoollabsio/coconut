@@ -135,6 +135,7 @@ const (
 	EvWindowStateChanged     = "window.state.changed"
 	EvSettingsChanged        = "settings.changed"
 	EvNotification           = "notification.created"
+	EvCompactionChanged      = "compaction.changed" // context-compaction lifecycle (CompactionPayload)
 	EvAgentThinkingCompleted = "agent.thinking.completed"
 	EvAgentPromptChanged     = "agent.prompt.changed" // custom system prompt saved/cleared
 	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
@@ -565,6 +566,15 @@ type AgentFailedPayload struct {
 type NotificationPayload struct {
 	Level   string `json:"level"` // "info" | "warning" | "error"
 	Message string `json:"message"`
+}
+
+// CompactionPayload describes a context-compaction lifecycle transition. It is
+// emitted (instead of an info notification) so the UI can render a rail
+// indicator rather than a corner toast. The summarization itself lives in the
+// sidecar; only the display signal is produced here.
+type CompactionPayload struct {
+	Phase   string `json:"phase"` // "compacting" | "compacted"
+	Summary string `json:"summary,omitempty"` // summary of the compacted context (compacted only)
 }
 
 type WindowStatePayload struct {

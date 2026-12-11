@@ -115,6 +115,7 @@ export const Ev = {
   WindowStateChanged: 'window.state.changed',
   SettingsChanged: 'settings.changed',
   Notification: 'notification.created',
+  CompactionChanged: 'compaction.changed',
   AgentThinkingCompleted: 'agent.thinking.completed',
   AgentPromptChanged: 'agent.prompt.changed',
   AgentThinkingChanged: 'agent.thinking.changed',
@@ -212,6 +213,15 @@ export interface ContentDoc {
   updatedAt: number
   /** Project file a file-mode entry was snapshotted from (empty for composed docs). */
   sourcePath?: string
+}
+
+/** compaction.changed payload: a context-compaction lifecycle transition. The
+ *  summarization itself lives in the sidecar; only this display signal is
+ *  produced client-side. */
+export interface CompactionPayload {
+  phase: 'compacting' | 'compacted'
+  /** Summary of the compacted context, when the backend provided one. */
+  summary?: string
 }
 
 /** One persisted document in an agent's content library. */

@@ -740,3 +740,41 @@ describe('thinking level', () => {
     expect(s.state.thinkingLevel).toBe('')
   })
 })
+
+describe('compaction rail state', () => {
+  it('starts with no compaction rail', () => {
+    const s = new UIStore()
+    expect(s.state.compaction).toBeNull()
+    expect(s.state.contentCollapsed).toBe(false)
+  })
+
+  it('sets the phase on compaction.changed', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.CompactionChanged, { phase: 'compacting' }))
+    expect(s.state.compaction).toEqual({ phase: 'compacting' })
+  })
+
+  it('carries the summary when the backend provides one', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.CompactionChanged, { phase: 'compacted', summary: 'Summarized 40 turns.' }))
+    expect(s.state.compaction).toEqual({ phase: 'compacted', summary: 'Summarized 40 turns.' })
+  })
+
+  it('clears the rail on AgentReset', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.CompactionChanged, { phase: 'compacting' }))
+    s.applyBackendMessage(ev(3, Ev.AgentReset))
+    expect(s.state.compaction).toBeNull()
+  })
+
+  it('keeps the rail across a snapshot (UI-only state is not cleared)', () => {
+    const s = new UIStore()
+    s.applyBackendMessage(snap(1))
+    s.applyBackendMessage(ev(2, Ev.CompactionChanged, { phase: 'compacting' }))
+    s.applyBackendMessage(snap(3))
+    expect(s.state.compaction).toEqual({ phase: 'compacting' })
+  })
+})

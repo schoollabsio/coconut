@@ -302,10 +302,23 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 		}
 
 	case "compaction_start":
-		e.notify("info", "compacting conversation context…")
+		// Surface the lifecycle to the UI as a rail indicator rather than a
+		// corner notification (compaction UX). No summary yet — it arrives on
+		// compaction_end.
+		e.emitEvent(protocol.EvCompactionChanged, protocol.CompactionPayload{Phase: "compacting"}, "")
 
 	case "compaction_end":
-		e.notify("info", "context compacted")
+		// Best-effort: forward the compaction summary (if the sidecar provides
+		// one) so the "Compacted" rail can open it in the content panel. The
+		// summarization itself lives in the sidecar and is out of scope here.
+		var m struct {
+			Summary string `json:"summary"`
+		}
+		_ = json.Unmarshal(ev.Raw, &m)
+		e.emitEvent(protocol.EvCompactionChanged, protocol.CompactionPayload{
+			Phase:   "compacted",
+			Summary: m.Summary,
+		}, "")
 
 	case "extension_error":
 		var m struct {
