@@ -77,9 +77,11 @@ function rowClassName(lane: Lane, pending: boolean, focused: boolean): string {
   return `${indent} group toolrow-group w-full items-start rounded-[6px] py-1.5 text-left text-sm leading-body transition-colors cursor-pointer ${tone}`
 }
 
-/** The rail dot: error and dismissed are red, running pulses, anything else is the idle outline. */
+/** The rail dot: error and dismissed are red, running pulses orange, anything
+  else is the idle outline. Green is reserved for chat-response markers, so the
+  in-progress tool dot uses the warn (husk/orange) token instead. */
 export function markerClass(status: ToolCallStatus): string {
   if (status === 'error' || status === 'dismissed') return 'bg-danger'
-  if (status === 'running') return 'bg-ok animate-pulse'
+  if (status === 'running') return 'bg-warn animate-pulse'
   return 'bg-dim border-info'
 }

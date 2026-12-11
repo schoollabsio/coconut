@@ -368,10 +368,11 @@ html, body, #root {
   white-space: pre;
 }
 
-/* Inline approval card in the chat timeline (mockup v8). */
+/* Inline approval card in the chat timeline (mockup v8). The 1px border was
+   dropped (the focus ring carries the outline now) and the background lifted so
+   the approval surface reads clearly instead of fading into the timeline. */
 .approval {
-  border: 1px solid rgba(217, 160, 91, 0.35);
-  background: rgba(217, 160, 91, 0.06);
+  background: rgba(217, 160, 91, 0.16);
   border-radius: 12px;
   padding: 12px 14px;
 }

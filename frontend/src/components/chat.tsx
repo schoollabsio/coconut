@@ -27,10 +27,13 @@ export function Chat({ client }: { client: BackendClient }) {
   const timeline = useMemo(() => buildTimeline(messages, toolCalls), [messages, toolCalls])
   const lastMsg = messages[messages.length - 1]
   const hasLiveThinking = timeline.some((entry) => entry.kind === 'thinking' && !entry.message.thinkingDone)
+  // A tool call that is actually running owns the rail (its own row), so the
+  // generic "Generating…" placeholder must not also render for it.
+  const hasRunningTool = toolCalls.some((call) => call.status === 'running')
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
   // The placeholder row is the plain generating case. The approval-wait case
   // keeps its own flat hint instead.
-  const plainBusy = showBusy && status !== 'awaiting_tool_approval'
+  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && !hasRunningTool
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
     return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows
