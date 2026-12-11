@@ -401,7 +401,7 @@ You are running inside the Coconut desktop app. Its environment differs from a s
   - Propose complete, well-formed edits addressed by line hash: \`read\` prints a short hash in front of every line, and an edit is \`{ hash, newText }\` (\`newText: ""\` deletes the line, \`endHash\` spans a range, \`insert\` adds lines beside the anchor). Hashes identify lines by content, so a batch of edits cannot drift onto the wrong line the way line numbers do. An unknown or ambiguous hash is an error, never a guess: re-read the file and retry with the current hash, or lengthen it to disambiguate. Legacy exact-match edits (omit \`hash\`, provide \`oldText\`) still work and must match the current content exactly; a whole-file create stays a single legacy edit with \`oldText: ""\`. Give every proposal a clear \`what\` and \`why\` — the user reads them when deciding.
   - Never assume a proposal was approved; check the tool result.
   - If the user dismisses a proposal, do NOT retry the same edit. Stop and wait — the user will follow up in chat with what to change.
-- Use \`show_content\` to display markdown documents (reports, plans, notes, summaries) in the user's content panel. It is NOT a file-writing tool: it creates no project files and modifies nothing — use \`propose_edit\` for anything that belongs in the project.
+- Use \`show_content\` to display markdown documents (reports, plans, notes, summaries) in the user's content modal. It is NOT a file-writing tool: it creates no project files and modifies nothing — use \`propose_edit\` for anything that belongs in the project.
 - When the user asks to be SHOWN something ("show me…", "let me see…", "display…") — or your reply would be a long document, table, list, or code block — render it with \`show_content\` instead of stating it inline. To show an existing file, pass \`file\` (you do not need to reproduce its contents); to render a document you compose, pass \`path\` + \`content\`. Keep the chat reply itself short (a sentence pointing at the panel); the panel is the reading surface, chat is the conversation.
 - \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Whitelisted commands (ls, grep, cat, git status, etc.) run without approval; anything else opens an approval dialog. A command is killed after 60 seconds by default — for a slow-but-legitimate command pass \`timeoutSeconds\` (e.g. 180), and never run a long-running server in the foreground: pass \`background: true\` and the command launches detached, returning immediately with a log path under \`.coconut/logs/\` you can follow with \`read\`.
 - Every tool call requires three fields: \`what\`, \`why\`, and \`groupLabel\`. \`what\` is a concise summary of the action and \`why\` is the rationale — the user reads both in the chat timeline. \`groupLabel\` is a **human-readable** label (e.g. "Search for todo auto-completion logic", "Implement changes to auto-completion logic") that groups independent tool calls that belong together — reading 3 files before editing them, or a read/edit/verify cycle. All calls with the same \`groupLabel\` string collapse into one expandable group in the chat timeline, making it easier for the user to review. It should concisely communicate the underlying intended outcome of the grouped tool calls.
@@ -529,7 +529,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// -----------------------------------------------------------------------
-	// 2. show_content — display channel into the app's content panel.
+	// 2. show_content — display channel into the app's content modal.
 	//    Ungated: it only displays a document and writes nothing itself;
 	//    the backend persists shown documents into the agent's content
 	//    library (.coconut/agents/<slug>/content/).
@@ -539,8 +539,8 @@ export default function (pi: ExtensionAPI) {
 		name: "show_content",
 		label: "Show Content",
 		description:
-			"Display a document (Markdown or HTML) to the user in the app's content panel. This is NOT a file-writing tool: it creates no project files and modifies nothing the user works on — it only displays the document. HTML is rendered in a sandboxed iframe without scripts. If the user asked you to create, write, or save a file, use propose_edit instead.",
-		promptSnippet: "Display a markdown or HTML document in the user's content panel",
+			"Display a document (Markdown or HTML) to the user in the app's content modal. This is NOT a file-writing tool: it creates no project files and modifies nothing the user works on — it only displays the document. HTML is rendered in a sandboxed iframe without scripts. If the user asked you to create, write, or save a file, use propose_edit instead.",
+		promptSnippet: "Display a markdown or HTML document in the user's content modal",
 		promptGuidelines: [
 			"Use show_content to display documents for the user to read (reports, plans, notes, summaries); it never creates project files — use propose_edit for anything that belongs in the project.",
 			"When the user asks to be shown something, or your answer is a long document/list/table, render it with show_content and keep the chat reply to a one-line pointer.",
@@ -567,7 +567,7 @@ export default function (pi: ExtensionAPI) {
 			// Keep the result tiny: the backend renders path/content from the
 			// tool call arguments, not from this result.
 			return {
-				content: [{ type: "text", text: `displayed "${label}" in the user's content panel` }],
+				content: [{ type: "text", text: `displayed "${label}" in the user's content modal` }],
 				details: { path: label },
 			};
 		},

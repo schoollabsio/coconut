@@ -10,7 +10,7 @@ import { AutoApproveToggle } from './auto-approve-toggle'
 
 /** Header row: agent name + agent/session controls, workspace path (click
  *  to change), settings gear. */
-export function Header({ client }: { client: BackendClient }) {
+export function Header({ client, onOpenContent }: { client: BackendClient; onOpenContent?: () => void }) {
   const agentName = useUIState((s) => s.agentName)
   const workspace = useUIState((s) => s.workspace)
   const isFullscreen = useUIState((s) => s.isFullscreen)
@@ -43,6 +43,10 @@ export function Header({ client }: { client: BackendClient }) {
 
   const resetSession = () => {
     void client.command(Cmd.AgentReset, {})
+  }
+
+  const openContent = () => {
+    onOpenContent?.()
   }
 
   return (
@@ -114,6 +118,16 @@ export function Header({ client }: { client: BackendClient }) {
         </span>
       </button>
       <div className="ml-auto flex items-center gap-1">
+        <button
+          onClick={openContent}
+          aria-label="Open content"
+          title="View agent content"
+          className="no-drag shrink-0 p-1.5 rounded-lg text-dim hover:text-ink hover:bg-surface2 transition-colors"
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        </button>
         <AutoApproveToggle />
         <ProviderModelPicker client={client} status={authStatus} />
         <button

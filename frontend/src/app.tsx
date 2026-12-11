@@ -1,18 +1,18 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BackendClient, BackendUnavailableError } from './backend'
 import { Cmd, type BackendMessage } from './protocol'
 import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
 import { Chat } from './components/chat'
-import { ColumnGrid } from './components/column-grid'
-import { ContentPanel } from './components/content-panel'
 import { Header } from './components/header'
+import { ContentModal } from './components/content-modal'
 import { SettingsModal } from './components/settings-modal'
 import { AgentPicker } from './components/agent-picker'
 
 export default function App() {
   const client = useMemo(() => new BackendClient(), [])
+  const [contentModalOpen, setContentModalOpen] = useState(false)
   const needsWorkspace = useUIState((s) => s.needsWorkspace)
   const notifications = useUIState((s) => s.notifications)
   const connected = useUIState((s) => s.connected)
@@ -139,7 +139,7 @@ export default function App() {
     // Content fills the whole window (hidden titlebar). The root is the
     // window drag region; interactive containers opt back out (no-drag).
     <div className="drag-region h-full flex flex-col">
-      <Header client={client} />
+      <Header client={client} onOpenContent={() => setContentModalOpen(true)} />
 
       {needsWorkspace ? (
         <div className="flex-1 flex items-center justify-center">
@@ -155,8 +155,16 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <ColumnGrid chat={<Chat client={client} />} content={<ContentPanel client={client} />} />
+        <div className="no-drag flex-1 min-h-0 flex flex-col">
+          <Chat client={client} onOpenContent={() => setContentModalOpen(true)} />
+        </div>
       )}
+
+      <ContentModal
+        client={client}
+        open={contentModalOpen}
+        onClose={() => setContentModalOpen(false)}
+      />
 
       <SettingsModal client={client} />
       <AgentPicker client={client} />

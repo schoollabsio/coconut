@@ -14,7 +14,7 @@ import { useTailFollow } from './chat/use-tail-follow'
  *  user's own scrolling, not a detach trigger (streaming invalidates distance). */
 const FOLLOW_THRESHOLD_PX = 120
 
-export function Chat({ client }: { client: BackendClient }) {
+export function Chat({ client, onOpenContent }: { client: BackendClient; onOpenContent: () => void }) {
   const messages = useUIState((s) => s.agent.messages)
   const toolCalls = useUIState((s) => s.agent.toolCalls)
   const status = useUIState((s) => s.agent.status)
@@ -23,6 +23,10 @@ export function Chat({ client }: { client: BackendClient }) {
   const focusedToolCallId = useUIState((s) => s.focusedToolCallId)
   const expandedGroups = useUIState((s) => s.expandedGroups)
   const busy = status !== 'idle' && status !== 'error'
+  // A show_content call no longer auto-opens the panel: surface a button that
+  // pulls the referenced content into the content modal instead.
+  const latestTool = toolCalls[toolCalls.length - 1]
+  const showContentAvailable = latestTool?.tool === 'show_content' && latestTool.status !== 'pending_approval'
 
   const timeline = useMemo(() => buildTimeline(messages, toolCalls), [messages, toolCalls])
   const lastMsg = messages[messages.length - 1]
@@ -155,6 +159,18 @@ export function Chat({ client }: { client: BackendClient }) {
         bodyRef={bodyRef}
         onScroll={onScroll}
       />
+      {showContentAvailable && (
+        <button
+          type="button"
+          onClick={onOpenContent}
+          className="no-drag flex items-center gap-2 w-full mx-auto px-2 py-1.5 text-sm text-dim hover:text-ink hover:bg-surface2 rounded-md transition-colors"
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          View content
+        </button>
+      )}
       <ChatForm draft={draft} setDraft={setDraft} busy={busy} onSend={send} onCancel={cancel} />
     </>
   )

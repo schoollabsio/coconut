@@ -73,11 +73,11 @@ The whole read → confirm → apply → write window runs inside pi's
 `withFileMutationQueue` so parallel tool calls cannot interleave writes to the
 same file.
 
-### 2. `show_content` tool (content panel channel)
+### 2. `show_content` tool (content modal channel)
 
 Parameters: `path` + `content` (composed document) or `file` (an existing
-file read directly from disk). Displays a document in the app's fenced
-content panel. **Not** approval-gated — it only displays and writes nothing
+file read directly from disk). Displays a document in the app's content
+modal. **Not** approval-gated — it only displays and writes nothing
 itself: the backend renders the document from the tool call *arguments*
 (`path`/`content`/`file` on `tool_execution_start`) and persists it into the
 agent's content library (`<workspace>/.coconut/agents/<slug>/content/`), so
