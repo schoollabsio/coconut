@@ -192,6 +192,30 @@ wails3 dev
 The app uses an isolated config dir; enter an API key once in the Settings
 modal. `COCONUT_CONFIG_DIR` overrides the config location.
 
+### Git hooks (gofmt + eslint on commit)
+
+A version-controlled pre-commit hook lives in `.githooks/pre-commit` and is
+installed by setting `core.hooksPath` (so the hooks are shared across the
+team rather than kept in a per-local `.git/hooks`):
+
+```bash
+task configure:hooks   # runs: git config core.hooksPath .githooks
+```
+
+On every commit the hook acts only on the staged files:
+
+- **Go** — runs `gofmt -w` on each staged `.go` file in place, re-stages it,
+  and lets the commit proceed. It blocks the commit only if `gofmt` hits a
+  syntax error it cannot format.
+- **Frontend** — when any staged `frontend/src/*.ts`/`.tsx` file is present, it
+  runs `eslint src --ext .ts,.tsx --fix` (the same scope as `npm run lint`),
+  re-stages any auto-fixed files, and lets the commit proceed. It blocks the
+  commit only when eslint reports an error that `--fix` cannot resolve.
+
+The hook never silently passes on an unfixable violation. If `gofmt` or
+`eslint` isn't installed in the environment, the relevant check is skipped
+with a warning instead of blocking the commit.
+
 ---
 
 ## Common workflows
