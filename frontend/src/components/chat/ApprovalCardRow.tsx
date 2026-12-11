@@ -207,7 +207,6 @@ function ApprovalCardBody({
 
   return (
     <>
-      <div className="k">Approval needed · {kind}</div>
       <ApprovalSummary what={what} why={why} />
       {showSteps && <ApprovalSteps steps={steps ?? []} />}
       {showCommand && <CommandDisclosure command={command} />}

@@ -375,15 +375,6 @@ html, body, #root {
   border-radius: 12px;
   padding: 12px 14px;
 }
-.approval .k {
-  font-size: var(--text-xs);
-  line-height: var(--lh-snug);
-  font-family: var(--font-ui);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: rgba(217, 160, 91, 0.8);
-  margin-bottom: var(--space-1);
-}
 .approval .what {
   font-size: var(--text-md);
   color: var(--text);
