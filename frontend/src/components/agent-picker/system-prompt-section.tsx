@@ -5,6 +5,8 @@
  * instructions apply to the agent's next message (no sidecar restart), so this
  * saves straight through `agent.prompt` rather than via settings.
  */
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faChevronRight } from '@fortawesome/free-solid-svg-icons'
 export default function SystemPromptSection({
   hasCustom,
   open,
@@ -35,15 +37,7 @@ export default function SystemPromptSection({
         aria-expanded={open}
         className="w-full flex items-center gap-1.5 px-3 py-2 text-xs text-mute hover:text-ink transition-colors"
       >
-        <svg
-          className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-        </svg>
+        <FontAwesomeIcon icon={faChevronRight} className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`} />
         System prompt
         {hasCustom && (
           <span title="This agent has custom instructions" className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />

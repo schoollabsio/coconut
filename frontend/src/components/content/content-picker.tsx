@@ -3,6 +3,8 @@ import { BackendClient } from '../../backend'
 import { formatBytes, relativeTimeMs } from '../../format'
 import { Cmd, type ContentEntry } from '../../protocol'
 import { store } from '../../store'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faChevronDown } from '@fortawesome/free-solid-svg-icons'
 
 /** Filterable dropdown of the agent's content library (newest first). */
 export function ContentPicker({
@@ -50,15 +52,7 @@ export function ContentPicker({
         className="flex items-center gap-1 min-w-0 text-xs font-mono text-mute hover:text-ink transition-colors"
       >
         <span className="truncate">{current}</span>
-        <svg
-          className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7 7" />
-        </svg>
+        <FontAwesomeIcon icon={faChevronDown} className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
         <>

@@ -10,14 +10,12 @@ import ApprovalCardRow from './approval-card-row'
 import GroupRow from './group-row'
 import type { RenderRow } from './chat-utils'
 import type { RailPath } from '../../rail-geometry'
-import type { BackendClient } from '../../backend'
 import type { ApprovalRequest, ToolCall } from '../../protocol'
 
 type Lane = 'main' | 'child'
 
 /** Per-render context threaded to every row, so the list body stays a plain map. */
 type RowContext = {
-  client: BackendClient
   approvalById: Map<string, ApprovalRequest>
   focusedApprovalId: string | null
   focusedToolCallId: string | null
@@ -54,7 +52,6 @@ function CallRow({ call, railKey, lane, ctx }: { call: ToolCall; railKey: string
         path={approval.path}
         diff={approval.diff}
         focused={ctx.focusedApprovalId === approval.id}
-        client={ctx.client}
       />
     )
   }
@@ -97,7 +94,7 @@ export function ChatList({
       ref={scrollRef}
       onScroll={onScroll}
       style={{ overflowAnchor: 'none' }}
-      className="relative flex-1 min-h-0 overflow-y-auto pr-2 text-base select-text"
+      className="no-drag relative flex-1 min-h-0 overflow-y-auto pr-2 text-base select-text"
     >
       <CompactionRail />
       <div ref={contentRef} className="relative min-h-full">

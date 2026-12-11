@@ -289,18 +289,25 @@ html, body, #root {
 .ellipsis span:nth-child(2) { animation-delay: .28s; }
 .ellipsis span:nth-child(3) { animation-delay: .56s; }
 
-/* The auto-approve countdown. The bar drains off the budget the timer was armed
-   with (duration/delay are set inline from the deadline), so it reaches zero at
-   exactly the instant the decision is sent rather than on the last React tick
-   before it — which is why the whole width, not a percent, is animated. */
-@keyframes clock-drain {
-  from { width: 100%; }
-  to { width: 0%; }
+/* The auto-approve badge: a ring that starts full and drains clockwise from
+   the top as the timer elapses. The fill is a conic gradient keyed on a
+   registered custom property, so the whole ring (not a percent width) animates
+   on a budget-sized CSS animation — landing at the exact instant the decision
+   is sent rather than on the last React tick before it. */
+@property --elapsed {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
 }
-.clock-drain {
-  animation-name: clock-drain;
+@keyframes badge-drain {
+  from { --elapsed: 0%; }
+  to { --elapsed: 100%; }
+}
+.badge-drain {
+  background: conic-gradient(from 0deg, transparent calc(var(--elapsed) * 1turn), var(--warn) calc(var(--elapsed) * 1turn) 1turn);
+  animation-name: badge-drain;
   animation-timing-function: linear;
-  /* Hold at empty: after the clock fires, an unfilled bar is the truth. */
+  /* Hold at empty: after the clock fires, an unfilled badge is the truth. */
   animation-fill-mode: forwards;
 }
 
@@ -318,7 +325,7 @@ html, body, #root {
 }
 .user-bubble {
   max-width: 85%;
-  border-radius: 1.5rem;
+  border-radius: 12px;
   background: var(--surface-2);
   color: var(--text);
   padding: 0.75rem 1rem;
@@ -395,20 +402,16 @@ html, body, #root {
    dropped (the focus ring carries the outline now) and the background lifted so
    the approval surface reads clearly instead of fading into the timeline. */
 .approval {
-  background: rgba(217, 160, 91, 0.16);
+  background: rgba(217, 160, 91, 0.22);
   border-radius: 12px;
   padding: 12px 14px;
 }
 .approval .what {
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--text);
   line-height: var(--lh-tight);
-}
-.approval .why {
-  font-size: var(--text-sm);
-  color: var(--muted);
-  margin-top: var(--space-2);
-  line-height: var(--lh-body);
+  margin-bottom: 2px;
 }
 .approval .command {
   margin-top: var(--space-3);
@@ -422,65 +425,6 @@ html, body, #root {
   color: var(--text);
   overflow-x: auto;
   white-space: pre-wrap;
-}
-.approval .actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
-.btn-approve {
-  height: var(--btn-height);
-  background: var(--accent);
-  color: var(--inset);
-  border: none;
-  border-radius: var(--btn-radius);
-  padding: 0 var(--btn-pad-x);
-  font-size: var(--text-base);
-  font-weight: var(--btn-weight);
-  font-family: var(--font-ui);
-  line-height: 1;
-  cursor: pointer;
-}
-.btn-approve:hover {
-  filter: brightness(1.05);
-}
-.btn-dismiss {
-  height: var(--btn-height);
-  background: none;
-  border: none;
-  color: var(--dim);
-  border-radius: var(--btn-radius);
-  padding: 0 var(--btn-pad-x);
-  font-size: var(--text-base);
-  font-weight: var(--btn-weight);
-  font-family: var(--font-ui);
-  line-height: 1;
-  cursor: pointer;
-}
-.btn-dismiss:hover {
-  color: var(--muted);
-  background: var(--surface-2);
-}
-.approval .details-link {
-  margin-left: auto;
-  background: none;
-  border: none;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 11px;
-  color: var(--faint);
-  cursor: pointer;
-}
-.approval .details-link:hover {
-  color: var(--dim);
-}
-.approval .hint {
-  font-size: 11px;
-  color: var(--faint);
-  font-style: italic;
-  margin-top: 8px;
 }
 
 /* Numbered steps inside an approval card / tool-call view (mockup v9). */
@@ -641,7 +585,6 @@ form:has(> textarea) textarea:focus-visible {
 }
 form:has(> textarea):focus-within {
   border: 1px solid var(--accent);
-  background-color: var(--accent-soft);
 }
 
 @keyframes spin {
@@ -673,10 +616,10 @@ form:has(> textarea):focus-within {
   .animate-spin {
     animation: none;
   }
-  /* .clock-drain is NOT disabled: freezing it would misreport a live deadline
+  /* .badge-drain is NOT disabled: freezing it would misreport a live deadline
      for the whole countdown, worse than a very small amount of motion. Steps
      keep it legible without a smooth sweep. */
-  .clock-drain {
-    animation-timing-function: steps(12, end);
+  .badge-drain {
+    animation-timing-function: steps(24, end);
   }
 }

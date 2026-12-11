@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
 import { store, useUIState } from '../store'
-import { dismissPendingApprovals } from '../approval-actions'
+import { dismissPendingApprovals, respondToApproval } from '../approval-actions'
 import { buildTimeline } from '../timeline'
 import { buildRailPaths, type RailMeasure, type RailPath } from '../rail-geometry'
 import { ChatForm } from './chat/chat-form'
@@ -105,7 +105,7 @@ export function Chat({ client }: { client: BackendClient }) {
   // user comes back down. The slack is generous because a prompt pinned at the top
   // deliberately leaves the tail off-screen, and because neither live scroller lets
   // scroll anchoring write scrollTop beside us (see ChatList).
-  const { onScroll, detach } = useTailFollow(scrollRef, contentRef, { slackPx: FOLLOW_THRESHOLD_PX })
+  const { onScroll, detach } = useTailFollow(scrollRef, contentRef, { slackPx: FOLLOW_THRESHOLD_PX, pinDeps: [railRows] })
 
   // Re-pin the newest prompt to the top of the viewport once, right after it
   // lands, so the answer grows downward instead of pushing the question away.
@@ -139,10 +139,17 @@ export function Chat({ client }: { client: BackendClient }) {
     void client.command(Cmd.AgentCancel, {})
   }
 
+  // The yellow check button approves the first pending call in order — it must
+  // not send whatever the user has typed.
+  const approve = () => {
+    const first = pendingApprovals[0]
+    if (!first) return
+    void respondToApproval(client, first.id, 'allow')
+  }
+
   return (
     <>
       <ChatList
-        client={client}
         railRows={railRows}
         railPaths={railPaths}
         latestUserId={latestUserId}
@@ -155,7 +162,7 @@ export function Chat({ client }: { client: BackendClient }) {
         bodyRef={bodyRef}
         onScroll={onScroll}
       />
-      <ChatForm draft={draft} setDraft={setDraft} busy={busy} onSend={send} onCancel={cancel} onOpenContent={() => store.setContentModalOpen(true)} />
+      <ChatForm draft={draft} setDraft={setDraft} busy={busy} hasPending={pendingApprovals.length > 0} onApprove={approve} onSend={send} onCancel={cancel} onOpenContent={() => store.setContentModalOpen(true)} />
     </>
   )
 }

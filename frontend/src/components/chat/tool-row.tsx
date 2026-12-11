@@ -1,4 +1,6 @@
 import { memo } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faArrowRight } from '@fortawesome/free-solid-svg-icons'
 import { RailMarker } from './rail-marker'
 import type { ToolCall, ToolCallStatus } from '../../protocol'
 import { store } from '../../store'
@@ -10,6 +12,38 @@ type ToolRowProps = {
   call: ToolCall
   lane: Lane
   focused: boolean
+}
+
+/** The why line plus numbered steps beneath it. Kept out of ToolRow so the row
+ *  stays under the complexity cap; the dimming/hover logic matches the why line
+ *  so the block reads as one. */
+function WhyAndSteps({ why, steps }: { why?: string; steps?: string[] }) {
+  if (!why && !(steps && steps.length > 0)) return null
+  const rowClass =
+    'flex items-center gap-1 truncate ml-1 italic text-xs leading-[1.4] text-faint opacity-70 transition-opacity group-hover:opacity-100'
+  const arrow = (
+    <FontAwesomeIcon icon={faArrowRight} className="inline-block shrink-0" style={{ width: 10, height: 10 }} aria-hidden="true" />
+  )
+  return (
+    <>
+      {why && (
+        <span className={rowClass}>
+          {arrow}
+          <span className="truncate">{why}</span>
+        </span>
+      )}
+      {steps && steps.length > 0 && (
+        <span className="mt-0.5 block flex flex-col gap-0.5 ml-[18px]">
+          {steps.map((step, i) => (
+            <span key={i} className="flex items-center gap-1 truncate not-italic text-xs leading-[1.4] text-faint opacity-70 transition-opacity group-hover:opacity-100">
+              <span className="w-3 shrink-0 text-center font-mono text-[10px] leading-none opacity-90">{i + 1}.</span>
+              <span className="truncate">{step}</span>
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  )
 }
 
 export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowProps) {
@@ -53,8 +87,10 @@ export default memo(function ToolRow({ railKey, call, lane, focused }: ToolRowPr
         spanClassName={`relative z-10 h-[10px] w-[10px] rounded-full ${markerClass(call.status)}`}
       />
       <span className={`min-w-0 flex-1 ml-1.5 ${pending ? '' : 'opacity-90'}`}>
-        <span className="block truncate font-medium">{displayText}</span>
-        {call.why && <span className="block truncate ml-1 italic text-xs leading-[1.4] text-faint">{call.why}</span>}
+        {displayText && (
+          <span className="block truncate font-medium min-w-0">{displayText}</span>
+        )}
+        <WhyAndSteps why={call.why} steps={call.steps} />
         {showDiffLink && (
           <button type="button" onClick={viewDiff} className="hover-line">
             view diff ⤢

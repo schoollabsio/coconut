@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faXmark } from '@fortawesome/free-solid-svg-icons'
 import { BackendClient } from '../../backend'
 import { Cmd, type AgentPromptResult, type AgentSummary } from '../../protocol'
 import { store, useUIState, type UIState } from '../../store'
@@ -122,9 +124,7 @@ export function AgentPicker({ client }: { client: BackendClient }) {
             onClick={() => store.closeAgentPicker()}
             className="p-1 rounded-md text-dim hover:text-ink hover:bg-surface2"
           >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <FontAwesomeIcon icon={faXmark} className="w-4 h-4" />
           </button>
         </div>
 

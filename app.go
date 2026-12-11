@@ -218,7 +218,7 @@ func windowOptions(title, name string) application.WebviewWindowOptions {
 		Title:            title,
 		Width:            1280,
 		Height:           800,
-		MinWidth:         800,
+		MinWidth:         200,
 		MinHeight:        500,
 		BackgroundColour: application.NewRGBA(16, 16, 18, 1), // --bg #101012
 		Mac: application.MacWindow{
