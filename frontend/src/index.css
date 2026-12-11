@@ -36,6 +36,64 @@
   --info: #7BA6C8;      /* Info / neutral */
 }
 
+/* Design tokens: one spacing scale, one type system, and one set of
+ * treatments for code / buttons / tables. Components consume these instead of
+ * ad-hoc values, so spacing and typography stay consistent across the UI. */
+:root {
+  /* Spacing scale (single 4px base grid). */
+  --space-1: 4px;   /* 1u */
+  --space-2: 8px;   /* 2u */
+  --space-3: 12px;  /* 3u — small inline gaps */
+  --space-4: 16px;  /* 4u — between related lines inside a message/card */
+  --space-5: 24px;  /* 5u — between bullets / sub-blocks */
+  --space-6: 32px;  /* 6u — before section headings */
+  --space-7: 48px;  /* 7u — before larger sections */
+
+  /* Font stacks: sans for UI/prose, mono for code. No serif in this dark UI. */
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale. */
+  --text-xs: 12px;   /* eyebrows, meta */
+  --text-sm: 13px;   /* secondary meta, helper text */
+  --text-base: 15px; /* body */
+  --text-md: 17px;   /* strong card title / message lead */
+  --text-lg: 24px;   /* section heading */
+  --text-xl: 32px;   /* page / title */
+  --text-2xl: 40px;  /* rare hero */
+
+  /* Line heights: tight for titles, loose for prose, snug for code. */
+  --lh-tight: 1.15;  /* titles */
+  --lh-snug: 1.3;    /* card title */
+  --lh-body: 1.6;    /* prose (1.55–1.65) */
+  --lh-code: 1.4;    /* code */
+
+  /* Inline code: small padding (no tall "pill"), snug line-height. */
+  --code-size: 0.9em;
+  --code-weight: 500;
+  --code-bg: #22262d;
+  --code-border: #333a44;
+  --code-radius: 6px;
+  --code-padding-x: 6px;
+  --code-padding-y: 2px;
+
+  /* Buttons. Primary = filled green with dark text and strong contrast.
+   * Link/action (e.g. "view diff") uses --blue with a clear hover state. */
+  --btn-height: 40px;
+  --btn-radius: 10px;
+  --btn-pad-x: 16px;
+  --btn-weight: 600;
+  --blue: #5B9CF5;
+
+  /* Tables: roomy cells; the header row is distinct but not heavy. Cell
+   * borders supply the 1px row divider represented by --table-row-gap. */
+  --table-cell-pad: 12px 14px;
+  --table-row-gap: 1px;
+  --table-header-size: 12px;
+  --table-header-weight: 700;
+  --table-header-tracking: 0.04em;
+}
+
 /* Tailwind v4 theme: semantic utilities (bg-base, text-mute, …). */
 @theme {
   --color-base: #0E0F11;
@@ -125,7 +183,7 @@ html, body, #root {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-ui);
   overscroll-behavior: none;
   user-select: none;
 }
@@ -220,8 +278,9 @@ html, body, #root {
   border-radius: 1.5rem;
   background: var(--surface-2);
   color: var(--text);
-  padding: 0.75rem 1rem;
-  line-height: 1.45;
+  font-size: var(--text-base);
+  padding: var(--space-3) var(--space-4);
+  line-height: var(--lh-body);
   white-space: pre-wrap;
 }
 /* Cap the sticky prompt so a large paste can't cover the whole conversation;
@@ -250,11 +309,28 @@ html, body, #root {
   color: var(--muted);
 }
 .assistant-text code {
-  background: var(--surface-2);
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-family: ui-monospace, monospace;
-  font-size: 12.5px;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--code-radius);
+  padding: var(--code-padding-y) var(--code-padding-x);
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+  font-weight: var(--code-weight);
+  line-height: var(--lh-code);
+  color: var(--text);
+}
+
+/* Inline code inside rendered Markdown (kept in CSS so the token treatment is
+ * single-sourced rather than duplicated as inline Tailwind values). */
+.inline-code {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--code-radius);
+  padding: var(--code-padding-y) var(--code-padding-x);
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+  font-weight: var(--code-weight);
+  line-height: var(--lh-code);
   color: var(--text);
 }
 
@@ -307,10 +383,10 @@ html, body, #root {
   background: var(--success);
   color: var(--inset);
   border: none;
-  border-radius: 8px;
-  padding: 6px 14px;
+  border-radius: var(--btn-radius);
+  padding: 6px var(--btn-pad-x);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--btn-weight);
   cursor: pointer;
 }
 .btn-approve:hover {
@@ -323,7 +399,7 @@ html, body, #root {
   font-size: 12px;
   cursor: pointer;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--btn-radius);
 }
 .btn-dismiss:hover {
   color: var(--muted);
@@ -357,14 +433,14 @@ html, body, #root {
   counter-reset: step;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-3);
 }
 .steps li {
   position: relative;
   padding-left: 26px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
-  line-height: 1.45;
+  line-height: var(--lh-body);
 }
 .steps li::before {
   counter-increment: step;
@@ -389,15 +465,16 @@ html, body, #root {
   margin-left: auto;
   background: none;
   border: 0;
-  color: var(--info);
+  color: var(--blue);
   font-size: 11px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--btn-radius);
   cursor: pointer;
   text-align: left;
 }
 .diff-link:hover {
   color: var(--text);
+  background: var(--surface-2);
 }
 
 /* Hover-revealed view-diff line under a resolved tool row. */
@@ -410,6 +487,21 @@ html, body, #root {
 .toolrow-group:hover .hover-line,
 .toolrow-group:focus-visible .hover-line {
   display: block;
+}
+
+/* Tables (Markdown / content panel): token-driven cells and a header row that
+ * is distinct but not heavy. Cell borders supply the 1px row divider. */
+.coconut-table {
+  border-collapse: collapse;
+}
+.coconut-table td,
+.coconut-table th {
+  padding: var(--table-cell-pad);
+}
+.coconut-table th {
+  font-size: var(--table-header-size);
+  font-weight: var(--table-header-weight);
+  letter-spacing: var(--table-header-tracking);
 }
 
 /* ✕ dismiss in the content-panel header (tool / diff views). */

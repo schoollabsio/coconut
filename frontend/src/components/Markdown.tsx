@@ -18,7 +18,7 @@ export function Markdown({ text, className }: { text: string; className?: string
             className ? (
               <code className={className}>{children}</code>
             ) : (
-              <code className="bg-surface2 text-ink rounded px-1.5 py-0.5 text-xs">{children}</code>
+              <code className="inline-code">{children}</code>
             ),
           pre: ({ children }) => (
             <pre className="bg-base border border-line rounded-lg px-3 py-2.5 text-xs font-mono text-mute overflow-x-auto">
@@ -39,7 +39,7 @@ export function Markdown({ text, className }: { text: string; className?: string
           ),
           table: ({ children }) => (
             <div className="overflow-x-auto overflow-hidden rounded-lg border border-linestrong">
-              <table className="w-full text-xs leading-5">{children}</table>
+              <table className="w-full text-xs leading-5 coconut-table">{children}</table>
             </div>
           ),
           thead: ({ children }) => <thead className="bg-surface2 text-ink">{children}</thead>,
