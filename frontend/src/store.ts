@@ -17,14 +17,14 @@ import type {
   SnapshotMessage,
   StreamMessage,
 } from './protocol'
-import type { EventCtx } from './storeEvents'
-import { EVENT_HANDLERS } from './storeEvents'
-import type { DiffPin, Notification, UIState } from './storeState'
-import { initialState } from './storeState'
-import { snapshotPatch } from './storeSnapshot'
-import { applyStreamPayload } from './storeStreams'
-import { addGroupKey, removeGroupKey, toggleGroupKey } from './groupState'
-import type { ApprovalDecision } from './approvalActions'
+import type { EventCtx } from './store-events'
+import { EVENT_HANDLERS } from './store-events'
+import type { DiffPin, Notification, UIState } from './store-state'
+import { initialState } from './store-state'
+import { snapshotPatch } from './store-snapshot'
+import { applyStreamPayload } from './store-streams'
+import { addGroupKey, removeGroupKey, toggleGroupKey } from './group-state'
+import type { ApprovalDecision } from './approval-actions'
 import {
   disableClocks as disableAutoClocks,
   enableClocks as enableAutoClocks,
@@ -32,13 +32,13 @@ import {
   sweepDueClocks as sweepAutoClocks,
   syncClocks as syncAutoClocks,
   type ClockTimers,
-} from './storeClocks'
-import * as settingsDrafts from './storeDraft'
-import * as authActions from './storeAuth'
+} from './store-clocks'
+import * as settingsDrafts from './store-draft'
+import * as authActions from './store-auth'
 
 // The state shape lives in storeState.ts; re-exported so existing call sites
 // keep importing these types from './store'.
-export type { AuthLoginFlow, AuthState, DiffPin, Notification, UIState } from './storeState'
+export type { AuthLoginFlow, AuthState, DiffPin, Notification, UIState } from './store-state'
 
 type Listener = () => void
 

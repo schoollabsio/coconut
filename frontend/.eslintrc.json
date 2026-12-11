@@ -11,7 +11,8 @@
   },
   "plugins": [
     "@typescript-eslint",
-    "react-hooks"
+    "react-hooks",
+    "filenames"
   ],
   "rules": {
     "max-lines": [
@@ -28,6 +29,16 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["**/*.{ts,tsx}"],
+      "rules": {
+        "filenames/match-regex": [
+          "error",
+          "^([a-z0-9]+(-[a-z0-9]+)*)(\\.test)?$",
+          false
+        ]
+      }
+    },
     {
       "files": [
         "**/*.test.ts",

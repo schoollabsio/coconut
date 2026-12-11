@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UIStore } from './store'
-import { AUTO_APPROVE_DEFAULTS } from './autoApprove'
+import { AUTO_APPROVE_DEFAULTS } from './auto-approve'
 import type { BackendEvent, SnapshotMessage } from './protocol'
 import { Ev, Stream } from './protocol'
 
