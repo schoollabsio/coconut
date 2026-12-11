@@ -38,7 +38,6 @@ tasks:
       - go.sum
       - exclude: "**/*_test.go"
       - exclude: frontend/**/*
-      - exclude: spike/**/*
       - exclude: cmd/fakepi/**/*
     generates:
       - frontend/bindings/**/*
