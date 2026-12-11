@@ -43,7 +43,7 @@ function ApprovalCardLayout({
   onFocus: () => void
   children: ReactNode
 }) {
-  const gridClass = lane === 'child' ? 'grid grid-cols-[30px_1fr] pb-[8px] leading-[1.45]' : 'grid grid-cols-[20px_1fr] gap-x-1.5 pb-[8px] leading-[1.45]'
+  const gridClass = lane === 'child' ? 'grid grid-cols-[30px_1fr] pb-[8px] leading-body' : 'grid grid-cols-[20px_1fr] gap-x-1.5 pb-[8px] leading-body'
   const mlClass = lane === 'child' ? 'ml-1.5' : ''
   const ringClass = focused ? 'ring-1 ring-[rgba(217,160,91,.22)]' : ''
   return (
@@ -170,7 +170,7 @@ function ApprovalFooter({
 }) {
   return (
     <>
-      <ApprovalClock approval={{ id: approvalId, what, why }} className="mt-2 text-[11px]" />
+      <ApprovalClock approval={{ id: approvalId, what, why }} className="mt-2 text-sm" />
       <ApprovalActions onApprove={onApprove} onDismiss={onDismiss} onViewDiff={onViewDiff} />
       <div className="hint">or just type a reply below — sending a message dismisses this request</div>
     </>
@@ -207,7 +207,6 @@ function ApprovalCardBody({
 
   return (
     <>
-      <div className="k">Approval needed · {kind}</div>
       <ApprovalSummary what={what} why={why} />
       {showSteps && <ApprovalSteps steps={steps ?? []} />}
       {showCommand && <CommandDisclosure command={command} />}

@@ -38,7 +38,7 @@ export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProp
       <div className="min-w-0">
         <div className="flex items-baseline gap-2">
           <span className={`font-medium ${expanded ? 'text-ink' : 'italic text-dim'}`}>{group.label}</span>
-          <span className="text-[11px] text-faint">{group.toolCalls.length} calls</span>
+          <span className="text-sm text-faint">{group.toolCalls.length} calls</span>
         </div>
         {firstWhy && <div className="truncate text-[11.5px] leading-[1.4] text-faint">{firstWhy}</div>}
       </div>

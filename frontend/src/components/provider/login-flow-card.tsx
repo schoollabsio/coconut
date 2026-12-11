@@ -60,7 +60,7 @@ export function LoginFlowCard({
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-ink">Signing in…</span>
           {!terminal && (
-            <span className="inline-flex items-center gap-1.5 text-[10px] text-dim">
+            <span className="inline-flex items-center gap-1.5 text-xs text-dim">
               <Spinner /> {awaitingApproval ? 'waiting for approval in your browser' : 'waiting for provider'}
             </span>
           )}
@@ -68,7 +68,7 @@ export function LoginFlowCard({
         {!terminal && (
           <button
             onClick={() => void client.command(Cmd.AuthLoginCancel, { loginId: flow.loginId })}
-            className="text-[11px] text-dim hover:text-danger transition-colors"
+            className="text-sm text-dim hover:text-danger transition-colors"
           >
             cancel
           </button>

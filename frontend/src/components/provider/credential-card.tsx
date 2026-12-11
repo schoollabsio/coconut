@@ -53,7 +53,7 @@ export function CredentialCard({
         )}
       </div>
 
-      {selected.configured && <p className="text-[11px] text-mute">signed in via {signedInVia(selected)}</p>}
+      {selected.configured && <p className="text-sm text-mute">signed in via {signedInVia(selected)}</p>}
 
       {offersSignIn(selected) && (
         <div className="space-y-1.5">
@@ -64,7 +64,7 @@ export function CredentialCard({
           >
             Sign in
           </button>
-          {loginError && <p className="text-[11px] text-danger">{loginError}</p>}
+          {loginError && <p className="text-sm text-danger">{loginError}</p>}
         </div>
       )}
 
@@ -81,7 +81,7 @@ export function CredentialCard({
       )}
 
       {nagsForKey(selected, message) && (
-        <p className="text-[11px] text-mute">API-key provider — enter a key above</p>
+        <p className="text-sm text-mute">API-key provider — enter a key above</p>
       )}
     </section>
   )

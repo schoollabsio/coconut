@@ -84,7 +84,7 @@ export function ColumnGrid(props: { chat: ReactNode; content: ReactNode }) {
       <div className="w-px bg-surface transition-colors group-hover:bg-accenthover" />
       {contentCollapsed && (
         <span
-          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[10px] uppercase tracking-widest text-dim select-none whitespace-nowrap [writing-mode:vertical-rl] ${contentCollapsed ? 'rotate-180' : ''}`}
+          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-xs uppercase tracking-widest text-dim select-none whitespace-nowrap [writing-mode:vertical-rl] ${contentCollapsed ? 'rotate-180' : ''}`}
         >
           Content
         </span>
@@ -96,7 +96,10 @@ export function ColumnGrid(props: { chat: ReactNode; content: ReactNode }) {
     <div
       ref={gridRef}
       style={gridStyle}
-      className="no-drag grid grid-cols-1 md:grid-cols-[minmax(0,3fr)_12px_minmax(0,2fr)] divide-y md:divide-y-0 divide-line flex-1 min-h-0 overflow-x-clip"
+      // Keep the side-by-side layout at every width (Option A): panels shrink and
+      // scroll horizontally when the window is very narrow instead of stacking
+      // vertically with the content panel dropped to the bottom below `md:`.
+      className="no-drag grid grid-cols-[minmax(0,3fr)_12px_minmax(0,2fr)] divide-y-0 divide-line flex-1 min-h-0 overflow-x-clip"
     >
       <div className={panelClass(false) + ' min-h-32'}>{props.chat}</div>
       {handle()}

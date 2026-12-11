@@ -14,7 +14,7 @@ type TextRowProps = {
 export default memo(function TextRow({ railKey, message }: TextRowProps) {
   const streaming = message.streaming ?? false
   return (
-    <div className="grid grid-cols-[20px_1fr] gap-x-1.5 pb-[22px] text-sm leading-[1.5]">
+    <div className="grid grid-cols-[20px_1fr] gap-x-1.5 pb-[22px] text-sm leading-body">
       <RailMarker
         railKey={railKey}
         spanClassName="relative z-10 h-[10px] w-[10px] rounded-full border-2 border-accent bg-accent"

@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
 export function Field({ label, tone = 'info', children }: { label: string; tone?: 'info' | 'warn'; children?: ReactNode }) {
   return (
     <div>
-      <div className={`text-[10px] uppercase tracking-wider mb-1 ${tone === 'warn' ? 'text-warn/80' : 'text-info/80'}`}>{label}</div>
+      <div className={`text-xs uppercase tracking-wider mb-1 ${tone === 'warn' ? 'text-warn/80' : 'text-info/80'}`}>{label}</div>
       {children}
     </div>
   )

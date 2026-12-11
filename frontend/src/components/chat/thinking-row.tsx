@@ -38,7 +38,7 @@ export default memo(function ThinkingRow({ railKey, message, expanded }: Thinkin
     <button
       type="button"
       onClick={() => store.toggleGroup(railKey)}
-      className={`grid w-full grid-cols-[20px_1fr] gap-x-1.5 rounded-[6px] text-left text-[13px] leading-[1.4] transition-colors ${expanded ? 'pb-[14px]' : 'pb-[22px]'}`}
+      className={`grid w-full grid-cols-[20px_1fr] gap-x-1.5 rounded-[6px] text-left text-sm leading-[1.4] transition-colors ${expanded ? 'pb-[14px]' : 'pb-[22px]'}`}
     >
       <RailMarker
         railKey={railKey}

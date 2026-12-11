@@ -49,7 +49,7 @@ export function modelTitle(configured: boolean, currentModelId: string): string 
 /** An unset model is a warning the session cannot run yet; a set one is plain text. */
 export function modelClass(hasModel: boolean): string {
   const tone = hasModel ? 'text-mute hover:text-ink' : 'text-warn hover:text-ink'
-  return `whitespace-nowrap font-mono text-[10px] rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
+  return `font-mono whitespace-nowrap text-xs rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
 }
 
 /**
