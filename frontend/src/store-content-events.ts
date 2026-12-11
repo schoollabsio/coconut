@@ -3,7 +3,7 @@
  * workspace + session switches, and the local notification channel.
  */
 import { Ev } from './protocol'
-import type { ContentDoc, ContentLibraryPayload, SettingsYAML, WindowStatePayload, WorkspaceChangedPayload } from './protocol'
+import type { CompactionPayload, ContentDoc, ContentLibraryPayload, SettingsYAML, WindowStatePayload, WorkspaceChangedPayload } from './protocol'
 import type { Notification } from './store-state'
 import type { EventHandler } from './store-events'
 
@@ -34,6 +34,14 @@ export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
   [Ev.Notification]: (ctx, payload) => {
     const p = payload as { level?: Notification['level']; message?: string } | undefined
     ctx.pushNotification(p?.level ?? 'info', String(p?.message ?? ''))
+  },
+
+  // Context-compaction lifecycle. Drives the compaction rail (UX) rather than a
+  // corner notification — the backend emits this instead of an info toast.
+  [Ev.CompactionChanged]: (ctx, payload) => {
+    const p = payload as CompactionPayload | undefined
+    if (!p || !p.phase) return
+    ctx.set({ compaction: { phase: p.phase, summary: p.summary } })
   },
 }
 
@@ -67,6 +75,7 @@ export const SESSION_EVENT_HANDLERS: Record<string, EventHandler> = {
       focusedToolCallId: null,
       contentPinned: false,
       content: null,
+      compaction: null, // a new session starts with no compaction rail
       diffPin: null, // a new session must not inherit a stale diff pin
       // contentLibrary survives: it is per-agent, not per-session.
       expandedGroups: new Set<string>(),

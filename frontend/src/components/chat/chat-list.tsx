@@ -1,4 +1,5 @@
 import { RailOverlay } from './rail-overlay'
+import { CompactionRail } from './compaction-rail'
 import BusyRow from './busy-row'
 import UserRow from './user-row'
 import ThinkingRow from './thinking-row'
@@ -96,8 +97,9 @@ export function ChatList({
       ref={scrollRef}
       onScroll={onScroll}
       style={{ overflowAnchor: 'none' }}
-      className="flex-1 min-h-0 overflow-y-auto pr-2 text-base select-text"
+      className="relative flex-1 min-h-0 overflow-y-auto pr-2 text-base select-text"
     >
+      <CompactionRail />
       <div ref={contentRef} className="relative min-h-full">
         <RailOverlay rows={railRows} paths={railPaths} />
         <div ref={bodyRef} className="relative z-10 flex flex-col">

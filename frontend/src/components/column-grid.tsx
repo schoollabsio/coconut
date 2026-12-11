@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { store, useUIState } from '../store'
+import * as compactionActions from '../store-compaction'
 
 const MIN_FR = 0.5
 const CLICK_THRESHOLD = 4 // px before a press becomes a drag
@@ -11,7 +13,9 @@ const CLICK_THRESHOLD = 4 // px before a press becomes a drag
 export function ColumnGrid(props: { chat: ReactNode; content: ReactNode }) {
   const gridRef = useRef<HTMLDivElement>(null)
   const [widths, setWidths] = useState([3, 2])
-  const [contentCollapsed, setContentCollapsed] = useState(false)
+  // The collapse state lives in the store so the compaction rail (in the chat
+  // column) can open the content panel from here.
+  const contentCollapsed = useUIState((s) => s.contentCollapsed)
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 768px)').matches)
 
   useEffect(() => {
@@ -56,7 +60,7 @@ export function ColumnGrid(props: { chat: ReactNode; content: ReactNode }) {
       handle.removeEventListener('pointermove', onMove)
       document.body.classList.remove('select-none', 'cursor-col-resize')
       if (!moved) {
-        setContentCollapsed((v) => !v)
+        compactionActions.toggleContentCollapsed(store)
       }
     }
     handle.addEventListener('pointermove', onMove)
