@@ -611,6 +611,21 @@ table tbody tr:last-child td {
   outline-offset: 2px;
 }
 
+/* Composer focus treatment. The chat composer (the rounded pill in
+   chat-form.tsx) sets `outline-none` on its textarea, but the global rule
+   above still wraps it in the generic 2px accent ring on focus. Scope a
+   deliberate, intentional focus affordance to the composer only: drop the
+   green ring on the textarea and instead give the pill a subtle soft-accent
+   border/background when focused. Other interactive elements keep the global
+   accent ring above. */
+form:has(> textarea) textarea:focus-visible {
+  outline: none;
+}
+form:has(> textarea):focus-within {
+  border: 1px solid var(--accent);
+  background-color: var(--accent-soft);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
