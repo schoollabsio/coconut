@@ -1,4 +1,6 @@
 import type { AgentSummary } from '../../protocol'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faFolderOpen } from '@fortawesome/free-solid-svg-icons'
 
 interface AgentListProps {
   agents: AgentSummary[]
@@ -50,9 +52,7 @@ export default function AgentList({
               }}
               className="ml-auto shrink-0 p-1 rounded-md text-dim hover:text-ink hover:bg-raised"
             >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M10 5H5a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-5M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
+              <FontAwesomeIcon icon={faFolderOpen} className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="text-sm text-dim font-mono truncate">{a.slug}</div>

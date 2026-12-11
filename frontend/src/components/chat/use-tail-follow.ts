@@ -17,8 +17,7 @@
  * content — which catches the deferred append, re-wrap, resize and font changes,
  * from whatever source they come.
  */
-import { useCallback, useLayoutEffect, useRef } from 'react'
-import type { RefObject, UIEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, type DependencyList, type RefObject, type UIEvent } from 'react'
 import { afterPin, afterScroll, atTail, maxScrollTop } from './tail-follow'
 
 /** Distance from the bottom still treated as "at the tail" (a tolerance, not a
@@ -33,6 +32,9 @@ export interface TailFollowOptions {
   enabled?: boolean
   /** Slack for "the user is still at the tail"; the chat list wants it generous. */
   slackPx?: number
+  /** What, exactly, makes the tail move (e.g. the rendered rows). The same-commit
+   *  pin runs only when these change — a composer keystroke must not re-pin. */
+  pinDeps?: DependencyList
 }
 
 export interface TailFollowBinding {
@@ -49,7 +51,7 @@ export function useTailFollow(
   contentRef: ElementRef,
   options: TailFollowOptions = {},
 ): TailFollowBinding {
-  const { enabled = true, slackPx = DEFAULT_SLACK_PX } = options
+  const { enabled = true, slackPx = DEFAULT_SLACK_PX, pinDeps = [] } = options
   const follow = useRef(atTail())
 
   const pin = useCallback(() => {
@@ -74,9 +76,20 @@ export function useTailFollow(
   }, [])
 
   // The new text may already be in this commit; pin then rather than after paint
-  // (no visible jump). Runs unconditionally — the content is what changed, and
-  // pin() no-ops while detached. Cheap: one scrollHeight read per commit.
-  useLayoutEffect(pin)
+  // (no visible jump). Runs when the rows change, not on every commit — a composer
+  // keystroke re-renders the chat, and must not pin. pin() no-ops while detached.
+  useLayoutEffect(pin, [pin, ...pinDeps])
+
+  // Composer growth shrinks the scroller itself — watch that box too, so the tail
+  // re-pins below the composer. The content box does not change when its scroller
+  // shrinks, so the content observer alone cannot catch this.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => pin())
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [pin, scrollRef])
 
   useLayoutEffect(() => {
     const body = contentRef.current

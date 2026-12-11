@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faClock } from '@fortawesome/free-solid-svg-icons'
 import { runningCount } from '../approval-clock'
 import { store, useUIState } from '../store'
 
@@ -13,6 +16,16 @@ import { store, useUIState } from '../store'
 export function AutoApproveToggle() {
   const auto = useUIState((s) => s.autoApprove)
   const armed = runningCount(auto.deadlines)
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  )
+  useEffect(() => {
+    const mql = window.matchMedia('(max-width: 767px)')
+    const update = () => setNarrow(mql.matches)
+    update()
+    mql.addEventListener('change', update)
+    return () => mql.removeEventListener('change', update)
+  }, [])
   const title = auto.on
     ? `Auto-approve is on${armed ? ` — ${armed} counting down` : ''}: at zero, an approval applies itself as if you had clicked Approve. Click to stop every timer.`
     : 'Auto-approve is off: every approval waits for you. Turn it on to let an approval apply itself once its reading-time countdown runs out.'
@@ -31,11 +44,8 @@ export function AutoApproveToggle() {
           : 'border-transparent text-faint hover:text-dim hover:bg-surface2'
       }`}
     >
-      <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-        <circle cx="12" cy="12" r="9" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 7.5V12l3 2" />
-      </svg>
-      auto{auto.on && armed > 0 ? ` · ${armed}` : ''}
+      <FontAwesomeIcon icon={faClock} className="inline-block" style={{ width: 10, height: 10 }} />
+      {!narrow && `auto${auto.on && armed > 0 ? ` · ${armed}` : ''}`}
     </button>
   )
 }

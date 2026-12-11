@@ -1,4 +1,6 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useLayoutEffect } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faFileLines, faStop, faArrowUp, faCheck } from '@fortawesome/free-solid-svg-icons'
 
 /** Input grows with the draft up to this height, then scrolls. */
 const MAX_INPUT_HEIGHT = 160
@@ -7,6 +9,10 @@ interface ChatFormProps {
   draft: string
   setDraft: React.Dispatch<React.SetStateAction<string>>
   busy: boolean
+  /** True while any approval is still pending. */
+  hasPending: boolean
+  /** Approve the first pending approval (yellow button). */
+  onApprove: () => void
   onSend: () => Promise<void>
   onCancel: () => void
   /** Open the content modal (the document icon, left of the send button). */
@@ -14,13 +20,25 @@ interface ChatFormProps {
 }
 
 /**
- * The composer: a rounded pill holding the textarea and a single round button —
- * Send while idle, Stop while a run is busy. Enter sends, Shift+Enter inserts a
- * newline. Empty drafts are rejected by the caller's send(); the textarea grows
- * with the draft up to MAX_INPUT_HEIGHT and collapses again when a send clears it.
+ * The composer: a rounded pill holding the textarea and the right-side action
+ * button(s). With a pending approval, the action button is a yellow check that
+ * approves the first pending call — it never sends the draft. If the user has
+ * typed a message, a red send button appears to its right, sending the text and
+ * dismissing the pending approvals (so a plain send can't silently dismiss a
+ * tool call you meant to approve). Enter activates the check while the draft is
+ * empty, otherwise it sends. Empty drafts are rejected by the caller's send().
  */
-export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenContent }: ChatFormProps) {
+export function ChatForm({ draft, setDraft, busy, hasPending, onApprove, onSend, onCancel, onOpenContent }: ChatFormProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const hasText = draft.trim().length > 0
+
+  const submit = () => {
+    if (hasPending && !hasText) {
+      onApprove()
+      return
+    }
+    void onSend()
+  }
 
   const autoresize = () => {
     const el = inputRef.current
@@ -30,16 +48,18 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenConten
   }
 
   // Runs on every draft change, so clearing the draft on send collapses the box.
-  useEffect(() => {
+  // Layout effect, so the composer has its new height before the parent's
+  // tail-follow pin reads the scroller geometry.
+  useLayoutEffect(() => {
     autoresize()
   }, [draft])
 
   return (
     <form
-      className="mt-3 flex items-center gap-2 rounded-3xl bg-surface2 px-4 py-2"
+      className="no-drag mt-3 flex shrink-0 items-center gap-2 rounded-xl bg-surface2 px-4 py-2"
       onSubmit={(e) => {
         e.preventDefault()
-        void onSend()
+        submit()
       }}
     >
       <textarea
@@ -50,12 +70,11 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenConten
         aria-label="Message the agent"
         onChange={(e) => {
           setDraft(e.target.value)
-          autoresize()
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            void onSend()
+            submit()
           }
         }}
         className="select-text min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-base leading-loose text-ink outline-none placeholder-faint"
@@ -66,15 +85,34 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenConten
           onClick={onOpenContent}
           aria-label="Open content"
           title="Open content"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-mute transition-colors hover:bg-surface2 hover:text-ink"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim transition-colors hover:bg-surface2 hover:text-ink"
         >
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-1.5a1.5 1.5 0 00-.442-1.058l-.845-.845a1.5 1.5 0 01-.441-1.058V4.5a.75.75 0 00-.75-.75h-9a.75.75 0 00-.75.75v9a.75.75 0 00.75.75h9a.75.75 0 00.75-.75" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 7.5h.01M12 10.5h.01M12 13.5h.01" />
-          </svg>
+          <FontAwesomeIcon icon={faFileLines} className="h-5 w-5" />
         </button>
       )}
-      {busy ? (
+      {hasPending ? (
+        <>
+          <button
+            type="button"
+            onClick={onApprove}
+            aria-label="Approve pending tool call"
+            title="Approve pending tool call"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warn text-onaccent transition-colors hover:bg-warn/90"
+          >
+            <FontAwesomeIcon icon={faCheck} className="h-5 w-5" />
+          </button>
+          {hasText && (
+            <button
+              type="submit"
+              aria-label="Send and dismiss pending tool calls"
+              title="Send and dismiss pending tool calls"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-danger text-onaccent transition-colors hover:bg-danger/90"
+            >
+              <FontAwesomeIcon icon={faArrowUp} className="h-5 w-5" />
+            </button>
+          )}
+        </>
+      ) : busy ? (
         <button
           type="button"
           onClick={onCancel}
@@ -82,9 +120,7 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenConten
           title="Stop the agent"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-raised text-mute transition-colors hover:bg-danger/80 hover:text-onaccent"
         >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="6" width="12" height="12" rx="1.5" />
-          </svg>
+          <FontAwesomeIcon icon={faStop} className="h-4 w-4" />
         </button>
       ) : (
         <button
@@ -92,9 +128,7 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenConten
           aria-label="Send message"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-onaccent transition-colors hover:bg-accenthover"
         >
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m-7 7l7-7 7 7" />
-          </svg>
+          <FontAwesomeIcon icon={faArrowUp} className="h-5 w-5" />
         </button>
       )}
     </form>

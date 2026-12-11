@@ -3,6 +3,8 @@ import { BackendClient } from '../backend'
 import { store, useUIState } from '../store'
 import { AdvancedPanel } from './advanced-panel'
 import { ProviderPanel } from './provider/provider-panel'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faXmark } from '@fortawesome/free-solid-svg-icons'
 
 type Panel = 'provider' | 'advanced'
 
@@ -68,9 +70,7 @@ export function SettingsModal({ client }: { client: BackendClient }) {
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="flex items-center justify-end px-3 py-1.5 border-b border-line/60 shrink-0">
             <button aria-label="Close settings" onClick={close} className="text-dim hover:text-ink transition-colors">
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <FontAwesomeIcon icon={faXmark} className="w-4 h-4" />
             </button>
           </div>
           <div className="flex-1 min-h-0">

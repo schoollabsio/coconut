@@ -1,8 +1,8 @@
 import { memo, useState, type ReactNode } from 'react'
-import type { BackendClient } from '../../backend'
-import { Cmd } from '../../protocol'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faArrowRight, faChevronRight } from '@fortawesome/free-solid-svg-icons'
 import { store } from '../../store'
-import { ApprovalClock } from '../approval-clock'
+import { ApprovalClock, useApprovalClock } from '../approval-clock'
 
 type ApprovalCardRowProps = {
   railKey: string
@@ -16,14 +16,6 @@ type ApprovalCardRowProps = {
   path?: string
   diff?: string
   focused: boolean
-  client: BackendClient
-}
-
-/** Bold the leading verb-ish word of a step ("Install the …") for scannability. */
-function stepWithLead(step: string) {
-  const m = step.trim().match(/^(\w[\w-]*)(\s.*)?$/)
-  if (!m || !m[2]) return step
-  return <><b>{m[1]}</b>{m[2]}</>
 }
 
 /** Title for a pinned diff, mirroring the "Edit <file>" convention. */
@@ -33,7 +25,9 @@ function diffPinTitle(kind: 'propose_edit' | 'bash', path?: string) {
   return base ? `Edit ${base}` : 'Diff'
 }
 
-/** Outer grid + rail + the focusable card shell. Owns layout and keyboard focus. */
+/** Outer grid + rail + the focusable card shell. The shell is a flex row:
+ *  content column on the left, the auto-approve badge on the right, vertically
+ *  centered against the whole card. */
 function ApprovalCardLayout({
   railKey, lane, focused, onFocus, children,
 }: {
@@ -59,7 +53,7 @@ function ApprovalCardLayout({
             onFocus()
           }
         }}
-        className={`approval min-w-0 cursor-pointer ${mlClass} ${ringClass}`}
+        className={`approval group flex min-w-0 cursor-pointer items-center gap-3 ${mlClass} ${ringClass}`}
       >
         {children}
       </div>
@@ -79,24 +73,35 @@ function ApprovalRail({ railKey, lane }: { railKey: string; lane: 'main' | 'chil
   )
 }
 
-/** what / why summary. The raw command is a separate disclosure below the steps. */
+const WHY_ROW = 'flex items-center gap-1 truncate ml-1 italic text-xs leading-[1.4] text-mute opacity-80 transition-opacity group-hover:opacity-100'
+const STEP_ROW = 'flex items-center gap-1 truncate not-italic text-xs leading-[1.4] text-mute opacity-80 transition-opacity group-hover:opacity-100'
+
+/** what / why summary — white what, arrow-led italic why that dims until hover. */
 function ApprovalSummary({ what, why }: { what?: string; why?: string }) {
   return (
     <>
       {what && <div className="what">{what}</div>}
-      {why && <div className="why">{why}</div>}
+      {why && (
+        <div className={WHY_ROW}>
+          <FontAwesomeIcon icon={faArrowRight} className="inline-block shrink-0" style={{ width: 10, height: 10 }} aria-hidden="true" />
+          <span className="truncate">{why}</span>
+        </div>
+      )}
     </>
   )
 }
 
-/** The numbered, agent-written step list (pending cards only). */
+/** Numbered steps mirroring the tool-row typography. */
 function ApprovalSteps({ steps }: { steps: string[] }) {
   return (
-    <ol className="steps" aria-label="What this will do">
+    <div className="mt-0.5 flex flex-col gap-0.5 ml-[18px]">
       {steps.map((step, i) => (
-        <li key={i}>{stepWithLead(step)}</li>
+        <div key={i} className={STEP_ROW}>
+          <span className="w-3 shrink-0 text-center font-mono text-[10px] leading-none opacity-90">{i + 1}.</span>
+          <span className="truncate">{step}</span>
+        </div>
       ))}
-    </ol>
+    </div>
   )
 }
 
@@ -114,15 +119,7 @@ function CommandDisclosure({ command }: { command?: string }) {
         title={open ? 'Hide command' : 'Show command'}
         className="flex items-center gap-1.5 text-xs text-dim cursor-pointer"
       >
-        <svg
-          className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-        </svg>
+        <FontAwesomeIcon icon={faChevronRight} className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`} />
         {open ? 'Hide command' : 'Show command'}
       </button>
       {open && <pre className="command">{command}</pre>}
@@ -130,25 +127,27 @@ function CommandDisclosure({ command }: { command?: string }) {
   )
 }
 
-/** Approve / Dismiss / view-diff actions. The diff link is only offered for files. */
-function ApprovalActions({
-  onApprove,
-  onDismiss,
-  onViewDiff,
-}: {
-  onApprove: () => void
-  onDismiss: () => void
+/** The footer row: cancel-timer (while running) left, pinned-diff link right. */
+function ApprovalFooter({ running, approvalId, showDiff, onViewDiff }: {
+  running: boolean
+  approvalId: string
+  showDiff: boolean
   onViewDiff?: () => void
 }) {
+  if (!running && !onViewDiff) return null
   return (
-    <div className="actions">
-      <button type="button" onClick={(e) => { e.stopPropagation(); onApprove() }} title="Approve (⌘+Return)" className="btn-approve">
-        Approve
-      </button>
-      <button type="button" onClick={(e) => { e.stopPropagation(); onDismiss() }} className="btn-dismiss">
-        Dismiss
-      </button>
-      {onViewDiff && (
+    <div className="mt-2 flex items-center justify-between gap-3">
+      {running ? (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); store.cancelApprovalClock(approvalId) }}
+          title="Stop the countdown — you will approve or dismiss this one yourself"
+          className="text-xs text-dim underline decoration-linestrong underline-offset-2 hover:text-mute transition-colors"
+        >
+          cancel timer
+        </button>
+      ) : <span />}
+      {showDiff && onViewDiff && (
         <button type="button" onClick={(e) => { e.stopPropagation(); onViewDiff() }} className="diff-link">
           view diff ⤢
         </button>
@@ -157,78 +156,28 @@ function ApprovalActions({
   )
 }
 
-/** Countdown + actions + hint row. Steps and the command disclosure sit above. */
-function ApprovalFooter({
-  approvalId, what, why, onApprove, onDismiss, onViewDiff,
-}: {
-  approvalId: string
-  what?: string
-  why?: string
-  onApprove: () => void
-  onDismiss: () => void
-  onViewDiff?: () => void
-}) {
-  return (
-    <>
-      <ApprovalClock approval={{ id: approvalId, what, why }} className="mt-2 text-sm" />
-      <ApprovalActions onApprove={onApprove} onDismiss={onDismiss} onViewDiff={onViewDiff} />
-      <div className="hint">or just type a reply below — sending a message dismisses this request</div>
-    </>
-  )
-}
-
-/** The interactive card body: header, summary, steps, countdown, actions. */
-function ApprovalCardBody({
-  approvalId, kind, what, why, command, steps, path, diff, client,
-}: {
-  approvalId: string
-  kind: 'propose_edit' | 'bash'
-  what?: string
-  why?: string
-  command?: string
-  steps?: string[]
-  path?: string
-  diff?: string
-  client: BackendClient
-}) {
+/** The approval card: layout shell wrapping the interactive body. */
+function ApprovalCardInner({
+  railKey, lane, approvalId, kind, what, why, command, steps, path, diff, focused,
+}: ApprovalCardRowProps) {
+  const { running, view } = useApprovalClock({ id: approvalId, what, why })
   const showSteps = !!steps && steps.length > 0
-
-  const showDiffLink = kind === 'propose_edit' && !!diff
+  const showDiff = kind === 'propose_edit' && !!diff
   const showCommand = kind === 'bash' && !!command
-
-  const respond = (decision: 'allow' | 'dismiss') => {
-    store.focusApproval(null)
-    void client.command(Cmd.ApprovalRespond, { approvalId, decision })
-  }
   const viewDiff = () => {
     if (!diff) return
     store.pinDiff({ title: diffPinTitle(kind, path), path: path ?? '', diff })
   }
 
   return (
-    <>
-      <ApprovalSummary what={what} why={why} />
-      {showSteps && <ApprovalSteps steps={steps ?? []} />}
-      {showCommand && <CommandDisclosure command={command} />}
-      <ApprovalFooter
-        approvalId={approvalId}
-        what={what}
-        why={why}
-        onApprove={() => respond('allow')}
-        onDismiss={() => respond('dismiss')}
-        onViewDiff={showDiffLink ? viewDiff : undefined}
-      />
-    </>
-  )
-}
-
-/** The approval card: layout shell wrapping the interactive body. */
-function ApprovalCardInner({
-  railKey, lane, approvalId, kind, what, why, command, steps, path, diff, focused, client,
-}: ApprovalCardRowProps) {
-  return (
     <ApprovalCardLayout railKey={railKey} lane={lane} focused={focused} onFocus={() => store.focusApproval(approvalId)}>
-      <ApprovalCardBody approvalId={approvalId} kind={kind} what={what} why={why} command={command} steps={steps} path={path} diff={diff} client={client} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <ApprovalSummary what={what} why={why} />
+        {showSteps && <ApprovalSteps steps={steps ?? []} />}
+        {showCommand && <CommandDisclosure command={command} />}
+        <ApprovalFooter running={running} approvalId={approvalId} showDiff={showDiff} onViewDiff={showDiff ? viewDiff : undefined} />
+      </div>
+      <ApprovalClock view={view} />
     </ApprovalCardLayout>
   )
 }
@@ -238,7 +187,6 @@ const strArr = (v: string[] | null | undefined): string[] => (v == null ? [] : v
 
 const areEqual = (prev: ApprovalCardRowProps, next: ApprovalCardRowProps) =>
   [prev.railKey, prev.lane, prev.approvalId, prev.kind, str(prev.what), str(prev.why), str(prev.command), str(prev.path), str(prev.diff), prev.focused, ...strArr(prev.steps)].join('|') ===
-  [next.railKey, next.lane, next.approvalId, next.kind, str(next.what), str(next.why), str(next.command), str(next.path), str(next.diff), next.focused, ...strArr(next.steps)].join('|') &&
-  prev.client === next.client
+  [next.railKey, next.lane, next.approvalId, next.kind, str(next.what), str(next.why), str(next.command), str(next.path), str(next.diff), next.focused, ...strArr(next.steps)].join('|')
 
 export default memo(ApprovalCardInner, areEqual)
