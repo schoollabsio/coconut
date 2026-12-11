@@ -4,7 +4,7 @@
  * (compaction UX, issue #32) — the summarization itself lives in the sidecar.
  */
 import { describe, expect, it } from 'vitest'
-import { openContentPanel, toggleContentCollapsed, type CompactionCtx } from './store-compaction'
+import { openContentPanel, type CompactionCtx } from './store-compaction'
 import { initialState } from './store-state'
 
 function makeCtx(state = { ...initialState }): CompactionCtx {
@@ -28,7 +28,7 @@ describe('openContentPanel', () => {
     })
     expect(ctx.state.content?.updatedAt).toBeGreaterThan(0)
     expect(ctx.state.contentPinned).toBe(true)
-    expect(ctx.state.contentCollapsed).toBe(false)
+    expect(ctx.state.contentModalOpen).toBe(true)
   })
 
   it('clears a tool-call focus so the summary is not shadowed', () => {
@@ -37,22 +37,12 @@ describe('openContentPanel', () => {
     expect(ctx.state.focusedToolCallId).toBeNull()
   })
 
-  it('still opens the panel when the backend sent no summary', () => {
-    const ctx = makeCtx({ ...initialState, contentCollapsed: true, content: { path: 'prev.md', content: '# P', updatedAt: 1 } })
+  it('still opens the modal when the backend sent no summary', () => {
+    const ctx = makeCtx({ ...initialState, content: { path: 'prev.md', content: '# P', updatedAt: 1 } })
     openContentPanel(ctx)
-    expect(ctx.state.contentCollapsed).toBe(false)
+    expect(ctx.state.contentModalOpen).toBe(true)
     // No summary: the prior content is left as-is (nothing is pinned by us).
     expect(ctx.state.content?.path).toBe('prev.md')
     expect(ctx.state.contentPinned).toBe(false)
-  })
-})
-
-describe('toggleContentCollapsed', () => {
-  it('flips the collapse flag', () => {
-    const ctx = makeCtx()
-    toggleContentCollapsed(ctx)
-    expect(ctx.state.contentCollapsed).toBe(true)
-    toggleContentCollapsed(ctx)
-    expect(ctx.state.contentCollapsed).toBe(false)
   })
 })

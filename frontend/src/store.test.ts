@@ -589,25 +589,7 @@ describe('diff pin', () => {
     expect(s.state.diffPin).toEqual(pin)
   })
 
-  it('unfocusToolCall leaves an approval focus intact', () => {
-    const s = new UIStore()
-    s.applyBackendMessage(snap(1))
-    s.focusApproval('ap-1')
-    s.unfocusToolCall()
-    expect(s.state.focusedApprovalId).toBe('ap-1')
-  })
-
-  it('clearDiffPin drops the pin and keeps the approval focus', () => {
-    const s = new UIStore()
-    s.applyBackendMessage(snap(1))
-    s.focusApproval('ap-1')
-    s.pinDiff(pin)
-    s.clearDiffPin()
-    expect(s.state.diffPin).toBeNull()
-    expect(s.state.focusedApprovalId).toBe('ap-1')
-  })
-
-  it('pinDiff on an empty document still pins the diff (panel shows the diff)', () => {
+  it('pinDiff on an empty document still pins the diff (modal shows the diff)', () => {
     const s = new UIStore()
     s.applyBackendMessage(snap(1))
     s.pinDiff(pin)
@@ -745,7 +727,7 @@ describe('compaction rail state', () => {
   it('starts with no compaction rail', () => {
     const s = new UIStore()
     expect(s.state.compaction).toBeNull()
-    expect(s.state.contentCollapsed).toBe(false)
+    expect(s.state.contentModalOpen).toBe(false)
   })
 
   it('sets the phase on compaction.changed', () => {

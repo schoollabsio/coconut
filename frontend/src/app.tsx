@@ -5,8 +5,7 @@ import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
 import { Chat } from './components/chat'
-import { ColumnGrid } from './components/column-grid'
-import { ContentPanel } from './components/content-panel'
+import { ContentModal } from './components/content-modal'
 import { Header } from './components/header'
 import { SettingsModal } from './components/settings-modal'
 import { AgentPicker } from './components/agent-picker'
@@ -155,10 +154,13 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <ColumnGrid chat={<Chat client={client} />} content={<ContentPanel client={client} />} />
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <Chat client={client} />
+        </div>
       )}
 
       <SettingsModal client={client} />
+      <ContentModal client={client} />
       <AgentPicker client={client} />
 
       {/* Notifications */}

@@ -1,7 +1,7 @@
 import type { ContentDoc, ToolCall } from './protocol'
 import type { DiffPin } from './store-state'
 
-/** What the content panel shows, by precedence:
+/** What the content modal shows, by precedence:
  *
  *  1. an explicitly focused tool call (clicked in chat)
  *  2. a user-pinned diff view (from a "view diff ⤢" link)

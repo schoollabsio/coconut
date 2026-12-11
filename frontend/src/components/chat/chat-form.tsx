@@ -9,6 +9,8 @@ interface ChatFormProps {
   busy: boolean
   onSend: () => Promise<void>
   onCancel: () => void
+  /** Open the content modal (the document icon, left of the send button). */
+  onOpenContent?: () => void
 }
 
 /**
@@ -17,7 +19,7 @@ interface ChatFormProps {
  * newline. Empty drafts are rejected by the caller's send(); the textarea grows
  * with the draft up to MAX_INPUT_HEIGHT and collapses again when a send clears it.
  */
-export function ChatForm({ draft, setDraft, busy, onSend, onCancel }: ChatFormProps) {
+export function ChatForm({ draft, setDraft, busy, onSend, onCancel, onOpenContent }: ChatFormProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const autoresize = () => {
@@ -58,6 +60,20 @@ export function ChatForm({ draft, setDraft, busy, onSend, onCancel }: ChatFormPr
         }}
         className="select-text min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-base leading-loose text-ink outline-none placeholder-faint"
       />
+      {onOpenContent && (
+        <button
+          type="button"
+          onClick={onOpenContent}
+          aria-label="Open content"
+          title="Open content"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-mute transition-colors hover:bg-surface2 hover:text-ink"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-1.5a1.5 1.5 0 00-.442-1.058l-.845-.845a1.5 1.5 0 01-.441-1.058V4.5a.75.75 0 00-.75-.75h-9a.75.75 0 00-.75.75v9a.75.75 0 00.75.75h9a.75.75 0 00.75-.75" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 7.5h.01M12 10.5h.01M12 13.5h.01" />
+          </svg>
+        </button>
+      )}
       {busy ? (
         <button
           type="button"

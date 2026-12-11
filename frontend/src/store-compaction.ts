@@ -16,10 +16,9 @@ export interface CompactionCtx {
   set(patch: Partial<UIState>): void
 }
 
-/** Open the content panel and show the compaction summary (compaction UX).
+/** Open the content modal and show the compaction summary (compaction UX).
  *  Triggered by clicking the "Compacted" rail label. Pinning the summary doc
- *  makes it win over any tool-call focus; the ✕ is the way out. Always
- *  un-collapses the panel so the summary is visible. */
+ *  makes it win over any tool-call focus; the modal's ✕ is the way out. */
 export function openContentPanel(ctx: CompactionCtx, summary?: string): void {
   if (summary) {
     const doc: ContentDoc = {
@@ -30,11 +29,5 @@ export function openContentPanel(ctx: CompactionCtx, summary?: string): void {
     }
     ctx.set({ content: doc, contentPinned: true, focusedToolCallId: null })
   }
-  ctx.set({ contentCollapsed: false })
-}
-
-/** Toggle the content panel's collapse (grid handle). Lifted into the store so
- *  the compaction rail can open the panel from the chat column. */
-export function toggleContentCollapsed(ctx: CompactionCtx): void {
-  ctx.set({ contentCollapsed: !ctx.state.contentCollapsed })
+  ctx.set({ contentModalOpen: true })
 }

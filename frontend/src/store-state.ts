@@ -19,9 +19,9 @@ import type {
 } from './protocol'
 import type { Deadline } from './auto-approve'
 
-/** A pinned diff view in the content panel. Local UI state — set by the user
+/** A pinned diff view in the content modal. Local UI state — set by the user
  *  via a "view diff ⤢" link, copied at pin time (survives resync), cleared
- *  only by the ✕ in the panel header, a new agent/session reset, or the view
+ *  only by the ✕ in the modal header, a new agent/session reset, or the view
  *  being replaced. */
 export interface DiffPin {
   title: string
@@ -99,16 +99,16 @@ export interface UIState {
   /** The agent's persisted content library (snapshot + content.library.changed), newest first. */
   contentLibrary: ContentEntry[]
   pendingApprovals: ApprovalRequest[]
-  /** Approval currently focused in the content panel. */
+  /** Approval currently focused in the content modal. */
   focusedApprovalId: string | null
-  /** Tool call currently focused in the content panel. */
+  /** Tool call currently focused in the content modal. */
   focusedToolCallId: string | null
   /** User explicitly pinned the panel to a library entry: content beats the
    *  pending-approval fallback until focus moves or a new approval lands. */
   contentPinned: boolean
-  /** Content panel collapsed to its "Content" tab (grid handle toggles this).
-   *  Lifted into the store so a "Compacted" rail click can open the panel. */
-  contentCollapsed: boolean
+  /** Whether the content modal is open. Lifted into the store so a "Compacted"
+   *  rail click or a show_content tool call can open it. */
+  contentModalOpen: boolean
   /** User-pinned diff view (from a view-diff link). Local, not synced. */
   diffPin: DiffPin | null
   /** Raw settings.yaml text; edited in the settings modal. */
@@ -150,6 +150,7 @@ export const initialState: UIState = {
   focusedApprovalId: null,
   focusedToolCallId: null,
   contentPinned: false,
+  contentModalOpen: false,
   diffPin: null,
   settingsYaml: null,
   settingsDraft: null,
@@ -165,7 +166,6 @@ export const initialState: UIState = {
   },
   notifications: [],
   compaction: null,
-  contentCollapsed: false,
   expandedGroups: new Set<string>(),
   autoApprove: { on: false, deadlines: {} },
 }

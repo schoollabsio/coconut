@@ -547,7 +547,7 @@ html, body, #root {
   display: block;
 }
 
-/* ✕ dismiss in the content-panel header (tool / diff views). */
+/* ✕ dismiss in the content modal header (tool / diff views). */
 .dismiss-btn {
   margin-left: auto;
   flex: none;
