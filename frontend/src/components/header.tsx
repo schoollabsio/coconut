@@ -91,7 +91,7 @@ export function Header({ client }: { client: BackendClient }) {
       <button
         onClick={pickWorkspace}
         title={workspace ? `${workspace.path} — click to change` : 'Choose a workspace folder'}
-        className="no-drag flex items-center gap-2 min-w-0 flex-1 rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
+        className="no-drag flex items-center gap-2 min-w-[150px] rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
       >
         <svg
           className="w-3.5 h-3.5 shrink-0 text-faint group-hover:text-mute"
@@ -108,7 +108,7 @@ export function Header({ client }: { client: BackendClient }) {
         </svg>
         <span
           ref={pathRef}
-          className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-mono text-xs text-dim group-hover:text-mute"
+          className="min-w-0 overflow-hidden whitespace-nowrap font-mono text-xs text-dim group-hover:text-mute"
         >
           {workspace ? pathDisplay : 'choose workspace…'}
         </span>
