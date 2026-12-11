@@ -29,6 +29,12 @@ Architecture:
 
 Read `docs/plans/PLAN.md` (the full technical spec) and `README.md` first.
 
+- **Vocabulary** — see [`docs/vocabulary.md`](docs/vocabulary.md) for the canonical
+  definitions of Coconut's core-concept proper nouns (pi sidecar, `propose_edit`,
+  `show_content`, content library, `seq`, snapshots, approvals, agents/sessions,
+  etc.). When a change introduces, renames, or redefines a core concept, update
+  the matching entry in `docs/vocabulary.md` so it stays current.
+
 ---
 
 ## Key design principles
