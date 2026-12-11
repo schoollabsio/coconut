@@ -205,6 +205,11 @@ html, body, #root {
   color: var(--text);
   font-family: ui-sans-serif, system-ui, sans-serif;
   overscroll-behavior: none;
+  /* Contain scroll: the chat timeline and content panel are independently
+     scrollable panes inside the fixed h-full root, so the window itself must
+     never absorb overflow. Without this, tall chat content grows the root past
+     the viewport and the window scrolls instead of the timeline pane. */
+  overflow: hidden;
   user-select: none;
 }
 
