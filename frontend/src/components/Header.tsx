@@ -4,6 +4,7 @@ import { Cmd } from '../protocol'
 import type { AgentSummary } from '../protocol'
 import { store, useUIState } from '../store'
 import { useAuthStatus } from '../useAuthStatus'
+import { usePathFit } from '../usePathFit'
 import { ProviderModelPicker } from './ProviderModelPicker'
 import { AutoApproveToggle } from './AutoApproveToggle'
 
@@ -14,6 +15,7 @@ export function Header({ client }: { client: BackendClient }) {
   const workspace = useUIState((s) => s.workspace)
   const isFullscreen = useUIState((s) => s.isFullscreen)
   const authStatus = useAuthStatus(client)
+  const { spanRef: pathRef, display: pathDisplay } = usePathFit(workspace?.path ?? '', workspace?.homeDir)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const fitName = () => {
@@ -89,7 +91,7 @@ export function Header({ client }: { client: BackendClient }) {
       <button
         onClick={pickWorkspace}
         title={workspace ? `${workspace.path} — click to change` : 'Choose a workspace folder'}
-        className="no-drag flex items-center gap-2 min-w-0 rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
+        className="no-drag flex items-center gap-2 min-w-0 flex-1 rounded-md px-1.5 py-0.5 hover:bg-surface2 transition-colors group"
       >
         <svg
           className="w-3.5 h-3.5 shrink-0 text-faint group-hover:text-mute"
@@ -104,8 +106,11 @@ export function Header({ client }: { client: BackendClient }) {
             d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"
           />
         </svg>
-        <span className="font-mono text-xs text-dim truncate max-w-[40vw] group-hover:text-mute">
-          {workspace ? workspace.path : 'choose workspace…'}
+        <span
+          ref={pathRef}
+          className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-mono text-xs text-dim group-hover:text-mute"
+        >
+          {workspace ? pathDisplay : 'choose workspace…'}
         </span>
       </button>
       <div className="ml-auto flex items-center gap-1">

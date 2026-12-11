@@ -235,6 +235,8 @@ export interface ContentSelectPayload {
 export interface WorkspaceInfo {
   path: string
   name: string
+  /** The user's home directory; the client collapses a leading home prefix to ~. */
+  homeDir?: string
 }
 
 /** One settings validation finding; "error" blocks saving. */
