@@ -47,6 +47,10 @@ Requires Go ≥ 1.24, Node ≥ 20, Bun, and the wails **v3** CLI
 as `wails3`; ensure `~/go/bin` is on PATH). The v2 CLI (`wails`) does not
 understand a v3 go.mod.
 
+On a fresh clone, install the repo tooling once (pre-commit hooks that run
+`gofmt` + `eslint --fix`): `task configure`. Then install the frontend
+dependencies (`task install:frontend:deps`).
+
 ```bash
 # 1. Token-free development against the scripted fake sidecar:
 go build -o build/bin/fakepi ./cmd/fakepi

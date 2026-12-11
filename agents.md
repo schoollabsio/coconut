@@ -196,6 +196,30 @@ modal. `COCONUT_CONFIG_DIR` overrides the config location.
 
 ## Common workflows
 
+### Pre-commit hooks (gofmt + eslint)
+
+A version-controlled pre-commit hook enforces formatting and linting on every
+commit, so unformatted Go or frontend lint errors never reach the branch:
+
+- `gofmt` rewrites staged `.go` files in place (format-only), re-stages them,
+  and lets the commit proceed. Syntax errors are reported but not blocked
+  (Go enforcement here is formatting-only; `go vet`/build catch those).
+- `eslint --fix` runs over `frontend/src` (`.ts`/`.tsx`) — the same scope as
+  `npm run lint` — re-stages any auto-fixed files, and **blocks** the commit
+  only when unfixable errors remain.
+
+Each tool runs only when its staged files are present. The hooks live in the
+tracked `.githooks/` directory and are installed with:
+
+```bash
+task configure          # sets git core.hooksPath to .githooks + chmod +x
+```
+
+`task configure` is idempotent (guarded by a `status` check) and should be run
+once after cloning. To re-point after a clone that skipped it:
+`git config core.hooksPath .githooks`. The hook is pure `bash`; it does not
+depend on any hook manager (e.g. husky).
+
 ### Add a new tool / approval kind
 1. Register the tool in `pi-extension/coconut.ts` with a
    `ctx.ui.confirm("coconut://<kind>", jsonString)` gate.

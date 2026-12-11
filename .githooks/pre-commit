@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#
+# Pre-commit hook — enforce formatting + linting on staged files before a
+# commit is allowed to land.
+#
+#   Go        -> gofmt   (format-only: rewrites staged *.go in place, re-stages)
+#   Frontend  -> eslint  (--fix over frontend/src, .ts/.tsx, same scope as
+#                        `npm run lint`; re-stages any auto-fixed files)
+#
+# Each tool runs only when its staged files are present. The commit proceeds
+# after auto-formatting/fixing; it is blocked only when a violation remains
+# that cannot be auto-fixed (eslint reports remaining problems).
+#
+# Distributed via the tracked .githooks/ directory so the whole team enforces
+# the same rules. Install with `task configure` (sets git core.hooksPath to
+# .githooks). See AGENTS.md → Pre-commit hooks.
+
+set -euo pipefail
+
+# --- helpers ---------------------------------------------------------------
+
+pass() { printf '\033[32m✓ pre-commit: %s\033[0m\n' "$*"; }
+warn() { printf '\033[33m⚗ pre-commit: %s\033[0m\n' "$*" >&2; }
+fail() { printf '\033[31m✗ pre-commit: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# grep outputs newline-separated paths with no leading whitespace, so a
+# non-empty result simply means "at least one match".
+
+# Staged files (added / copied / modified; deletions carry nothing to lint).
+staged="$(git diff --cached --name-only --diff-filter=ACM)"
+
+# ---------------------------------------------------------------------------
+# Go: gofmt (format-only enforcement)
+# ---------------------------------------------------------------------------
+
+go_files="$(printf '%s\n' "$staged" | grep -E '\.go$' || true)"
+if [ -n "$go_files" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # gofmt -w rewrites the file in place. It exits non-zero only on a syntax
+    # error (it cannot "fix" malformed Go). Reporting-but-not-blocking keeps
+    # Go enforcement format-only; `go vet`/build surface syntax errors.
+    if ! gofmt -w "$f" 2>/dev/null; then
+      warn "gofmt skipped (syntax error): $f"
+    fi
+    git add -- "$f"
+  done <<EOF
+$go_files
+EOF
+  pass "formatted Go files with gofmt"
+fi
+
+# ---------------------------------------------------------------------------
+# Frontend: eslint --fix (same scope as `npm run lint`)
+# ---------------------------------------------------------------------------
+
+eslint_bin="frontend/node_modules/.bin/eslint"
+fe_files="$(printf '%s\n' "$staged" | grep -E '^frontend/src/.*\.(ts|tsx)$' || true)"
+if [ -n "$fe_files" ]; then
+  if [ -x "$eslint_bin" ]; then
+    # `npm run lint` = `eslint src --ext .ts,.tsx` run from frontend/.
+    if ! ( cd frontend && "./node_modules/.bin/eslint" --fix src --ext .ts,.tsx ); then
+      fail "unfixable eslint errors remain in frontend/src — fix by hand (or run 'task dev:frontend' to lint interactively)"
+    fi
+    # Re-stage everything eslint --fix touched under the lint scope.
+    git add -- frontend/src
+    pass "linted frontend with eslint --fix"
+  else
+    warn "eslint not installed (run 'task install:frontend:deps') — skipping frontend lint"
+  fi
+fi
+
+exit 0

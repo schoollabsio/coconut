@@ -43,3 +43,12 @@ tasks:
     summary: Builds the bundled pi sidecar (build/sidecar/; needs bun)
     cmds:
       - bash scripts/build-sidecar.sh
+
+  configure:
+    summary: Install repo tooling for a fresh clone — sets the git hooks path
+             to the tracked .githooks/ (pre-commit runs gofmt + eslint --fix)
+    cmds:
+      - git config core.hooksPath .githooks
+      - chmod +x .githooks/pre-commit
+    status:
+      - 'test "$(git config --get core.hooksPath)" = .githooks'
