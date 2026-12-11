@@ -485,9 +485,9 @@ html, body, #root {
   width: 16px;
   height: 16px;
   border-radius: 99px;
-  background: var(--surface-2);
+  background: #FFFFFF;
   border: 1px solid var(--border);
-  color: var(--dim);
+  color: var(--surface-2);
   font-size: 9.5px;
   line-height: 14px;
   text-align: center;
