@@ -146,3 +146,94 @@ describe('buildRailPaths', () => {
     ])
   })
 })
+
+
+describe('buildRailPaths thinking safety nets', () => {
+  it('branches paragraphs out from the last main-line anchor when the header never measured', () => {
+    // The header row has no measurement, so it is skipped in the walk: without
+    // the safety net the paragraphs render with no rail connection at all.
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
+      { kind: 'tool', key: 't' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      p0: pos(30, 20, 30),
+      p1: pos(30, 40, 50),
+      t: pos(10, 60, 70),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 30 30 L 30 40' },
+      { kind: 'curve', d: 'M 10 10 L 10 11 Q 10 15 14 15 H 26 Q 30 15 30 19 L 30 20' },
+      { kind: 'curve', d: 'M 30 50 L 30 51 Q 30 55 26 55 H 14 Q 10 55 10 59 L 10 60' },
+    ])
+  })
+
+  it('connects a measured paragraph to the measured header when its previous sibling child is unmeasured', () => {
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p2', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      p0: pos(30, 40, 50),
+      // p1 is unmeasured and therefore skipped
+      p2: pos(30, 60, 70),
+      b: pos(10, 90, 100),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 30 50 L 30 60' },
+      { kind: 'curve', d: 'M 10 30 L 10 31 Q 10 35 14 35 H 26 Q 30 35 30 39 L 30 40' },
+      { kind: 'curve', d: 'M 30 70 L 30 71 Q 30 80 21 80 H 19 Q 10 80 10 89 L 10 90' },
+    ])
+  })
+
+  it('elbows out from the measured header when the first paragraph is unmeasured', () => {
+    const rows: RailRow[] = [
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      g: pos(10, 20, 30),
+      // p0 unmeasured
+      p1: pos(30, 50, 60),
+      b: pos(10, 80, 90),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'curve', d: 'M 10 30 L 10 31 Q 10 40 19 40 H 21 Q 30 40 30 49 L 30 50' },
+      { kind: 'curve', d: 'M 30 60 L 30 61 Q 30 70 21 70 H 19 Q 10 70 10 79 L 10 80' },
+    ])
+  })
+
+  it('does not change how a collapsed thinking group renders', () => {
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: false },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      b: pos(10, 40, 50),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 10 30 L 10 40' },
+    ])
+  })
+})
