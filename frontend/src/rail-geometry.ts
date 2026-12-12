@@ -96,8 +96,12 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
   if (walk.openBranch?.lastChildKey) {
     // The group's children hang in the child lane, so the spine does not resume
     // from the header — it elbows back from the last child that was drawn.
-    const childPos = walk.get(walk.openBranch.lastChildKey)
+    const childPos = walk.get(walk.openBranch.lastChildKey) ?? walk.get(walk.openBranch.headerKey)
     if (childPos) walk.curves.push(elbowPath(childPos, pos))
+    else if (walk.lastMainKey) {
+      const prevPos = walk.get(walk.lastMainKey)
+      if (prevPos) walk.lines.push(verticalPath(prevPos, pos))
+    }
     walk.openBranch = null
     walk.lastMainKey = row.key
     return
@@ -115,8 +119,27 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
 /** Connect a group child: elbow out from the header, then straight down the children. */
 function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
   const branch = walk.openBranch
-  // A child of a collapsed group (or of one the walk already left) gets no rail.
-  if (!branch || row.parentKey !== branch.headerKey) return
+  if (!branch || row.parentKey !== branch.headerKey) {
+    // A thinking paragraph whose group row never measured (or measured without
+    // opening its lane) would drop off the rail entirely while the paragraphs
+    // still paint. Hop out from the nearest anchor instead of leaving it
+    // unconnected, and keep a lane open so the rest of the trace — and the
+    // return elbow back to the spine — still connect.
+    // Tool-group children keep the old behavior: no borrow from another lane.
+    if (row.kind !== 'thinking-para') return
+    const anchor =
+      (branch?.lastChildKey ? walk.get(branch.lastChildKey) : null) ??
+      (branch ? walk.get(branch.headerKey) : null) ??
+      (walk.lastMainKey ? walk.get(walk.lastMainKey) : null)
+    if (anchor) {
+      // Keep the line/curve split so paint order matches a fully-measured group.
+      const out = elbowPath(anchor, pos)
+      if (out.kind === 'curve') walk.curves.push(out)
+      else walk.lines.push(out)
+    }
+    walk.openBranch = { headerKey: row.parentKey, lastChildKey: row.key }
+    return
+  }
   const from = branch.lastChildKey ? walk.get(branch.lastChildKey) : walk.get(branch.headerKey)
   if (from) {
     if (branch.lastChildKey) walk.lines.push(verticalPath(from, pos))
