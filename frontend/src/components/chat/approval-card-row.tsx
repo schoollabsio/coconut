@@ -1,6 +1,6 @@
 import { memo, useState, type ReactNode } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faArrowRight, faChevronRight } from '@fortawesome/free-solid-svg-icons'
+import { faArrowRight, faChevronRight, faCircleInfo } from '@fortawesome/free-solid-svg-icons'
 import { store } from '../../store'
 import { ApprovalClock, useApprovalClock } from '../approval-clock'
 
@@ -53,7 +53,7 @@ function ApprovalCardLayout({
             onFocus()
           }
         }}
-        className={`approval group flex min-w-0 cursor-pointer items-center gap-3 ${mlClass} ${ringClass}`}
+        className={`approval group relative flex min-w-0 cursor-pointer items-center gap-3 ${mlClass} ${ringClass}`}
       >
         {children}
       </div>
@@ -127,20 +127,22 @@ function CommandDisclosure({ command }: { command?: string }) {
   )
 }
 
-/** The footer row: the pinned-diff link, right-aligned. The cancel action now
- *  lives on the timer badge itself — see ApprovalClock — so there is no button
- *  here anymore. */
-function ApprovalFooter({ showDiff, onViewDiff }: {
-  showDiff: boolean
-  onViewDiff?: () => void
-}) {
-  if (!showDiff || !onViewDiff) return null
+/** The pinned-diff affordance: an info icon anchored in the card's top-right
+ *  corner. Clicking it opens the diff in the content modal (the file picker
+ *  stays available there). Stops propagation so it never triggers the card's
+ *  own click-to-focus. */
+function DiffInfoButton({ onViewDiff }: { onViewDiff: () => void }) {
   return (
-    <div className="mt-2 flex justify-end">
-      <button type="button" onClick={(e) => { e.stopPropagation(); onViewDiff() }} className="diff-link">
-        view diff ⤢
-      </button>
-    </div>
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onViewDiff() }}
+      onKeyDown={(e) => { e.stopPropagation() }}
+      title="View diff"
+      aria-label="View diff"
+      className="absolute right-1.5 top-1.5 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md text-dim transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-linestrong"
+    >
+      <FontAwesomeIcon icon={faCircleInfo} className="h-4 w-4" aria-hidden="true" />
+    </button>
   )
 }
 
@@ -155,15 +157,16 @@ function ApprovalCardInner({
   const viewDiff = () => {
     if (!diff) return
     store.pinDiff({ title: diffPinTitle(kind, path), path: path ?? '', diff })
+    store.setContentModalOpen(true)
   }
 
   return (
     <ApprovalCardLayout railKey={railKey} lane={lane} focused={focused} onFocus={() => store.focusApproval(approvalId)}>
-      <div className="flex min-w-0 flex-1 flex-col">
+      {showDiff && <DiffInfoButton onViewDiff={viewDiff} />}
+      <div className={`flex min-w-0 flex-1 flex-col ${showDiff ? 'pr-6' : ''}`}>
         <ApprovalSummary what={what} why={why} />
         {showSteps && <ApprovalSteps steps={steps ?? []} />}
         {showCommand && <CommandDisclosure command={command} />}
-        <ApprovalFooter showDiff={showDiff} onViewDiff={showDiff ? viewDiff : undefined} />
       </div>
       <ApprovalClock view={view} onCancel={() => store.cancelApprovalClock(approvalId)} />
     </ApprovalCardLayout>

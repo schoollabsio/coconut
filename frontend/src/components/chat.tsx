@@ -31,8 +31,8 @@ export function Chat({ client }: { client: BackendClient }) {
   // generic "Generating…" placeholder must not also render for it.
   const hasRunningTool = toolCalls.some((call) => call.status === 'running')
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
-  // The placeholder row is the plain generating case. The approval-wait case
-  // keeps its own flat hint instead.
+  // The placeholder row is the plain generating case; an approval wait is
+  // represented by the approval card itself.
   const plainBusy = showBusy && status !== 'awaiting_tool_approval' && !hasRunningTool
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
@@ -165,7 +165,6 @@ export function Chat({ client }: { client: BackendClient }) {
         focusedApprovalId={focusedApprovalId}
         focusedToolCallId={focusedToolCallId}
         approvalById={approvalById}
-        showApprovalHint={showBusy && status === 'awaiting_tool_approval'}
         scrollRef={scrollRef}
         contentRef={contentRef}
         bodyRef={bodyRef}
