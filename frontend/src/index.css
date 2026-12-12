@@ -241,14 +241,6 @@ html, body, #root {
   opacity: 1;
   animation: token-fade-in 1000ms cubic-bezier(0.16, 1, 0.3, 1) both; /* easeOutExpo-ish */
 }
-@keyframes subtle-pulse {
-  0%, 100% { opacity: 0.5; }
-  50% { opacity: 1; }
-}
-.subtle-pulse {
-  animation: subtle-pulse 3s ease-in-out infinite;
-}
-
 /* Placeholder "Generating…" row: the gray node breathes. */
 @keyframes busy-pulse {
   0%, 100% { opacity: .35; transform: scale(.92); }
@@ -462,23 +454,6 @@ html, body, #root {
   font-family: ui-monospace, monospace;
 }
 
-/* The "view diff ⤢" link on an approval card (persistent) and on a resolved row (hover-reveal). */
-.diff-link {
-  margin-left: auto;
-  background: none;
-  border: 0;
-  color: var(--blue, var(--info));
-  font-size: var(--text-sm);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--btn-radius);
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-}
-.diff-link:hover {
-  color: var(--text);
-}
-
 /* Hover-revealed view-diff line under a resolved tool row. */
 .hover-line {
   display: none;
@@ -597,9 +572,6 @@ form:has(> textarea):focus-within {
 }
 @media (prefers-reduced-motion: reduce) {
   .token-fade {
-    animation: none;
-  }
-  .subtle-pulse {
     animation: none;
   }
   .busy-pulse {

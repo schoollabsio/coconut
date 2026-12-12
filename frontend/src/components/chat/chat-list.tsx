@@ -25,7 +25,6 @@ type RowContext = {
 interface ChatListProps extends RowContext {
   railRows: RenderRow[]
   railPaths: RailPath[]
-  showApprovalHint: boolean
   scrollRef: React.RefObject<HTMLDivElement>
   contentRef: React.RefObject<HTMLDivElement>
   bodyRef: React.RefObject<HTMLDivElement>
@@ -82,7 +81,6 @@ function RailRowItem({ row, ctx }: { row: RenderRow; ctx: RowContext }) {
 export function ChatList({
   railRows,
   railPaths,
-  showApprovalHint,
   scrollRef,
   contentRef,
   bodyRef,
@@ -106,9 +104,6 @@ export function ChatList({
           {railRows.map((row) => (
             <RailRowItem key={row.key} row={row} ctx={ctx} />
           ))}
-          {showApprovalHint && (
-            <span className="mt-1 text-sm italic text-dim subtle-pulse">waiting for your approval…</span>
-          )}
         </div>
       </div>
     </div>

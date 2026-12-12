@@ -26,7 +26,7 @@ import type { ContentEntry } from '../protocol'
  *   5. empty
  *
  * The header always hosts the content-library picker — even while a tool call
- * is displayed — so a file can be picked mid-review. A tool call view also
+ * or a pinned diff is displayed — so a file can be picked mid-review. A tool call view also
  * hosts a dismiss button (←) that returns to the previously viewed content
  * without closing the modal; the ✕ closes the modal itself. Dismiss via the
  * ✕, clicking the backdrop, or Escape.
@@ -90,25 +90,25 @@ function ModalHeader({
   contentPath: string | null
 }) {
   const isTool = view.kind === 'tool'
-  // The picker stays available for documents, the empty view, and tool calls
-  // (a tool call is a transient overlay on top of the content docs). Only a
-  // pinned diff keeps its own label instead of the picker. In a tool view the
-  // picker reflects the content library — what you return to — not the tool
-  // call; the tool's own path is shown in its body.
-  const showPicker = view.kind !== 'diff'
+  // The picker stays available in every view — documents, the empty view,
+  // tool calls (a transient overlay on the content docs) and pinned diffs
+  // (picking an entry unpins the diff and shows that document). In a tool or
+  // diff view the picker reflects the content library — what you return to —
+  // not the overlay itself; the overlay's own path is shown alongside.
   const pickerCurrent = view.kind === 'content' || view.kind === 'empty' ? header.fileLabel : (contentPath ?? 'content.md')
   return (
     <div className="flex items-center gap-2 border-b border-line px-3 py-2">
       <span className={`w-2 h-2 rounded-full shrink-0 ${header.dot}`} />
-      {showPicker ? (
-        <ContentPicker
-          current={pickerCurrent}
-          title={header.pickerTitle ?? 'Content library'}
-          entries={contentLibrary}
-          client={client}
-        />
-      ) : (
-        <span className="truncate text-sm text-dim font-mono">{header.fileLabel}</span>
+      <ContentPicker
+        current={pickerCurrent}
+        title={header.pickerTitle ?? 'Content library'}
+        entries={contentLibrary}
+        client={client}
+      />
+      {view.kind === 'diff' && (
+        <span className="truncate text-xs text-faint font-mono" title={view.pin.path || view.pin.title}>
+          {view.pin.path || view.pin.title}
+        </span>
       )}
       <span className={`text-xs uppercase tracking-wider ${header.statusClass}`}>{header.statusText}</span>
       <div className="ml-auto flex items-center gap-2">
