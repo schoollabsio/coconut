@@ -2,15 +2,20 @@
 #
 # Pre-commit hook (version-controlled, shared across the team).
 #
-# Enforces formatting/linting on every commit:
+# Enforces formatting/linting/coverage on every commit:
 #   - Go:      gofmt -w on staged .go files (auto-formats them in place).
 #   - Frontend: eslint --fix over frontend/src when staged .ts/.tsx files exist.
+#   - Frontend: coverage ratchet — runs the full suite with coverage (via
+#     frontend/scripts/coverage-ratchet.mjs) when a frontend/src .ts/.tsx file
+#     is staged, and blocks the commit if line/branch/function coverage drops
+#     below the floor in coverage-baseline.json (repo root). With no baseline
+#     yet, the first run records the current coverage as the floor and proceeds.
 #
 # Each tool only runs when the relevant files are staged. Auto-fixes are
 # re-staged automatically and the commit proceeds. The commit is BLOCKED
 # (non-zero exit) only when a fixable-by-hand violation remains (a gofmt syntax
-# error, or an eslint error that --fix could not resolve) — the hook never
-# silently passes on an unfixable violation.
+# error, an eslint error that --fix could not resolve, or a coverage drop below
+# the baseline) — the hook never silently passes on an unfixable violation.
 #
 # Install with:  task configure:hooks   (sets `git config core.hooksPath .githooks`)
 set -euo pipefail
@@ -49,36 +54,72 @@ if [ "${#go_files[@]}" -gt 0 ]; then
 fi
 
 # --- Frontend: eslint --fix over frontend/src -------------------------------
+# Trigger on any staged frontend/src source OR test file (top-level or nested).
 has_frontend=0
 for f in "${staged[@]}"; do
   case "$f" in
-    frontend/src/*.ts|frontend/src/*.tsx) has_frontend=1 ;;
+    frontend/src/*.ts|frontend/src/*.tsx|frontend/src/**/*.ts|frontend/src/**/*.tsx) has_frontend=1 ;;
   esac
 done
 
 if [ "$has_frontend" -eq 1 ] && [ -d "$frontend_dir" ]; then
   # eslint's scope (`src`) is relative to the frontend dir, as in `npm run lint`.
   cd "$frontend_dir"
+  eslint_cmd=()
   if [ -x "$frontend_dir/node_modules/.bin/eslint" ]; then
     eslint_cmd=("$frontend_dir/node_modules/.bin/eslint")
   elif command -v npx >/dev/null 2>&1 && npx --no-install eslint --help >/dev/null 2>&1; then
     eslint_cmd=(npx --no-install eslint)
   else
-    echo "pre-commit: eslint is not installed in frontend/ (run 'bun install' there)." >&2
+    echo "pre-commit: eslint is not installed in frontend/; install the frontend dependencies there." >&2
     echo "         Skipping frontend lint for this commit." >&2
-    exit 0
   fi
 
-  if ! "${eslint_cmd[@]}" src --ext .ts,.tsx --fix; then
-    echo "pre-commit: eslint reported errors that --fix could not resolve in frontend/src." >&2
-    echo "         Fix them before committing; the commit is blocked." >&2
-    exit 1
+  if [ "${#eslint_cmd[@]}" -gt 0 ]; then
+    if ! "${eslint_cmd[@]}" src --ext .ts,.tsx --fix; then
+      echo "pre-commit: eslint reported errors that --fix could not resolve in frontend/src." >&2
+      echo "         Fix them before committing; the commit is blocked." >&2
+      exit 1
+    fi
+
+    # Re-stage any files eslint auto-fixed.
+    mapfile -t fixed < <(git -C "$repo_root" diff --name-only "frontend/src" 2>/dev/null || true)
+    if [ "${#fixed[@]}" -gt 0 ]; then
+      git -C "$repo_root" add "${fixed[@]}"
+    fi
   fi
 
-  # Re-stage any files eslint auto-fixed.
-  mapfile -t fixed < <(git -C "$repo_root" diff --name-only "frontend/src" 2>/dev/null || true)
-  if [ "${#fixed[@]}" -gt 0 ]; then
-    git -C "$repo_root" add "${fixed[@]}"
+  # --- Frontend: coverage ratchet ------------------------------------------
+  # Runs the FULL frontend test suite with coverage whenever a frontend/src
+  # file is staged (independent of whether eslint ran). Blocks the commit if
+  # line / branch / function coverage drops below the floor stored in
+  # coverage-baseline.json (repo root). With no baseline yet, it records the
+  # current coverage as the floor and lets the commit proceed.
+  if [ -f "$frontend_dir/scripts/coverage-ratchet.mjs" ]; then
+    coverage_cmd=()
+    if [ -f "$frontend_dir/node_modules/vitest/vitest.mjs" ]; then
+      coverage_cmd=(node "$frontend_dir/node_modules/vitest/vitest.mjs")
+    elif command -v npx >/dev/null 2>&1 && npx --no-install vitest --help >/dev/null 2>&1; then
+      coverage_cmd=(npx --no-install vitest)
+    else
+      echo "pre-commit: vitest is not installed in frontend/; install the frontend dependencies there." >&2
+      echo "         Skipping frontend coverage check for this commit." >&2
+    fi
+
+    if [ "${#coverage_cmd[@]}" -gt 0 ] && ! "${coverage_cmd[@]}" --coverage.enabled --coverage.provider=v8; then
+      echo "pre-commit: frontend coverage dropped below the stored baseline. Commit blocked." >&2
+      echo "         Add tests to raise coverage to at least the baseline; the floor is fixed." >&2
+      exit 1
+    fi
+
+    # If the ratchet just recorded a fresh baseline, stage it so the floor is
+    # committed (version-controlled) alongside this change.
+    if [ -f "$repo_root/coverage-baseline.json" ]; then
+      mapfile -t untracked_baseline < <(git -C "$repo_root" ls-files --others --exclude-standard -- "coverage-baseline.json" 2>/dev/null || true)
+      if [ "${#untracked_baseline[@]}" -gt 0 ]; then
+        git -C "$repo_root" add "${untracked_baseline[@]}"
+      fi
+    fi
   fi
 fi
 

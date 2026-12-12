@@ -18,4 +18,35 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
+  test: {
+    // Coverage is measured project-wide across the whole frontend test suite
+    // (not just the files touched by a commit). The denominator is frontend
+    // SOURCE files only: test files and barrel/index (re-export) files are
+    // excluded, so a commit's coverage floor is about app code, not its own
+    // tests. Line/branch/function coverage are all reported by the v8
+    // provider; the ratchet floor is enforced by .githooks/pre-commit against
+    // the persisted coverage-baseline.json — thresholds are intentionally NOT
+    // set here so a single metric cannot veto the run before the hook compares.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts', 'src/**/*.tsx'],
+      exclude: [
+        'src/**/*.d.ts',
+        // test files: not part of the source denominator
+        'src/**/*.test.ts',
+        'src/**/*.test.tsx',
+        'src/**/*.spec.ts',
+        'src/**/*.spec.tsx',
+        // barrel / index files (only re-export): excluded per issue #54
+        'src/**/index.ts',
+        'src/**/index.tsx',
+        'src/**/*.cjs',
+        'src/**/*.mjs',
+        'node_modules/**',
+        'vite.config.ts',
+      ],
+      reporter: ['json-summary'],
+      reportsDirectory: './coverage',
+    },
+  },
 })

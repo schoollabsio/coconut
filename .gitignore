@@ -16,6 +16,10 @@ bin/
 # Dependencies — ignore node_modules anywhere in the repo
 node_modules/
 
+# Frontend coverage output (aggregate summary is produced by the ratchet hook;
+# the persisted floor lives at repo-root coverage-baseline.json and IS tracked)
+/frontend/coverage/
+
 # Stray lockfile from running npm at the repo root (no root package.json; the
 # frontend owns frontend/package-lock.json and frontend/bun.lock)
 /package-lock.json
