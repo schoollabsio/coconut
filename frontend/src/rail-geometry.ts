@@ -81,9 +81,14 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
       walk.openBranch = null
       continue
     }
-    // Unmeasured rows (off-screen, not yet rendered) are skipped, not connected.
+    // Unmeasured rows (off-screen, not yet rendered) are skipped, not connected —
+    // but an unmeasured thinking group still opens its branch: its children may
+    // be measurable, and they must stay anchored to it rather than vanish.
     const pos = walk.get(row.key)
-    if (!pos) continue
+    if (!pos) {
+      if (row.kind === 'thinking-group' && row.expanded) walk.openBranch = { headerKey: row.key, lastChildKey: null }
+      continue
+    }
     if (row.kind === 'group-tool' || row.kind === 'thinking-para') connectChild(walk, row, pos)
     else connectMain(walk, row, pos)
   }
@@ -93,23 +98,48 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
 
 /** Connect a main-line row, first closing an open group branch if one is open. */
 function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
-  if (walk.openBranch?.lastChildKey) {
-    // The group's children hang in the child lane, so the spine does not resume
-    // from the header — it elbows back from the last child that was drawn.
-    const childPos = walk.get(walk.openBranch.lastChildKey)
-    if (childPos) walk.curves.push(elbowPath(childPos, pos))
-    walk.openBranch = null
-    walk.lastMainKey = row.key
-    return
-  }
+  if (closeBranch(walk, row, pos)) return
   if (walk.lastMainKey) {
     const prevPos = walk.get(walk.lastMainKey)
     if (prevPos) walk.lines.push(verticalPath(prevPos, pos))
   }
   walk.lastMainKey = row.key
-  // Thinking is a group like tool calls: it stays expanded while it is the newest
-  // thinking entry (auto-collapse) or pinned open explicitly.
-  walk.openBranch = (row.kind === 'group' || row.kind === 'thinking-group') && row.expanded ? { headerKey: row.key, lastChildKey: null } : null
+  walk.openBranch = opensBranch(row) ? { headerKey: row.key, lastChildKey: null } : null
+}
+
+/**
+ * Close the open branch around the row that follows it: the group's children
+ * hang in the child lane, so the spine elbows back from the last child drawn.
+ * Returns false when no branch is open with children (nothing to close).
+ */
+function closeBranch(walk: Walk, row: MainRow, pos: RailMeasure): boolean {
+  const branch = walk.openBranch
+  if (!branch?.lastChildKey) return false
+  const childPos = walk.get(branch.lastChildKey)
+  if (row.kind === 'thinking-group') {
+    // Fall back to the branch header (measured when the branch opened), then to
+    // the main spine, rather than dropping the connection entirely — and open
+    // this row's own branch so its thinking items stay railed.
+    const from = childPos ?? walk.get(branch.headerKey)
+    if (from) walk.curves.push(elbowPath(from, pos))
+    else {
+      const prevPos = walk.lastMainKey ? walk.get(walk.lastMainKey) : null
+      if (prevPos) walk.lines.push(verticalPath(prevPos, pos))
+    }
+    walk.lastMainKey = row.key
+    walk.openBranch = row.expanded ? { headerKey: row.key, lastChildKey: null } : null
+    return true
+  }
+  if (childPos) walk.curves.push(elbowPath(childPos, pos))
+  walk.openBranch = null
+  walk.lastMainKey = row.key
+  return true
+}
+
+// Thinking is a group like tool calls: it stays expanded while it is the newest
+// thinking entry (auto-collapse) or pinned open explicitly.
+function opensBranch(row: MainRow): boolean {
+  return (row.kind === 'group' || row.kind === 'thinking-group') && Boolean(row.expanded)
 }
 
 /** Connect a group child: elbow out from the header, then straight down the children. */
