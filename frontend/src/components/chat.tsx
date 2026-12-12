@@ -89,7 +89,16 @@ export function Chat({ client }: { client: BackendClient }) {
     if (!body || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => measureRail())
     ro.observe(body)
-    return () => ro.disconnect()
+    // The RO above only fires when the body's *box* changes size. A row that
+    // mounts or unmounts without resizing the body (collapsed/expanded group
+    // churn mid-stream) can leave the rail computed from stale DOM: no thinking
+    // item may be left unconnected, so also re-measure on row insertion/removal.
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => measureRail())
+    mo?.observe(body, { childList: true, subtree: true })
+    return () => {
+      ro.disconnect()
+      mo?.disconnect()
+    }
   }, [measureRail])
 
   // FadingTail appends chunks post-paint; re-measure once the commit has settled
