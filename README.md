@@ -79,7 +79,14 @@ path, e.g. for tests).
 ```bash
 go test ./...          # backend unit + fakepi integration tests
 cd frontend && npx vitest run   # UI store tests
+cd frontend && npm run test:coverage   # full suite with line/branch/function coverage
 ```
+
+Frontend coverage is ratcheted by the version-controlled pre-commit hook
+(`task configure:hooks`): any commit that stages a `frontend/src` `.ts`/`.tsx`
+file runs the whole suite with coverage and is blocked if line, branch, or
+function coverage drops below the floor in `coverage-baseline.json` (the floor
+is recorded once and never auto-raised).
 
 ## Package (macOS)
 
