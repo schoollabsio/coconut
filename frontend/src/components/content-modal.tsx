@@ -25,9 +25,11 @@ import type { ContentEntry } from '../protocol'
  *   4. the latest content
  *   5. empty
  *
- * The header hosts the content-library picker for documents (tool/diff views
- * host a ✕ instead, which closes the modal). Dismiss via the ✕, clicking the
- * backdrop, or Escape.
+ * The header always hosts the content-library picker — even while a tool call
+ * is displayed — so a file can be picked mid-review. A tool call view also
+ * hosts a dismiss button (←) that returns to the previously viewed content
+ * without closing the modal; the ✕ closes the modal itself. Dismiss via the
+ * ✕, clicking the backdrop, or Escape.
  */
 export function ContentModal({ client }: { client: BackendClient }) {
   const open = useUIState((s) => s.contentModalOpen)
@@ -53,6 +55,7 @@ export function ContentModal({ client }: { client: BackendClient }) {
   const view = resolvePanelView({ focusedToolCallId, diffPin, contentPinned, content, toolCalls })
   const header = panelHeader(view, content?.path ?? null)
   const close = () => store.setContentModalOpen(false)
+  const dismissToolCall = () => store.focusToolCall(null)
 
   return (
     <>
@@ -60,35 +63,47 @@ export function ContentModal({ client }: { client: BackendClient }) {
       <div className="fixed inset-0 z-40 bg-base/70" onClick={close} />
       {/* The modal: a full-height right-edge panel, like the Settings modal. */}
       <div className="fixed no-drag right-0 top-0 bottom-0 z-50 w-full max-w-3xl flex flex-col bg-base border-l border-line shadow-2xl overflow-hidden">
-        <ModalHeader view={view} header={header} contentLibrary={contentLibrary} client={client} onClose={close} />
+        <ModalHeader view={view} header={header} contentLibrary={contentLibrary} client={client} onClose={close} onDismissToolCall={dismissToolCall} contentPath={content?.path ?? null} />
         <ModalBody view={view} hasLibrary={contentLibrary.length > 0} />
       </div>
     </>
   )
 }
 
-/** The header line: a picker for documents, a ✕ to close the modal. */
+/** The header line: the content-library picker (always available), plus a
+ * dismiss button for the tool call view and a ✕ to close the modal. */
 function ModalHeader({
   view,
   header,
   contentLibrary,
   client,
   onClose,
+  onDismissToolCall,
+  contentPath,
 }: {
   view: PanelView
   header: ReturnType<typeof panelHeader>
   contentLibrary: ContentEntry[]
   client: BackendClient
   onClose: () => void
+  onDismissToolCall: () => void
+  contentPath: string | null
 }) {
-  const isDocument = view.kind === 'content' || view.kind === 'empty'
+  const isTool = view.kind === 'tool'
+  // The picker stays available for documents, the empty view, and tool calls
+  // (a tool call is a transient overlay on top of the content docs). Only a
+  // pinned diff keeps its own label instead of the picker. In a tool view the
+  // picker reflects the content library — what you return to — not the tool
+  // call; the tool's own path is shown in its body.
+  const showPicker = view.kind !== 'diff'
+  const pickerCurrent = view.kind === 'content' || view.kind === 'empty' ? header.fileLabel : (contentPath ?? 'content.md')
   return (
     <div className="flex items-center gap-2 border-b border-line px-3 py-2">
       <span className={`w-2 h-2 rounded-full shrink-0 ${header.dot}`} />
-      {isDocument ? (
+      {showPicker ? (
         <ContentPicker
-          current={header.fileLabel}
-          title={header.pickerTitle}
+          current={pickerCurrent}
+          title={header.pickerTitle ?? 'Content library'}
           entries={contentLibrary}
           client={client}
         />
@@ -96,9 +111,23 @@ function ModalHeader({
         <span className="truncate text-sm text-dim font-mono">{header.fileLabel}</span>
       )}
       <span className={`text-xs uppercase tracking-wider ${header.statusClass}`}>{header.statusText}</span>
-      <button type="button" onClick={onClose} className="dismiss-btn" title="Close this view" aria-label="Close this view">
-        ✕
-      </button>
+      <div className="ml-auto flex items-center gap-2">
+        {isTool && (
+          <button
+            type="button"
+            onClick={onDismissToolCall}
+            className="dismiss-btn"
+            style={{ marginLeft: 0 }}
+            title="Dismiss this tool call view and back to content"
+            aria-label="Dismiss this tool call view"
+          >
+            ←
+          </button>
+        )}
+        <button type="button" onClick={onClose} className="dismiss-btn" style={{ marginLeft: 0 }} title="Close this view" aria-label="Close this view">
+          ✕
+        </button>
+      </div>
     </div>
   )
 }
