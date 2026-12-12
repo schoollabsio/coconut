@@ -1,5 +1,7 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Browser } from '@wailsio/runtime'
+import { isTrustedHttpUrl } from '../url-validation'
 
 /** Markdown renderer styled to match the mockup's chat/content look.
  *  Tables are styled explicitly: Tailwind preflight zeroes border-width and
@@ -33,7 +35,37 @@ export function Markdown({ text, className }: { text: string; className?: string
           h3: ({ children }) => <h3 className="text-lg font-semibold text-ink">{children}</h3>,
           h4: ({ children }) => <h4 className="text-base font-medium text-ink">{children}</h4>,
           a: ({ children, href }) => (
-            <a href={href} className="text-info hover:underline" target="_blank" rel="noreferrer">
+            <a
+              href={href}
+              className="text-info hover:underline"
+              rel="noreferrer"
+              // A plain left-click opens the target in the user's default
+              // browser. Modifier-key clicks (⌘/Ctrl, Shift, Alt) and non-left
+              // buttons (middle-click to open a background tab) are left to the
+              // browser/OS, so we only intercept a plain click (e.button === 0).
+              onClick={(e) => {
+                if (e.button !== 0) return
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                if (!href || !isTrustedHttpUrl(href)) return
+                e.preventDefault()
+                Browser.OpenURL(href).catch(() => {
+                  /* not running under Wails (e.g. tests) — no browser to open */
+                })
+              }}
+              // Links stay keyboard accessible: Enter opens the target in the
+              // default browser. preventDefault stops the webview's native
+              // (no-op) navigation; Browser.OpenURL does the real open. Unsafe
+              // schemes are stopped here too.
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return
+                e.preventDefault()
+                if (href && isTrustedHttpUrl(href)) {
+                  Browser.OpenURL(href).catch(() => {
+                    /* not running under Wails (e.g. tests) — no browser to open */
+                  })
+                }
+              }}
+            >
               {children}
             </a>
           ),
