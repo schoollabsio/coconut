@@ -127,31 +127,18 @@ function CommandDisclosure({ command }: { command?: string }) {
   )
 }
 
-/** The footer row: cancel-timer (while running) left, pinned-diff link right. */
-function ApprovalFooter({ running, approvalId, showDiff, onViewDiff }: {
-  running: boolean
-  approvalId: string
-  showDiff: boolean
+/** The footer row: the pinned-diff link, when a diff is available. The
+ *  cancel-timer control lives on the timer badge itself (hover the X, click to
+ *  cancel) — see ApprovalClock — so there is nothing to keep here. */
+function ApprovalFooter({ onViewDiff }: {
   onViewDiff?: () => void
 }) {
-  if (!running && !onViewDiff) return null
+  if (!onViewDiff) return null
   return (
-    <div className="mt-2 flex items-center justify-between gap-3">
-      {running ? (
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); store.cancelApprovalClock(approvalId) }}
-          title="Stop the countdown — you will approve or dismiss this one yourself"
-          className="text-xs text-dim underline decoration-linestrong underline-offset-2 hover:text-mute transition-colors"
-        >
-          cancel timer
-        </button>
-      ) : <span />}
-      {showDiff && onViewDiff && (
-        <button type="button" onClick={(e) => { e.stopPropagation(); onViewDiff() }} className="diff-link">
-          view diff ⤢
-        </button>
-      )}
+    <div className="mt-2 flex justify-end">
+      <button type="button" onClick={(e) => { e.stopPropagation(); onViewDiff() }} className="diff-link">
+        view diff ⤢
+      </button>
     </div>
   )
 }
@@ -160,7 +147,7 @@ function ApprovalFooter({ running, approvalId, showDiff, onViewDiff }: {
 function ApprovalCardInner({
   railKey, lane, approvalId, kind, what, why, command, steps, path, diff, focused,
 }: ApprovalCardRowProps) {
-  const { running, view } = useApprovalClock({ id: approvalId, what, why })
+  const { view } = useApprovalClock({ id: approvalId, what, why })
   const showSteps = !!steps && steps.length > 0
   const showDiff = kind === 'propose_edit' && !!diff
   const showCommand = kind === 'bash' && !!command
@@ -175,9 +162,9 @@ function ApprovalCardInner({
         <ApprovalSummary what={what} why={why} />
         {showSteps && <ApprovalSteps steps={steps ?? []} />}
         {showCommand && <CommandDisclosure command={command} />}
-        <ApprovalFooter running={running} approvalId={approvalId} showDiff={showDiff} onViewDiff={showDiff ? viewDiff : undefined} />
+        <ApprovalFooter onViewDiff={showDiff ? viewDiff : undefined} />
       </div>
-      <ApprovalClock view={view} />
+      <ApprovalClock view={view} onClick={() => store.cancelApprovalClock(approvalId)} />
     </ApprovalCardLayout>
   )
 }

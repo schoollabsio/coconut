@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faX } from '@fortawesome/free-solid-svg-icons'
 import { secondsLabel, type Budgetable } from '../auto-approve'
 import { clockSnapshot, clockView, subscribeClock, type ClockView } from '../approval-clock'
 import { useUIState } from '../store'
@@ -33,9 +35,12 @@ export function useApprovalClock(approval: Budgetable) {
 
 export function ApprovalClock({
   view,
+  onClick,
   className = '',
 }: {
   view: ClockView
+  /** Cancel the running timer. Absent → the badge is read-only. */
+  onClick?: () => void
   className?: string
 }) {
   if (view.kind === 'idle' || view.kind === 'manual') return null
@@ -53,10 +58,29 @@ export function ApprovalClock({
 
   const elapsed = Math.max(0, Math.min(view.totalMs, view.totalMs - view.leftMs))
 
+  // A cancellable badge is a control: pointer cursor, focusable, and the
+  // countdown is swapped for an X on hover so the cancel action is discoverable.
+  const cancellable = typeof onClick === 'function'
+  const hoverTitle = cancellable
+    ? 'Cancel timer — hover for the X, click to cancel'
+    : 'Auto-approve countdown — fires on its own'
+
   return (
     <div
-      className={`relative h-11 w-11 shrink-0 self-center ${className}`}
-      title="Auto-approve countdown — fires on its own"
+      className={`relative h-11 w-11 shrink-0 self-center group ${cancellable ? 'cursor-pointer' : ''} ${className}`}
+      title={hoverTitle}
+      onClick={cancellable ? (e) => {
+        e.stopPropagation()
+        onClick!()
+      } : undefined}
+      role={cancellable ? 'button' : undefined}
+      tabIndex={cancellable ? 0 : undefined}
+      onKeyDown={cancellable ? (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick!()
+        }
+      } : undefined}
     >
       {/* Track: the empty ring. */}
       <div className="absolute inset-0 rounded-full bg-black/40" />
@@ -66,11 +90,18 @@ export function ApprovalClock({
         className="badge-drain absolute inset-0 rounded-full"
         style={{ animationDuration: `${view.totalMs}ms`, animationDelay: `${-elapsed}ms` }}
       />
-      {/* Face: dark disc with the time left. */}
+      {/* Face: dark disc with the time left. The countdown shows by default; on
+          hover the X fades in over it (the countdown dims) to signal the cancel.
+          The X is a separate layer so the ring keeps draining behind it. */}
       <div className="absolute inset-[7px] flex items-center justify-center rounded-full border border-line bg-[#14161a]">
-        <span className="font-mono text-[11px] font-semibold leading-none tabular-nums text-warn">
+        <span className={`font-mono text-[11px] font-semibold leading-none tabular-nums text-warn transition-opacity duration-100 ${cancellable ? 'group-hover:opacity-0' : ''}`}>
           {secondsLabel(view.leftMs)}
         </span>
+        {cancellable && (
+          <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-100 group-hover:opacity-100">
+            <FontAwesomeIcon icon={faX} className="h-3 w-3 text-warn" aria-hidden />
+          </span>
+        )}
       </div>
     </div>
   )
