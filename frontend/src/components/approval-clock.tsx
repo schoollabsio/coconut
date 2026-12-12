@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faXmark } from '@fortawesome/free-solid-svg-icons'
 import { secondsLabel, type Budgetable } from '../auto-approve'
 import { clockSnapshot, clockView, subscribeClock, type ClockView } from '../approval-clock'
 import { useUIState } from '../store'
@@ -31,11 +33,19 @@ export function useApprovalClock(approval: Budgetable) {
   return { running, view, deadline }
 }
 
+/**
+ * When `onCancel` is supplied the badge becomes a button: clicking it cancels
+ * the timer exactly like the old "cancel timer" link did. Hovering swaps the
+ * countdown for an X, so the cancel action lives on the badge itself rather
+ * than behind a separate control.
+ */
 export function ApprovalClock({
   view,
+  onCancel,
   className = '',
 }: {
   view: ClockView
+  onCancel?: () => void
   className?: string
 }) {
   if (view.kind === 'idle' || view.kind === 'manual') return null
@@ -53,25 +63,56 @@ export function ApprovalClock({
 
   const elapsed = Math.max(0, Math.min(view.totalMs, view.totalMs - view.leftMs))
 
-  return (
-    <div
-      className={`relative h-11 w-11 shrink-0 self-center ${className}`}
-      title="Auto-approve countdown — fires on its own"
-    >
+  const title = onCancel
+    ? 'Cancel the countdown — you will approve or dismiss this one yourself'
+    : 'Auto-approve countdown — fires on its own'
+
+  // The badge body: the draining ring over a dark disc that carries either the
+  // countdown (default) or, on hover when cancellable, an X that signals the
+  // cancel action. Everything fades so the swap reads as one gesture.
+  const badge = (
+    <div className={`relative h-11 w-11 shrink-0 self-center group ${className}`}>
       {/* Track: the empty ring. */}
       <div className="absolute inset-0 rounded-full bg-black/40" />
       {/* The yellow stopwatch — full at start, drains clockwise from the top.
           Duration/delay come from the same armed budget the timer honours. */}
       <div
-        className="badge-drain absolute inset-0 rounded-full"
+        className="badge-drain absolute inset-0 rounded-full group-hover:opacity-0 transition-opacity"
         style={{ animationDuration: `${view.totalMs}ms`, animationDelay: `${-elapsed}ms` }}
       />
       {/* Face: dark disc with the time left. */}
-      <div className="absolute inset-[7px] flex items-center justify-center rounded-full border border-line bg-[#14161a]">
+      <div className="absolute inset-[7px] flex items-center justify-center rounded-full border border-line bg-[#14161a] group-hover:opacity-0 transition-opacity">
         <span className="font-mono text-[11px] font-semibold leading-none tabular-nums text-warn">
           {secondsLabel(view.leftMs)}
         </span>
       </div>
+      {/* The cancel action, revealed on hover: the countdown is swapped for an X. */}
+      {onCancel && (
+        <div className="absolute inset-[7px] flex items-center justify-center rounded-full opacity-0 group-hover:opacity-100 transition-opacity">
+          <FontAwesomeIcon icon={faXmark} className="w-3 h-3 text-warn" aria-hidden="true" />
+        </div>
+      )}
     </div>
+  )
+
+  if (!onCancel) return badge
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onCancel() }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          e.stopPropagation()
+          onCancel()
+        }
+      }}
+      className={`relative h-11 w-11 shrink-0 self-center cursor-pointer outline-none group ${className}`}
+      title={title}
+      aria-label="Cancel timer"
+    >
+      {badge}
+    </button>
   )
 }
