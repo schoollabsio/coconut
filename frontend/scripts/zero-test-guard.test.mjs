@@ -1,12 +1,16 @@
 //
 // Regression tests for scripts/zero-test-guard.mjs (issue #119).
 //
-// Covers the two review findings on PR #132:
+// Covers the review findings on PR #132:
 //   1. Results-file mode must derive suite failure from the loaded report
 //      (success=false / numFailedTests / numFailedTestSuites / failed
 //      assertion results) and exit 1 — not just self-run mode.
 //   2. Discovery must include JS test files (.test.js/.jsx/.mjs) and skip
 //      hidden directories and node_modules — the #126 guard contract.
+//   3. Discovery must match vitest's (pinned) include pattern:
+//      *.test.* AND *.spec.* anywhere under frontend/ (not just src/).
+//   4. The results argument must be resolved against frontend/ (not the
+//      caller's cwd), like the default resultsPath.
 //
 // Subprocess tests run the CLI exactly as CI does (results-file mode only —
 // self-run mode spawns vitest, which must never run from inside the test
@@ -19,6 +23,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   findTestFiles,
+  resolveResultsPath,
   getSuiteFailure,
   collectedByFile,
   analyzeReport,
@@ -26,12 +31,11 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(here, '..')
-const srcDir = join(frontendDir, 'src')
 const guardPath = join(here, 'zero-test-guard.mjs')
 
-// Every test file under src/, as absolute paths.
+// Every test file discovered under frontend/ (src + scripts), as absolute paths.
 function onDiskFiles() {
-  return findTestFiles(srcDir)
+  return findTestFiles(frontendDir)
 }
 
 // A synthetic, passing vitest JSON report covering `files` (one assertion
@@ -67,20 +71,35 @@ function runGuard(report) {
   }
 }
 
-describe('zero-test-guard discovery (issue #119 / PR #126 parity)', () => {
-  it('discovers .test.ts/.tsx/.js/.jsx/.mjs files under src, including nested dirs', () => {
+describe('zero-test-guard discovery (issue #119 / PR #126 parity + vitest include)', () => {
+  it('discovers .test.*/.spec.* files (ts/tsx/js/jsx/mjs/cjs/mts/cts), incl. nested dirs', () => {
     const dir = mkdtempSync(join(tmpdir(), 'guard-discover-'))
     try {
       mkdirSync(join(dir, 'nested', 'deep'), { recursive: true })
-      const files = ['a.test.ts', 'b.test.tsx', 'c.test.js', 'd.test.jsx', 'e.test.mjs']
+      const files = ['a.test.ts', 'b.test.tsx', 'c.test.js', 'd.test.jsx', 'e.test.mjs', 'f.test.cts', 'g.test.cjs']
       for (const f of files) writeFileSync(join(dir, f), '// fixture')
       writeFileSync(join(dir, 'nested', 'deep', 'nested.test.js'), '// fixture')
+      // *.spec.* is discovered too (vitest's pinned include pattern).
+      writeFileSync(join(dir, 'h.spec.ts'), '// fixture')
+      writeFileSync(join(dir, 'i.spec.mjs'), '// fixture')
+      // Non-test/spec files are ignored.
       writeFileSync(join(dir, 'not-a-test.js'), '// ignored')
-      writeFileSync(join(dir, 'f.spec.js'), '// ignored — not a .test. file')
+      writeFileSync(join(dir, 'f.spec.d.ts'), '// ignored — type-only')
 
       const found = findTestFiles(dir).map((f) => relative(dir, f)).sort()
       expect(found).toEqual(
-        ['a.test.ts', 'b.test.tsx', 'c.test.js', 'd.test.jsx', 'e.test.mjs', 'nested/deep/nested.test.js'].sort(),
+        [
+          'a.test.ts',
+          'b.test.tsx',
+          'c.test.js',
+          'd.test.jsx',
+          'e.test.mjs',
+          'f.test.cts',
+          'g.test.cjs',
+          'h.spec.ts',
+          'i.spec.mjs',
+          join('nested', 'deep', 'nested.test.js'),
+        ].sort(),
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -121,6 +140,23 @@ describe('zero-test-guard discovery (issue #119 / PR #126 parity)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('zero-test-guard results-arg resolution (results-file path anchoring)', () => {
+  it('resolves a relative arg against frontendDir, not the caller cwd', () => {
+    expect(resolveResultsPath('vitest-results.json', frontendDir)).toBe(
+      join(frontendDir, 'vitest-results.json'),
+    )
+  })
+
+  it('honors an absolute arg as-is', () => {
+    const abs = join(tmpdir(), 'guard-abs.json')
+    expect(resolveResultsPath(abs, frontendDir)).toBe(abs)
+  })
+
+  it('defaults to the frontendDir-relative vitest-results.json', () => {
+    expect(resolveResultsPath(null, frontendDir)).toBe(join(frontendDir, 'vitest-results.json'))
   })
 })
 
@@ -170,6 +206,21 @@ describe('zero-test-guard cross-check', () => {
     expect(missing).toEqual(['src/a.test.ts'])
     expect(zero).toEqual(['src/b.test.ts'])
     expect(stale).toEqual(['src/stale.test.ts'])
+  })
+
+  it('warns on report entries for files no longer on disk (any frontend/ location)', () => {
+    const files = [join(frontendDir, 'src', 'a.test.ts')]
+    const report = {
+      success: true,
+      testResults: [
+        { name: join(frontendDir, 'src', 'a.test.ts'), assertionResults: [{ status: 'passed' }] },
+        // a scripts/ fixture that vanished between runs is stale too, not out of scope
+        { name: join(frontendDir, 'scripts', 'gone.test.mjs'), assertionResults: [{ status: 'passed' }] },
+      ],
+    }
+    const { missing, stale } = analyzeReport(report, files, frontendDir)
+    expect(missing).toEqual([])
+    expect(stale).toEqual(['scripts/gone.test.mjs'])
   })
 
   it('collects assertions per file, tolerating cwd-relative names', () => {

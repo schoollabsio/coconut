@@ -2,8 +2,7 @@
 //
 // Zero-test-file guard (issue #119).
 //
-// Fails the run (non-zero exit) when ANY *.test.{ts,tsx,js,jsx,mjs} file under
-// frontend/src:
+// Fails the run (non-zero exit) when ANY test file under frontend/:
 //   - is missing from the vitest results (the file never ran), or
 //   - collected 0 tests (the documented silent-skip hazard: a file whose
 //     vitest environment is unavailable — e.g. `// @vitest-environment happy-dom`
@@ -25,11 +24,18 @@
 // in here (see .github/workflows/ci.yml once the CI workflow lands — the
 // results-file invocation is unchanged either way).
 //
-// Discovery contract (identical to PR #126's guard, which is the CI entry
-// point): every *.test.{ts,tsx,js,jsx,mjs} file under frontend/src, skipping
-// node_modules and hidden (dot-prefixed) directories. JS test files are
-// guarded too, so this remains a true superset of #126's variant when the two
-// are reconciled at merge time.
+// Discovery contract: any *.test.* / *.spec.* file under frontend/ (the
+// pinned vitest `test.include` pattern in vite.config.ts — the same as
+// vitest's default include), skipping node_modules and hidden (dot-prefixed)
+// directories at every depth. Discovered files are cross-checked against the
+// report; report entries for files no longer on disk are stale output (warn,
+// don't fail). The guard is a superset of PR #126's variant when the two are
+// reconciled at merge time.
+//
+// The results argument may be absolute or relative; a relative path is
+// resolved against frontend/ (not the caller's cwd), so the same invocation
+// works from anywhere. The default resultsPath (frontend/vitest-results.json)
+// is frontendDir-relative too.
 //
 // Exit codes:
 //   0  every test file ran and collected at least one test; the suite passed
@@ -43,15 +49,22 @@ import { dirname, join, resolve, relative, sep } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(here, '..')
-const srcDir = join(frontendDir, 'src')
 const resultsArg = process.argv[2] ?? null
-const resultsPath = join(frontendDir, 'vitest-results.json')
 
-const TEST_FILE_RE = /\.test\.(ts|tsx|js|jsx|mjs)$/
+// vitest's default include pattern (pinned in vite.config.ts) — any
+// *.test.* / *.spec.* file under frontend/.
+const TEST_FILE_RE = /\.(test|spec)\.(c|m)?[jt]sx?$/
+
+// Resolve the optional CLI results argument against frontendDir (the same
+// anchor as the default resultsPath), so a relative arg means the same thing
+// no matter which cwd the guard is invoked from.
+export function resolveResultsPath(arg, frontendDir) {
+  return resolve(frontendDir, arg ?? 'vitest-results.json')
+}
 
 // --- 1. Pure helpers (exported for the regression tests) --------------------
 
-// Every *.test.{ts,tsx,js,jsx,mjs} file under `dir`, skipping node_modules
+// Every *.test.*/ *.spec.* file under `dir`, skipping node_modules
 // and hidden (dot-prefixed) directories at every depth.
 export function findTestFiles(dir) {
   const out = []
@@ -88,8 +101,14 @@ export function getSuiteFailure(report) {
 }
 
 // Normalize a vitest-reported file path to a frontend/-relative posix path.
+// Entries outside frontend/ (e.g. stale output from an older absolute-path
+// run) keep their raw path — they can never match an on-disk file anyway.
 function toFrontendRelative(p, frontendDir) {
-  return relative(frontendDir, resolve(frontendDir, p)).split(sep).join('/')
+  const abs = resolve(frontendDir, p)
+  if (abs === frontendDir || abs.startsWith(frontendDir + sep)) {
+    return relative(frontendDir, abs).split(sep).join('/')
+  }
+  return p
 }
 
 // Vitest reports absolute (or cwd-relative) file paths in `testResults[].name`;
@@ -127,23 +146,21 @@ export function analyzeReport(report, files, frontendDir) {
       zero.push(key)
     }
   }
-  // Stale = a result entry for a file that used to live under src/ but is no
-  // longer on disk (mirrors the #126 guard's behavior). Report entries for
-  // non-src test files (e.g. scripts/ fixtures) are out of scope, not stale.
-  const srcPrefix = toFrontendRelative(join(frontendDir, 'src'), frontendDir) + '/'
-  const stale = [...collected.keys()].filter((k) => k.startsWith(srcPrefix) && !onDisk.has(k))
+  const stale = [...collected.keys()].filter((k) => !onDisk.has(k))
   return { missing, zero, stale }
 }
 
 // --- 2. CLI -----------------------------------------------------------------
 
 async function main() {
+  const resultsPath = resolveResultsPath(resultsArg, frontendDir)
+
   // --- 2.1 Produce (or read) the vitest JSON report ----------------------
-  let vitestStatus = 0
+  let status = 0
 
   if (resultsArg) {
-    if (!existsSync(resultsArg)) {
-      console.error(`zero-test-guard: results file not found: ${resultsArg}`)
+    if (!existsSync(resultsPath)) {
+      console.error(`zero-test-guard: results file not found: ${resultsPath}`)
       process.exit(2)
     }
   } else {
@@ -161,7 +178,7 @@ async function main() {
       console.error(`zero-test-guard: failed to run vitest: ${res.error?.message ?? 'no exit status'}`)
       process.exit(2)
     }
-    vitestStatus = res.status
+    status = res.status
     if (!existsSync(resultsPath)) {
       console.error('zero-test-guard: vitest produced no JSON report (unexpected).')
       process.exit(2)
@@ -170,7 +187,7 @@ async function main() {
 
   let report
   try {
-    report = JSON.parse(readFileSync(resultsArg ?? resultsPath, 'utf8'))
+    report = JSON.parse(readFileSync(resultsPath, 'utf8'))
   } catch (err) {
     console.error(`zero-test-guard: cannot parse vitest results: ${err.message}`)
     process.exit(2)
@@ -181,8 +198,8 @@ async function main() {
   }
 
   // --- 2.2 The suite itself must have passed ------------------------------
-  if (vitestStatus !== 0) {
-    console.error(`\nzero-test-guard: the vitest suite itself failed (exit ${vitestStatus}); guard cannot pass.`)
+  if (status !== 0) {
+    console.error(`\nzero-test-guard: the vitest suite itself failed (exit ${status}); guard cannot pass.`)
     process.exit(1)
   }
   // Results-file mode never sees vitest's exit code, so the suite-failure
@@ -194,14 +211,10 @@ async function main() {
     process.exit(1)
   }
 
-  // --- 2.3 Enumerate every test file under frontend/src -------------------
-  if (!existsSync(srcDir)) {
-    console.error(`zero-test-guard: src directory not found: ${srcDir} — wrong cwd?`)
-    process.exit(2)
-  }
-  const testFiles = findTestFiles(srcDir)
+  // --- 2.3 Enumerate every test file under frontend/ ----------------------
+  const testFiles = findTestFiles(frontendDir)
   if (testFiles.length === 0) {
-    console.error(`zero-test-guard: no test files found under ${srcDir} — wrong cwd?`)
+    console.error(`zero-test-guard: no test files found under ${frontendDir} — wrong cwd?`)
     process.exit(2)
   }
 
@@ -217,7 +230,7 @@ async function main() {
     for (const f of missing) console.error(`  - ${f}  (MISSING from vitest results — silently skipped?)`)
     for (const f of zero) console.error(`  - ${f}  (0 tests collected — environment/collect error?)`)
     console.error(
-      '\nA *.test.{ts,tsx,js,jsx,mjs} file that collects 0 tests usually means its vitest environment\n' +
+      '\nA *.test.*/ *.spec.* file that collects 0 tests usually means its vitest environment\n' +
         '(e.g. happy-dom) is missing or misconfigured. Fix the dependency/config; do not\n' +
         'delete the file. See issue #119.',
     )
@@ -225,7 +238,7 @@ async function main() {
   }
 
   console.log(
-    `zero-test-guard: OK — all ${testFiles.length} test file(s) under frontend/src ran and collected >0 tests.`,
+    `zero-test-guard: OK — all ${testFiles.length} test file(s) under frontend/ ran and collected >0 tests.`,
   )
   process.exit(0)
 }

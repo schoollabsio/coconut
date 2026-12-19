@@ -207,30 +207,82 @@ describe('SnapshotMessage wire shape (Go: Snapshot + SnapshotState)', () => {
 })
 
 describe('name registries stay in sync with the Go constants', () => {
-  it('pins the command names the store/backend dispatch on', () => {
-    expect(Cmd.SessionRestore).toBe('session.restore')
-    expect(Cmd.AgentRename).toBe('agent.rename')
-    expect(Cmd.AgentList).toBe('agent.list')
-    expect(Cmd.AgentPromptGet).toBe('agent.prompt.get')
-    expect(Cmd.AgentPromptSet).toBe('agent.prompt.set')
-    expect(Cmd.AppVersion).toBe('app.version')
-    expect(Cmd.AuthStatus).toBe('auth.status')
-    expect(Cmd.AuthSetApiKey).toBe('auth.set_api_key')
+  // These literals pin EVERY name in Go's Cmd/Ev/Stream const blocks
+  // (internal/protocol/protocol.go) — a rename/drop/extra key in either
+  // direction must fail this test, not just a subset of the dispatch surface.
+  // Keep in sync manually: the Go file is the source of truth.
+
+  it('pins every Cmd name (28) to the Go constants', () => {
+    expect(Cmd).toEqual({
+      SessionRestore: 'session.restore',
+      AgentOpen: 'agent.open',
+      AgentRename: 'agent.rename',
+      AgentReset: 'agent.reset',
+      AgentList: 'agent.list',
+      AgentPromptGet: 'agent.prompt.get',
+      AgentPromptSet: 'agent.prompt.set',
+      AgentThinkingSet: 'agent.thinking.set',
+      AgentThinkingGet: 'agent.thinking.get',
+      WorkspacePick: 'workspace.pick',
+      WorkspaceSet: 'workspace.set',
+      AgentStart: 'agent.start',
+      AgentCancel: 'agent.cancel',
+      ApprovalRespond: 'agent.approval.respond',
+      ContentSelect: 'content.select',
+      SettingsGet: 'settings.get',
+      SettingsSave: 'settings.save',
+      SettingsValidate: 'settings.validate',
+      WindowNew: 'window.new',
+      AppVersion: 'app.version',
+      Diagnostics: 'diagnostics.log',
+      AuthStatus: 'auth.status',
+      AuthLogin: 'auth.login',
+      AuthLoginPrompt: 'auth.login.prompt',
+      AuthLoginCancel: 'auth.login.cancel',
+      AuthLogout: 'auth.logout',
+      AuthSetApiKey: 'auth.set_api_key',
+      AuthModels: 'auth.models',
+    })
   })
 
-  it('pins the event names the store listens for', () => {
-    expect(Ev.SessionRestored).toBe('session.restored')
-    expect(Ev.AgentReset).toBe('agent.session.reset')
-    expect(Ev.AgentMessage).toBe('agent.message.appended')
-    expect(Ev.ApprovalRequested).toBe('agent.approval.requested')
-    expect(Ev.ContentLibraryChanged).toBe('content.library.changed')
-    expect(Ev.CompactionChanged).toBe('compaction.changed')
-    expect(Ev.AgentThinkingChanged).toBe('agent.thinking.changed')
+  it('pins every Ev name (28) to the Go constants', () => {
+    expect(Ev).toEqual({
+      SessionRestored: 'session.restored',
+      WorkspaceChanged: 'workspace.changed',
+      AgentReset: 'agent.session.reset',
+      AgentStarted: 'agent.started',
+      AgentStatusChanged: 'agent.status.changed',
+      AgentMessage: 'agent.message.appended',
+      AgentToolStarted: 'agent.tool.started',
+      AgentToolCompleted: 'agent.tool.completed',
+      ApprovalRequested: 'agent.approval.requested',
+      ApprovalResolved: 'agent.approval.resolved',
+      AgentCompleted: 'agent.completed',
+      AgentFailed: 'agent.failed',
+      SidecarLost: 'agent.sidecar.lost',
+      ContentUpdated: 'content.updated',
+      ContentLibraryChanged: 'content.library.changed',
+      WindowStateChanged: 'window.state.changed',
+      SettingsChanged: 'settings.changed',
+      Notification: 'notification.created',
+      CompactionChanged: 'compaction.changed',
+      AgentThinkingCompleted: 'agent.thinking.completed',
+      AgentPromptChanged: 'agent.prompt.changed',
+      AgentThinkingChanged: 'agent.thinking.changed',
+      AuthLoginStarted: 'auth.login.started',
+      AuthLoginStep: 'auth.login.step',
+      AuthLoginPrompt: 'auth.login.prompt',
+      AuthLoginCompleted: 'auth.login.completed',
+      AuthLoginCancelled: 'auth.login.cancelled',
+      AuthLoginFailed: 'auth.login.failed',
+    })
   })
 
-  it('pins the stream names', () => {
-    expect(Stream.AgentToken).toBe('agent.token')
-    expect(Stream.ToolOutput).toBe('agent.tool.output')
-    expect(Stream.AgentThinking).toBe('agent.thinking')
+  it('pins every Stream name (3) to the Go constants', () => {
+    expect(Stream).toEqual({
+      AgentToken: 'agent.token',
+      ToolOutput: 'agent.tool.output',
+      AgentThinking: 'agent.thinking',
+    })
   })
 })
