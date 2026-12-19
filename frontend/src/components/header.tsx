@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faChevronDown, faRotateRight, faFolder, faGear } from '@fortawesome/free-solid-svg-icons'
+import { faChevronDown, faRotateRight, faFolder, faGear, faWindowRestore } from '@fortawesome/free-solid-svg-icons'
 import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
 import type { AgentSummary } from '../protocol'
@@ -47,6 +47,12 @@ export function Header({ client }: { client: BackendClient }) {
     void client.command(Cmd.AgentReset, {})
   }
 
+  /** Open a brand-new window with nothing selected (choose-workspace
+   *  empty state) — issue #106. */
+  const openBlankWindow = () => {
+    void client.command(Cmd.WindowNew, { fresh: true })
+  }
+
   return (
     // pl-[76px]: the window's traffic-light buttons float over the top-left
     // (hidden titlebar). The strip itself drags the window (inherited from
@@ -80,6 +86,14 @@ export function Header({ client }: { client: BackendClient }) {
         className="no-drag shrink-0 flex items-center justify-center leading-none px-2 py-1 rounded-md text-dim hover:text-ink hover:bg-surface2 transition-colors"
       >
         <FontAwesomeIcon icon={faRotateRight} className="inline-block" style={{ width: 10, height: 10 }} />
+      </button>
+      <button
+        aria-label="New window"
+        title="Open a new window"
+        onClick={openBlankWindow}
+        className="no-drag shrink-0 flex items-center justify-center leading-none px-2 py-1 rounded-md text-dim hover:text-ink hover:bg-surface2 transition-colors"
+      >
+        <FontAwesomeIcon icon={faWindowRestore} className="inline-block" style={{ width: 10, height: 10 }} />
       </button>
       <span className="h-3.5 w-px bg-surface2 shrink-0" />
       <button

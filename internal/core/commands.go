@@ -99,6 +99,17 @@ func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, f
 // (new window opened for a specific agent) takes precedence: it opens
 // that agent in that workspace.
 func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
+	// Fresh window (issue #106): durable freshness — every restore answers
+	// needsWorkspace and the engine never falls into the shared last-agent
+	// restore path, never starts a sidecar, and never writes state.json.
+	// Distinct from the WorkspacePath == "" fallthrough below (the main
+	// window's shared last-agent path). Cleared in cmdWorkspaceSet when the
+	// user actually picks a workspace.
+	if e.freshBoot {
+		e.bootSpec = nil
+		respond <- respondOK(cmd, map[string]any{"needsWorkspace": true})
+		return
+	}
 	if boot := e.bootSpec; boot != nil && boot.WorkspacePath != "" {
 		e.bootSpec = nil
 		e.state.workspacePath = boot.WorkspacePath
@@ -234,6 +245,15 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_payload", "agent.rename needs {name}")
 		return
 	}
+	// Fresh (blank) window (issue #106): there is no agent to rename and
+	// the window stays blank for its lifetime — acknowledge the rename but
+	// never mutate in-memory state or write the shared state.json. The
+	// header is visible in the choose-workspace empty state, so this is
+	// reachable there (blur commits "Untitled Agent").
+	if e.freshBoot {
+		respond <- respondOK(cmd, nil)
+		return
+	}
 	e.state.agentName = p.Name
 	if e.state.workspacePath != "" && e.state.agentSlug != "" {
 		agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
@@ -292,6 +312,10 @@ func (e *Engine) cmdWorkspaceSet(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_workspace", "not a directory: "+p.Path)
 		return
 	}
+
+	// The user picked a workspace: the fresh (blank) window is no longer
+	// blank — freshness is over and the normal pick path resumes.
+	e.freshBoot = false
 
 	// Restart the world on workspace change.
 	e.stopSidecarLocked()
