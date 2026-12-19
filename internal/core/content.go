@@ -134,7 +134,7 @@ func (e *Engine) persistContentLocked(name, content string) {
 		return
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		e.notify("error", "content library: "+err.Error())
 	}
 }

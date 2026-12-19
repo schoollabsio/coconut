@@ -84,13 +84,13 @@ const (
 	CmdSessionRestore   = "session.restore" // startup bootstrap: reopen last agent
 	CmdAgentOpen        = "agent.open"      // open an agent (+ optional session)
 	CmdAgentRename      = "agent.rename"
-	CmdAgentReset       = "agent.reset"      // new underlying pi session, same agent
-	CmdAgentList        = "agent.list"       // scan workspace agents + sessions
-	CmdAgentPromptGet   = "agent.prompt.get" // read an agent's custom system prompt
-	CmdAgentPromptSet   = "agent.prompt.set" // write (or clear) an agent's custom system prompt
-	CmdAgentThinkingSet   = "agent.thinking.set" // set the live thinking level (runtime, no restart)
-	CmdAgentThinkingGet   = "agent.thinking.get" // current level + the levels the model supports
-	CmdWorkspacePick    = "workspace.pick"   // opens native dir picker
+	CmdAgentReset       = "agent.reset"        // new underlying pi session, same agent
+	CmdAgentList        = "agent.list"         // scan workspace agents + sessions
+	CmdAgentPromptGet   = "agent.prompt.get"   // read an agent's custom system prompt
+	CmdAgentPromptSet   = "agent.prompt.set"   // write (or clear) an agent's custom system prompt
+	CmdAgentThinkingSet = "agent.thinking.set" // set the live thinking level (runtime, no restart)
+	CmdAgentThinkingGet = "agent.thinking.get" // current level + the levels the model supports
+	CmdWorkspacePick    = "workspace.pick"     // opens native dir picker
 	CmdWorkspaceSet     = "workspace.set"
 	CmdAgentStart       = "agent.start"
 	CmdAgentCancel      = "agent.cancel"
@@ -138,7 +138,7 @@ const (
 	EvNotification           = "notification.created"
 	EvCompactionChanged      = "compaction.changed" // context-compaction lifecycle (CompactionPayload)
 	EvAgentThinkingCompleted = "agent.thinking.completed"
-	EvAgentPromptChanged     = "agent.prompt.changed" // custom system prompt saved/cleared
+	EvAgentPromptChanged     = "agent.prompt.changed"   // custom system prompt saved/cleared
 	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
 
 	// Auth login flow (all carry a loginId; the frontend renders the
@@ -580,7 +580,7 @@ type NotificationPayload struct {
 // indicator rather than a corner toast. The summarization itself lives in the
 // sidecar; only the display signal is produced here.
 type CompactionPayload struct {
-	Phase   string `json:"phase"` // "compacting" | "compacted"
+	Phase   string `json:"phase"`             // "compacting" | "compacted"
 	Summary string `json:"summary,omitempty"` // summary of the compacted context (compacted only)
 }
 

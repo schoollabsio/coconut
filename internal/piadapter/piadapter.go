@@ -45,7 +45,6 @@ type pendingResult struct {
 type Client struct {
 	stdin  io.WriteCloser
 	stdout io.Reader
-	wait   func() error // process wait; nil for pipe-based clients
 
 	writeMu sync.Mutex
 
@@ -70,12 +69,6 @@ type wireResponse struct {
 	Success bool            `json:"success"`
 	Data    json.RawMessage `json:"data"`
 	Error   string          `json:"error"`
-}
-
-// wireCommand is what we send; Type is the pi command name.
-type wireCommand struct {
-	Type string `json:"type"`
-	ID   string `json:"id,omitempty"`
 }
 
 // NewWithPipes builds a Client over existing streams (tests, fakes).
