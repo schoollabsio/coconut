@@ -10,11 +10,20 @@ bin/
 /build/sidecar
 # Local agent sessions/transcripts (per-workspace state)
 .coconut/
-# Local fakepi dev binary (COCONUT_PI_BINARY override; canonical build is /build/bin/fakepi)
+# Local fakepi dev binary (COCONUT_PI_BINARY override; canonical build is
+# bin/fakepi via `task fakepi` at the repo root)
 /fakepi
+/build/fakepi
 
 # Dependencies — ignore node_modules anywhere in the repo
 node_modules/
+
+# Machine-generated Wails v3 TypeScript bindings (regenerate via the
+# `generate:bindings` task in build/Taskfile.yml: wails3 generate bindings)
+/frontend/bindings/
+
+# Vestigial md5 checksum from the Wails v2 scaffolding; unreferenced
+/frontend/package.json.md5
 
 # Frontend coverage output (aggregate summary is produced by the ratchet hook;
 # the persisted floor lives at repo-root coverage-baseline.json and IS tracked)
