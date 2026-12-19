@@ -91,6 +91,10 @@ export const Cmd = {
   AuthLogout: 'auth.logout',
   AuthSetApiKey: 'auth.set_api_key',
   AuthModels: 'auth.models',
+
+  // Custom providers (settings.yaml providers: entries — issue #105)
+  CustomProviderList: 'custom_provider.list',
+  CustomProviderDiscover: 'custom_provider.discover_models',
 } as const
 
 // ---------------------------------------------------------------------------
@@ -304,7 +308,7 @@ export interface AuthProviderStatus {
   apiKey: boolean
   configured: boolean
   source?: string
-  type?: 'oauth' | 'api_key'
+  type?: 'oauth' | 'api_key' | 'custom'
 }
 
 export interface CredentialInfo {
@@ -328,6 +332,30 @@ export interface AuthModel {
   reasoning?: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Custom providers (providers: entries in settings.yaml — issue #105)
+// ---------------------------------------------------------------------------
+
+/** One custom provider as the settings UI sees it (mirrors internal/protocol). */
+export interface CustomProviderInfo {
+  id: string; name?: string
+  baseUrl?: string; api?: string; apiKey?: string
+  headers?: Record<string, string>; models?: AuthModel[]
+}
+
+export interface CustomProviderListResult {
+  providers: CustomProviderInfo[]
+  apis: string[] // pi's known API formats (the add/edit form's dropdown)
+  builtinIds: string[] // built-in provider ids a custom id must not shadow
+}
+
+export interface CustomProviderDiscoverPayload {
+  baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>
+}
+
+export interface CustomProviderDiscoverResult {
+  models: AuthModel[] // discovered ids, reasoning:false
+}
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
 export interface AuthEvent {
   type: 'info' | 'auth_url' | 'device_code' | 'progress'

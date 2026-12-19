@@ -253,6 +253,13 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 				Type:       p.Status.Type,
 			})
 		}
+		// Custom providers (providers: entries in settings.yaml) join the
+		// list so pickers show them alongside signed-in built-ins (issue #105).
+		// The login helper knows only built-ins; the entries come from the
+		// parsed settings the engine already holds.
+		for _, info := range customProviderStatuses(e.state.settings) {
+			providers = append(providers, info)
+		}
 		respond <- respondOK(cmd, protocol.AuthStatusResult{
 			Providers:      providers,
 			Credentials:    hr.Credentials,
@@ -266,6 +273,15 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 func (e *Engine) cmdAuthModels(cmd protocol.Command, respond chan []byte) {
 	var p protocol.AuthModelsPayload
 	_ = json.Unmarshal(cmd.Payload, &p)
+
+	// A custom provider's models live in its settings.yaml entry — the
+	// login helper has no concept of a custom endpoint (issue #105).
+	if p.Provider != "" {
+		if entry, custom := e.state.settings.Providers[p.Provider]; custom && !isKnownProvider(p.Provider) {
+			respond <- respondOK(cmd, map[string]any{"models": providerEntryModels(p.Provider, entry.Models)})
+			return
+		}
+	}
 
 	if err := e.startLoginHelperLocked(); err != nil {
 		respond <- respondErr(cmd, "helper_failed", err.Error())

@@ -1,0 +1,294 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jschool/coconut/internal/protocol"
+)
+
+// ---------------------------------------------------------------------------
+// discoverModels
+// ---------------------------------------------------------------------------
+
+func TestDiscoverModelsOpenAIWrapped(t *testing.T) {
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"zephyr"},{"id":"alpha"},{"id":"alpha"},{"id":""}]}`))
+	}))
+	defer srv.Close()
+
+	models, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: srv.URL + "/v1",
+		API:     "openai-completions",
+		APIKey:  "sk-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer sk-test" {
+		t.Errorf("auth header = %q", gotAuth)
+	}
+	if gotPath != "/v1/models" {
+		t.Errorf("path = %q", gotPath)
+	}
+	// Deduped + sorted, reasoning off.
+	if len(models) != 2 || models[0].ID != "alpha" || models[1].ID != "zephyr" {
+		t.Fatalf("models = %+v", models)
+	}
+	for _, m := range models {
+		if m.Reasoning {
+			t.Errorf("discovered model %q must have reasoning:false", m.ID)
+		}
+	}
+}
+
+func TestDiscoverModelsBareArray(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"llama-3"},{"id":"mixtral"}]`))
+	}))
+	defer srv.Close()
+
+	models, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: srv.URL, // no key, no /v1 suffix
+		API:     "openai-responses",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 || models[0].ID != "llama-3" || models[1].ID != "mixtral" {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestDiscoverModelsRejectsUnsupportedAPI(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+	defer srv.Close()
+
+	_, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: srv.URL,
+		API:     "anthropic-messages",
+	})
+	if err == nil {
+		t.Fatal("expected error for anthropic-messages")
+	}
+	if called {
+		t.Fatal("must not call the endpoint for unsupported APIs")
+	}
+}
+
+func TestDiscoverModelsHTTPErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: srv.URL, API: "openai-completions",
+	}); err == nil {
+		t.Fatal("expected error on 401")
+	}
+}
+
+func TestDiscoverModelsBadBaseURL(t *testing.T) {
+	_, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: "notaurl", API: "openai-completions",
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid base URL")
+	}
+}
+
+func TestModelsEndpointJoining(t *testing.T) {
+	for baseURL, want := range map[string]string{
+		"https://x.test/v1":         "https://x.test/v1/models",
+		"https://x.test/v1/":        "https://x.test/v1/models",
+		"https://x.test/v1/models":  "https://x.test/v1/models",
+		"https://x.test/v1/models/": "https://x.test/v1/models",
+	} {
+		got, err := modelsEndpoint(baseURL)
+		if err != nil {
+			t.Fatalf("%s: %v", baseURL, err)
+		}
+		if got != want {
+			t.Errorf("modelsEndpoint(%q) = %q, want %q", baseURL, got, want)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// custom_provider.list
+// ---------------------------------------------------------------------------
+
+func TestCmdCustomProviderList(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    apiKey: sk-x
+    headers:
+      X-Tenant: blue
+    models:
+      - id: m1
+      - id: m2
+        reasoning: true
+  anthropic:
+    baseUrl: https://proxy.internal/anthropic
+`
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload, _ := json.Marshal(struct{}{})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderList(protocol.Command{Name: protocol.CmdCustomProviderList, Payload: payload}, respCh)
+	var resp protocol.CommandResponse
+	if err := json.Unmarshal(<-respCh, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK {
+		t.Fatalf("list failed: %+v", resp.Error)
+	}
+	var result protocol.CustomProviderListResult
+	pb, _ := json.Marshal(resp.Payload)
+	if err := json.Unmarshal(pb, &result); err != nil {
+		t.Fatal(err)
+	}
+	// Only the custom id is listed — the built-in override entry is not.
+	if len(result.Providers) != 1 || result.Providers[0].ID != "myproxy" {
+		t.Fatalf("providers = %+v", result.Providers)
+	}
+	p := result.Providers[0]
+	if p.APIKey != "sk-x" || p.Headers["X-Tenant"] != "blue" {
+		t.Errorf("entry not fully reported: %+v", p)
+	}
+	if len(p.Models) != 2 || !p.Models[1].Reasoning {
+		t.Errorf("models not reported: %+v", p.Models)
+	}
+	// Form metadata: known APIs + built-in ids.
+	if len(result.APIs) == 0 || len(result.BuiltinIDs) == 0 {
+		t.Fatal("apis/builtinIds empty")
+	}
+	found := false
+	for _, a := range result.APIs {
+		if a == "openai-completions" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("apis missing openai-completions: %v", result.APIs)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// auth.status / auth.models integration
+// ---------------------------------------------------------------------------
+
+func TestCustomProviderStatuses(t *testing.T) {
+	cfg, _ := parseSettingsYAML(`provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://x.test/v1
+    api: openai-completions
+  anthropic:
+    baseUrl: https://proxy.internal/anthropic
+`)
+	got := customProviderStatuses(cfg)
+	if len(got) != 1 || got[0].ID != "myproxy" {
+		t.Fatalf("statuses = %+v", got)
+	}
+	if !got[0].Configured || got[0].Type != "custom" || got[0].Source != "settings.yaml" {
+		t.Errorf("status = %+v", got[0])
+	}
+	if got[0].Name != "myproxy" {
+		t.Errorf("name fallback = %q", got[0].Name)
+	}
+}
+
+func TestCmdAuthModelsCustomProvider(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://x.test/v1
+    api: openai-completions
+    models:
+      - id: m1
+`
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The custom path must answer WITHOUT the login helper (which is not
+	// running here) — a helper error would prove the branch was missed.
+	payload, _ := json.Marshal(protocol.AuthModelsPayload{Provider: "myproxy"})
+	respCh := make(chan []byte, 1)
+	e.cmdAuthModels(protocol.Command{Name: protocol.CmdAuthModels, Payload: payload}, respCh)
+	var resp protocol.CommandResponse
+	if err := json.Unmarshal(<-respCh, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK {
+		t.Fatalf("auth.models for custom provider failed: %+v", resp.Error)
+	}
+	var body struct {
+		Models []protocol.AuthModel `json:"models"`
+	}
+	pb, _ := json.Marshal(resp.Payload)
+	if err := json.Unmarshal(pb, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Models) != 1 || body.Models[0].ID != "m1" || body.Models[0].Provider != "myproxy" {
+		t.Fatalf("models = %+v", body.Models)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// validation: zero-model custom entry (issue #105 decision (a))
+// ---------------------------------------------------------------------------
+
+func TestValidateCustomProviderZeroModelsWarns(t *testing.T) {
+	yamlText := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://x.test/v1
+    api: openai-completions
+`
+	s, msgs := problemsFor(t, yamlText, noEnv)
+	if hasSeverity(msgs, "error") {
+		t.Fatalf("zero-model custom provider with baseUrl+api must not error, got %v", msgs)
+	}
+	if !containsMsg(msgs, "no models: entries yet") {
+		t.Fatalf("expected the zero-models warning, got %v", msgs)
+	}
+	if len(s.Providers["myproxy"].Models) != 0 {
+		t.Fatal("models should be empty")
+	}
+}
+
+func TestValidateCustomProviderZeroModelsStillErrorsWithoutBaseURL(t *testing.T) {
+	// No baseUrl/api → the existing structural errors still apply; the
+	// zero-models line stays an error because the entry is incomplete.
+	_, msgs := problemsFor(t, "provider: myproxy\nproviders:\n  myproxy: {}\n", noEnv)
+	if !containsMsg(msgs, "at least one models:") {
+		t.Fatalf("expected the models error for an incomplete entry, got %v", msgs)
+	}
+}
