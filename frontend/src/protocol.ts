@@ -7,12 +7,12 @@
  * protocol.test.ts — never silent; see issue #137):
  *   (a) `seq` is optional (`seq?: number`) on ChatMessage/ToolCall, while the
  *       Go wire always emits it (json:"seq", no omitempty —
- *       internal/protocol/protocol.go:415/:453). In-flight streaming messages
+ *       internal/protocol/protocol.go:418/:456). In-flight streaming messages
  *       constructed locally (store-streams.ts) have no seq yet and the
  *       timeline tolerates them (compareAtoms).
  *   (b) 'awaiting_approval' is admitted in the AgentStatus union as Go's
  *       legacy approval status (StatusAwaitingApprovalLegacy,
- *       internal/protocol/protocol.go:400; emitted by normalize.go:536 via
+ *       internal/protocol/protocol.go:403; emitted by normalize.go:536 via
  *       setStatus and carried verbatim in snapshots — state.go:157).
  */
 
@@ -186,7 +186,7 @@ export const StatusStreaming = 'generating'
 
 export interface ChatMessage {
   id: string
-  // optional: backend always emits seq (Go wire json:"seq", no omitempty — protocol.go:415/:453), but in-flight streaming messages constructed locally (store-streams.ts) have no seq yet and the timeline tolerates them (compareAtoms)
+  // optional: backend always emits seq (Go wire json:"seq", no omitempty — protocol.go:418/:456), but in-flight streaming messages constructed locally (store-streams.ts) have no seq yet and the timeline tolerates them (compareAtoms)
   seq?: number
   role: 'user' | 'assistant'
   text: string
@@ -200,7 +200,7 @@ export type ToolCallStatus = 'running' | 'done' | 'error' | 'pending_approval' |
 
 export interface ToolCall {
   id: string
-  // optional: backend always emits seq (Go wire json:"seq", no omitempty — protocol.go:415/:453), but in-flight streaming messages constructed locally (store-streams.ts) have no seq yet and the timeline tolerates them (compareAtoms)
+  // optional: backend always emits seq (Go wire json:"seq", no omitempty — protocol.go:418/:456), but in-flight streaming messages constructed locally (store-streams.ts) have no seq yet and the timeline tolerates them (compareAtoms)
   seq?: number
   tool: string
   label: string
