@@ -90,6 +90,12 @@ export const Cmd = {
   AuthLogout: 'auth.logout',
   AuthSetApiKey: 'auth.set_api_key',
   AuthModels: 'auth.models',
+
+  // Update (issue #102) — manager-level commands, handled in App.Command
+  // before the window lookup (no engine, no per-window seq space).
+  UpdateCheck: 'update.check', // check releases/latest (24h cache; force refetches)
+  UpdateInstall: 'update.install', // download + verify + stage + swap the running .app
+  UpdateOpenRelease: 'update.open_release', // universal fallback: open the release page in the browser
 } as const
 
 // ---------------------------------------------------------------------------
@@ -127,6 +133,12 @@ export const Ev = {
   AuthLoginCompleted: 'auth.login.completed',
   AuthLoginCancelled: 'auth.login.cancelled',
   AuthLoginFailed: 'auth.login.failed',
+
+  // Manager-level backend event (issue #102): emitted by App.Command
+  // (not an engine) to ALL open windows with seq: 0, payload
+  // byte-identical to the update.check response. The store applies it
+  // by name, outside the per-window seq pipeline.
+  UpdateAvailable: 'update.available',
 } as const
 
 export const Stream = {
@@ -388,6 +400,39 @@ export interface WindowNewPayload {
 export interface AppVersionPayload {
   version: string
 }
+
+// ---------------------------------------------------------------------------
+// Update payloads (issue #102 — mirror of internal/protocol/protocol.go)
+// ---------------------------------------------------------------------------
+
+/** update.check payload. Force bypasses the 24h cache
+ *  (<configDir>/update-cache.json) and refetches releases/latest.
+ *  (Single-line: src/protocol.ts carries a strict max-lines budget.) */
+export interface UpdateCheckRequest { force?: boolean }
+
+/** Single schema shared by the update.check response and the
+ *  update.available event payload (byte-identical by construction).
+ *  Only a strictly greater, strictly-semver release tag yields
+ *  available: true; a dev/unparseable currentVersion is "not a release"
+ *  (available: false); failures are silent (available: false + error code,
+ *  no event, no cache write). */
+export interface UpdateCheckResult {
+  available: boolean
+  currentVersion: string
+  latestVersion?: string // verbatim release tag_name
+  releaseUrl?: string // release html_url
+  notes?: string // release body
+  error?: string // stable failure code (absent on success)
+}
+
+/** update.install payload. started=true means the detached helper was
+ *  spawned and the app is about to quit; every failure is an in-envelope
+ *  error, never a payload. */
+export interface UpdateInstallResult { started: boolean; tag?: string }
+
+/** update.open_release payload. url is optional: empty falls back to the
+ *  cached release URL, then the hard-coded releases page. */
+export interface UpdateOpenReleaseRequest { url?: string }
 
 /** settings.get response / settings.save request+response payload. */
 export interface SettingsYAML {
