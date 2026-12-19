@@ -65,6 +65,8 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 		e.cmdAuthLogout(cmd, respond)
 	case protocol.CmdAuthModels:
 		e.cmdAuthModels(cmd, respond)
+	case protocol.CmdCustomProviderList:
+		e.cmdCustomProviderList(cmd, respond)
 	case protocol.CmdDiagnostics:
 		var p struct {
 			Kind   string `json:"kind"`

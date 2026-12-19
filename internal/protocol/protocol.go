@@ -84,13 +84,13 @@ const (
 	CmdSessionRestore   = "session.restore" // startup bootstrap: reopen last agent
 	CmdAgentOpen        = "agent.open"      // open an agent (+ optional session)
 	CmdAgentRename      = "agent.rename"
-	CmdAgentReset       = "agent.reset"      // new underlying pi session, same agent
-	CmdAgentList        = "agent.list"       // scan workspace agents + sessions
-	CmdAgentPromptGet   = "agent.prompt.get" // read an agent's custom system prompt
-	CmdAgentPromptSet   = "agent.prompt.set" // write (or clear) an agent's custom system prompt
-	CmdAgentThinkingSet   = "agent.thinking.set" // set the live thinking level (runtime, no restart)
-	CmdAgentThinkingGet   = "agent.thinking.get" // current level + the levels the model supports
-	CmdWorkspacePick    = "workspace.pick"   // opens native dir picker
+	CmdAgentReset       = "agent.reset"        // new underlying pi session, same agent
+	CmdAgentList        = "agent.list"         // scan workspace agents + sessions
+	CmdAgentPromptGet   = "agent.prompt.get"   // read an agent's custom system prompt
+	CmdAgentPromptSet   = "agent.prompt.set"   // write (or clear) an agent's custom system prompt
+	CmdAgentThinkingSet = "agent.thinking.set" // set the live thinking level (runtime, no restart)
+	CmdAgentThinkingGet = "agent.thinking.get" // current level + the levels the model supports
+	CmdWorkspacePick    = "workspace.pick"     // opens native dir picker
 	CmdWorkspaceSet     = "workspace.set"
 	CmdAgentStart       = "agent.start"
 	CmdAgentCancel      = "agent.cancel"
@@ -111,6 +111,10 @@ const (
 	CmdAuthLogout      = "auth.logout"       // remove a provider credential
 	CmdAuthSetApiKey   = "auth.set_api_key"  // store an API key credential
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
+
+	// Custom providers (settings.yaml providers: entries; issue #105).
+	CmdCustomProviderList     = "custom_provider.list"            // custom providers defined under providers:
+	CmdCustomProviderDiscover = "custom_provider.discover_models" // GET {baseUrl}/models for OpenAI-compatible APIs
 )
 
 // ---------------------------------------------------------------------------
@@ -138,7 +142,7 @@ const (
 	EvNotification           = "notification.created"
 	EvCompactionChanged      = "compaction.changed" // context-compaction lifecycle (CompactionPayload)
 	EvAgentThinkingCompleted = "agent.thinking.completed"
-	EvAgentPromptChanged     = "agent.prompt.changed" // custom system prompt saved/cleared
+	EvAgentPromptChanged     = "agent.prompt.changed"   // custom system prompt saved/cleared
 	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
 
 	// Auth login flow (all carry a loginId; the frontend renders the
@@ -361,7 +365,41 @@ type AuthProviderStatus struct {
 	APIKey     bool   `json:"apiKey"` // offers API-key entry
 	Configured bool   `json:"configured"`
 	Source     string `json:"source,omitempty"` // e.g. "OAuth", "ANTHROPIC_API_KEY"
-	Type       string `json:"type,omitempty"`   // "oauth" | "api_key"
+	Type       string `json:"type,omitempty"`   // "oauth" | "api_key" | "custom"
+}
+
+// ---------------------------------------------------------------------------
+// Custom providers (providers: entries in settings.yaml; issue #105)
+// ---------------------------------------------------------------------------
+
+// CustomProviderInfo is one custom provider as the settings UI sees it.
+// APIKey is included on purpose: the raw settings.yaml (with the key) is
+// already readable from the frontend via settings.get / the Advanced pane.
+type CustomProviderInfo struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name,omitempty"`
+	BaseURL string            `json:"baseUrl,omitempty"`
+	API     string            `json:"api,omitempty"`
+	APIKey  string            `json:"apiKey,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Models  []AuthModel       `json:"models,omitempty"`
+}
+
+type CustomProviderListResult struct {
+	Providers  []CustomProviderInfo `json:"providers"`
+	APIs       []string             `json:"apis"`       // pi's known API formats (dropdown)
+	BuiltinIDs []string             `json:"builtinIds"` // built-in provider ids a custom id may not shadow
+}
+
+type CustomProviderDiscoverPayload struct {
+	BaseURL string            `json:"baseUrl"`
+	API     string            `json:"api"`
+	APIKey  string            `json:"apiKey,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+type CustomProviderDiscoverResult struct {
+	Models []AuthModel `json:"models"` // discovered ids, reasoning:false
 }
 
 type AuthStatusResult struct {
@@ -580,7 +618,7 @@ type NotificationPayload struct {
 // indicator rather than a corner toast. The summarization itself lives in the
 // sidecar; only the display signal is produced here.
 type CompactionPayload struct {
-	Phase   string `json:"phase"` // "compacting" | "compacted"
+	Phase   string `json:"phase"`             // "compacting" | "compacted"
 	Summary string `json:"summary,omitempty"` // summary of the compacted context (compacted only)
 }
 

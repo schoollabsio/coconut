@@ -32,6 +32,12 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	}
 
 	s := e.state.settings
+	// Issue #105 decision (a): a custom provider may be saved with zero models
+	// until discovery runs — validation only warns, so remind the user at
+	// agent-start time that the provider cannot serve a model yet.
+	if p, custom := s.Providers[s.Provider]; custom && !isKnownProvider(s.Provider) && len(p.Models) == 0 {
+		e.notify("warning", fmt.Sprintf("custom provider %q has no models yet — run discovery in Settings → Provider or add models in Advanced before using it", s.Provider))
+	}
 	ws := e.state.app.ws(e.state.workspacePath)
 	agent := ws.agent(agentSlug)
 	if effective := applyPendingRename(e.state.workspacePath, agentSlug, agent); effective != agentSlug {

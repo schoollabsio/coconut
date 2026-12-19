@@ -220,6 +220,11 @@ func (e *Engine) HandleCommand(raw []byte) []byte {
 		return e.handleWorkspacePickOffActor(cmd)
 	}
 
+	// Model discovery is an HTTP call (seconds at worst); same treatment.
+	if cmd.Name == protocol.CmdCustomProviderDiscover {
+		return e.handleCustomProviderDiscoverOffActor(cmd)
+	}
+
 	respond := make(chan []byte, 1)
 	e.inbox <- cmdInput{cmd: cmd, respond: respond}
 	return <-respond

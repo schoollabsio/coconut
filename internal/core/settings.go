@@ -223,7 +223,15 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 				prob("error", "providers.%s: api is required for a custom provider (e.g. openai-completions)", id)
 			}
 			if len(p.Models) == 0 {
-				prob("error", "providers.%s: custom providers need at least one models: entry (e.g. - id: my-model)", id)
+				// Issue #105 decision (a): a freshly added custom provider may
+				// legitimately hold zero models until discovery runs — warn
+				// instead of blocking the save; models are still required
+				// before the provider can actually be used.
+				if p.BaseURL != "" && p.API != "" {
+					prob("warning", "providers.%s: no models: entries yet — run discovery or add models manually before using this provider", id)
+				} else {
+					prob("error", "providers.%s: custom providers need at least one models: entry (e.g. - id: my-model)", id)
+				}
 			}
 		}
 		for k := range p.Extra {

@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_FORM,
+  buildDraft,
+  formFromProvider,
+  headersToText,
+  parseHeaders,
+  validateForm,
+  type DraftForm,
+} from './custom-provider-utils'
+import type { CustomProviderInfo } from '../../protocol'
+
+const BUILTINS = ['anthropic', 'openai', 'github-copilot']
+
+function form(overrides: Partial<DraftForm> = {}): DraftForm {
+  return {
+    ...EMPTY_FORM,
+    id: 'myproxy',
+    baseUrl: 'https://proxy.example.com/v1',
+    ...overrides,
+  }
+}
+
+describe('parseHeaders', () => {
+  it('parses Key: value lines, skipping blanks', () => {
+    expect(parseHeaders('X-Tenant: blue\n\nX-Region: eu\n')).toEqual({ 'X-Tenant': 'blue', 'X-Region': 'eu' })
+  })
+
+  it('keeps colons inside values', () => {
+    expect(parseHeaders('X-Url: https://x.test:8080')).toEqual({ 'X-Url': 'https://x.test:8080' })
+  })
+
+  it('rejects lines without a key', () => {
+    expect(typeof parseHeaders('garbage')).toBe('string')
+    expect(parseHeaders('garbage')).toContain('Key: value')
+  })
+})
+
+describe('headersToText', () => {
+  it('round-trips the map into form lines', () => {
+    expect(headersToText({ 'X-Tenant': 'blue' })).toBe('X-Tenant: blue')
+    expect(headersToText(undefined)).toBe('')
+  })
+})
+
+describe('validateForm', () => {
+  it('accepts a valid form', () => {
+    expect(validateForm(form(), BUILTINS)).toBeNull()
+  })
+
+  it('rejects invalid ids', () => {
+    expect(validateForm(form({ id: '' }), BUILTINS)).toMatch(/provider id/)
+    expect(validateForm(form({ id: 'has space' }), BUILTINS)).toMatch(/provider id/)
+  })
+
+  it('rejects shadowing a built-in provider id', () => {
+    expect(validateForm(form({ id: 'openai' }), BUILTINS)).toMatch(/built-in/)
+  })
+
+  it('rejects non-http(s) base URLs', () => {
+    expect(validateForm(form({ baseUrl: 'notaurl' }), BUILTINS)).toMatch(/http\(s\)/)
+    expect(validateForm(form({ baseUrl: 'javascript:alert(1)' }), BUILTINS)).toMatch(/http\(s\)/)
+  })
+
+  it('rejects malformed header lines', () => {
+    expect(validateForm(form({ headersText: 'oops' }), BUILTINS)).toMatch(/Key: value/)
+  })
+})
+
+describe('buildDraft', () => {
+  it('trims and omits empty optional fields', () => {
+    const draft = buildDraft(form({ name: '  My proxy  ', apiKey: '  ' }), {}, [{ id: 'm1' }])
+    expect(draft).toEqual({
+      id: 'myproxy',
+      name: 'My proxy',
+      baseUrl: 'https://proxy.example.com/v1',
+      api: 'openai-completions',
+      apiKey: undefined,
+      headers: undefined,
+      models: [{ id: 'm1' }],
+    })
+  })
+
+  it('drops an empty headers map', () => {
+    const draft = buildDraft(form(), {}, [])
+    expect(draft.headers).toBeUndefined()
+  })
+})
+
+describe('formFromProvider', () => {
+  it('prefills every field from an existing provider', () => {
+    const p: CustomProviderInfo = {
+      id: 'myproxy',
+      name: 'My proxy',
+      baseUrl: 'https://x.test/v1',
+      api: 'anthropic-messages',
+      apiKey: 'sk-x',
+      headers: { 'X-Tenant': 'blue' },
+      models: [{ id: 'm1', name: 'm1', provider: 'myproxy', reasoning: true }],
+    }
+    const f = formFromProvider(p)
+    expect(f.editingId).toBe('myproxy')
+    expect(f.api).toBe('anthropic-messages')
+    expect(f.headersText).toBe('X-Tenant: blue')
+    expect(f.models).toEqual([{ id: 'm1', reasoning: true }])
+  })
+
+  it('defaults missing optionals', () => {
+    const f = formFromProvider({ id: 'bare' })
+    expect(f.name).toBe('')
+    expect(f.baseUrl).toBe('')
+    expect(f.api).toBe('openai-completions')
+    expect(f.models).toEqual([])
+  })
+})
+// ---------------------------------------------------------------------------
+// Backend round trips (stub client)
+// ---------------------------------------------------------------------------
+
+import { Cmd, type CommandResponse } from '../../protocol'
+import { discover, persist, persistUpsert } from './custom-provider-utils'
+import { store } from '../../store'
+
+/** A BackendClient stub keyed by command name. */
+function stubClient(handlers: Record<string, CommandResponse<never> | (() => CommandResponse<never>)>) {
+  const calls: { name: string; payload: unknown }[] = []
+  const client = {
+    command: (name: string, payload?: unknown): Promise<CommandResponse<never>> => {
+      calls.push({ name, payload })
+      const h = handlers[name]
+      return Promise.resolve((typeof h === 'function' ? h() : h) as CommandResponse<never>)
+    },
+  }
+  return { client: client as never, calls }
+}
+
+const ok = <T>(payload: T): CommandResponse<never> => ({ type: 'command_response', commandId: '1', ok: true, payload: payload as never })
+
+describe('discover', () => {
+  it('returns the discovered models on success', async () => {
+    const { client, calls } = stubClient({
+      [Cmd.CustomProviderDiscover]: ok({ models: [{ id: 'm1', name: 'm1', provider: '' }] }),
+    })
+    const out = await discover(client, { baseUrl: 'https://x.test/v1', api: 'openai-completions' })
+    expect(out).toEqual({ ok: true, models: [{ id: 'm1', name: 'm1', provider: '' }] })
+    expect(calls[0].name).toBe(Cmd.CustomProviderDiscover)
+  })
+
+  it('surfaces a backend error as a message', async () => {
+    const { client } = stubClient({
+      [Cmd.CustomProviderDiscover]: { type: 'command_response', commandId: '1', ok: false, error: { code: 'discover_failed', message: 'GET failed' } },
+    })
+    expect(await discover(client, { baseUrl: 'https://x.test', api: 'openai-completions' })).toEqual({ ok: false, message: 'GET failed' })
+  })
+
+  it('surfaces a throw as a message', async () => {
+    const client = { command: () => Promise.reject(new Error('boom')) } as never
+    expect(await discover(client, { baseUrl: 'https://x.test', api: 'openai-completions' })).toEqual({ ok: false, message: 'Error: boom' })
+  })
+})
+
+describe('persist', () => {
+  it('reads fresh YAML, patches, and saves; resolves null on success', async () => {
+    const { client, calls } = stubClient({
+      [Cmd.SettingsGet]: ok({ yaml: 'provider: x\n' }),
+      [Cmd.SettingsSave]: ok({ valid: true }),
+    })
+    const out = await persist(client, (yaml) => yaml + 'providers:\n')
+    expect(out).toBeNull()
+    expect(calls.map((c) => c.name)).toEqual([Cmd.SettingsGet, Cmd.SettingsSave])
+    expect((calls[1].payload as { yaml: string }).yaml).toBe('provider: x\nproviders:\n')
+  })
+
+  it('refuses while an unsaved Advanced draft is pending', async () => {
+    const { client, calls } = stubClient({
+      [Cmd.SettingsGet]: ok({ yaml: 'provider: x\n' }),
+      [Cmd.SettingsSave]: ok({ valid: true }),
+    })
+    store.state.settingsDraft = 'dirty draft'
+    try {
+      const out = await persist(client, (yaml) => yaml)
+      expect(out).toMatch(/unsaved changes in Settings → Advanced/)
+      expect(calls.map((c) => c.name)).toEqual([Cmd.SettingsGet]) // no save attempted
+    } finally {
+      store.state.settingsDraft = null
+    }
+  })
+
+  it('returns the validator problems when the save is rejected', async () => {
+    const { client } = stubClient({
+      [Cmd.SettingsGet]: ok({ yaml: 'provider: x\n' }),
+      [Cmd.SettingsSave]: {
+        type: 'command_response',
+        commandId: '1',
+        ok: false,
+        payload: { valid: false, problems: [{ severity: 'error', message: 'provider: required' }] },
+        error: { code: 'validation_failed', message: 'settings validation failed' },
+      },
+    })
+    expect(await persist(client, (yaml) => yaml)).toBe('provider: required')
+  })
+
+  it('reports a failed settings read', async () => {
+    const { client } = stubClient({
+      [Cmd.SettingsGet]: { type: 'command_response', commandId: '1', ok: false, error: { code: 'x', message: 'read blew up' } },
+    })
+    expect(await persist(client, (yaml) => yaml)).toBe('read blew up')
+  })
+})
+
+describe('persistUpsert', () => {
+  it('applies upsertProvider to the fresh YAML', async () => {
+    const { client, calls } = stubClient({
+      [Cmd.SettingsGet]: ok({ yaml: 'provider: x\n' }),
+      [Cmd.SettingsSave]: ok({ valid: true }),
+    })
+    const out = await persistUpsert(client, { id: 'p1', baseUrl: 'https://p.test', api: 'openai-completions' })
+    expect(out).toBeNull()
+    const saved = (calls[1].payload as { yaml: string }).yaml
+    expect(saved).toMatch(/^providers:$/m)
+    expect(saved).toMatch(/^ {2}p1:$/m)
+  })
+})
