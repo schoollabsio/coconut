@@ -22,16 +22,6 @@ import { makeCommand } from './protocol'
 
 export type UnsubscribeFn = () => void
 
-/** TEMP (flicker diagnosis): fire-and-forget a diagnostics entry to the
- *  backend log (cmd diagnostics.log). Safe outside Wails (no-op). */
-export function diagnose(kind: string, detail?: string) {
-  try {
-    void App.Command(JSON.stringify(makeCommand('diagnostics.log', { kind, detail: detail ?? '' })))
-  } catch {
-    /* not running under wails (e.g. tests) */
-  }
-}
-
 export class BackendUnavailableError extends Error {
   constructor() {
     super('wails bindings unavailable (is the app running under wails dev/build?)')

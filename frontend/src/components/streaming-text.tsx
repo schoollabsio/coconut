@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Markdown } from './markdown'
-import { diagnose } from '../backend'
 
 const MemoMarkdown = memo(Markdown)
 
@@ -24,7 +23,7 @@ export function StreamingText({ text }: { text: string }) {
   return (
     <>
       {committed && <MemoMarkdown text={committed} />}
-      <FadingTail text={tail} className="text-mute" debugLabel="tail" />
+      <FadingTail text={tail} className="text-mute" />
     </>
   )
 }
@@ -48,7 +47,7 @@ export function diffChunks(prevText: string, prevChunks: FadeChunk[], nextText: 
   return [{ id: nextId, text: nextText }]
 }
 
-export function FadingTail({ text, className, debugLabel }: { text: string; className?: string; debugLabel?: string }) {
+export function FadingTail({ text, className }: { text: string; className?: string }) {
   // We track the previous rendered text and chunk list in refs, then use
   // React state to drive re-renders after computing new chunks in an effect.
   // This avoids mutating during render (an anti-pattern that breaks
@@ -57,23 +56,13 @@ export function FadingTail({ text, className, debugLabel }: { text: string; clas
   const prevTextRef = useRef('')
   const counterRef = useRef(0)
 
-  // TEMP (flicker diagnosis): report lifecycle to the backend log when asked.
-  useEffect(() => {
-    if (debugLabel) diagnose(`${debugLabel}.mount`, `len=${text.length}`)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   useEffect(() => {
     if (text !== prevTextRef.current) {
-      const replaced = !text.startsWith(prevTextRef.current)
       const nextId = ++counterRef.current
       setChunks((prev) => diffChunks(prevTextRef.current, prev, text, nextId))
-      if (debugLabel && replaced && prevTextRef.current.length > 0) {
-        diagnose(`${debugLabel}.reset`, `prev=${prevTextRef.current.length} next=${text.length}`)
-      }
       prevTextRef.current = text
     }
-  }, [text, debugLabel])
+  }, [text])
 
   return (
     <span className={`whitespace-pre-wrap${className ? ` ${className}` : ''}`}>

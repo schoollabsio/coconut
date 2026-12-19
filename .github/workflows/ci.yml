@@ -69,10 +69,13 @@ jobs:
       - name: test
         run: npx vitest run --reporter=json --outputFile.json=vitest-results.json
 
-      # Silent-skip guard (#119 wiring): fail when any *.test.ts(x) file on
-      # disk is missing from the results or collected 0 tests (e.g. a missing
-      # happy-dom would make chat-dom.test.ts collect nothing while the suite
-      # still looks green).
+      # Silent-skip guard (#119 wiring, #132's guard): consumes the vitest JSON
+      # report produced by the test step above (results-file mode; relative
+      # paths resolve against frontend/). Fails when any *.test.*/*.spec.* file
+      # under frontend/ is missing from the results or collected 0 tests (e.g.
+      # a missing happy-dom would make chat-dom.test.ts collect nothing while
+      # the suite still looks green), and also fails when the report itself
+      # records suite failures.
       - name: zero-test guard
         run: node scripts/zero-test-guard.mjs vitest-results.json
 

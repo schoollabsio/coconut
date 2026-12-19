@@ -19,6 +19,14 @@ export default defineConfig({
     emptyOutDir: true,
   },
   test: {
+    // Pin vitest's test discovery explicitly: any *.test.* / *.spec.* file
+    // under frontend/ (excluding node_modules and hidden directories), matching
+    // vitest's default include pattern and exactly what the zero-test guard
+    // (scripts/zero-test-guard.mjs) enumerates. Pinning it here means a
+    // vitest default-pattern change can never silently widen/narrow the run
+    // away from the guard (and the coverage denominator) without a deliberate
+    // config edit.
+    include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)'],
     // Coverage is measured project-wide across the whole frontend test suite
     // (not just the files touched by a commit). The denominator is frontend
     // SOURCE files only: test files and barrel/index (re-export) files are
