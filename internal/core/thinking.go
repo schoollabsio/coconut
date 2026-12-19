@@ -3,8 +3,8 @@ package core
 import (
 	"encoding/json"
 
-	"github.com/jschool/coconut/internal/protocol"
 	"github.com/jschool/coconut/internal/piadapter"
+	"github.com/jschool/coconut/internal/protocol"
 )
 
 // ---------------------------------------------------------------------------

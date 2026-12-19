@@ -69,7 +69,7 @@ func writeSystemPrompt(workspace, slug, prompt string) error {
 		return fmt.Errorf("system prompt: write: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return fmt.Errorf("system prompt: rename: %w", err)
 	}
 	return nil

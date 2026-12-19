@@ -34,4 +34,22 @@ echo "stamping version: $VERSION"
 
 wails3 package
 
+# Display name for the dock/Finder (issue #109): stamp CFBundleDisplayName =
+# "Coconut" onto the generated Info.plist. The bundle/executable identity stays
+# `coconut` — bin/coconut.app, CFBundleExecutable, and CFBundleName
+# (= "coconut") are untouched; CFBundleDisplayName only controls how macOS
+# labels the app in the dock and Finder.
+PLIST="$ROOT/bin/coconut.app/Contents/Info.plist"
+PLISTBUDDY="/usr/libexec/PlistBuddy"
+if [ ! -x "$PLISTBUDDY" ]; then
+  echo "error: $PLISTBUDDY not found (macOS required)" >&2
+  exit 1
+fi
+# Add the key; if a future wails version already emits CFBundleDisplayName,
+# fall back to Set so this stays idempotent instead of failing.
+if ! "$PLISTBUDDY" -c "Add :CFBundleDisplayName string Coconut" "$PLIST"; then
+  "$PLISTBUDDY" -c "Set :CFBundleDisplayName Coconut" "$PLIST"
+fi
+echo "stamped CFBundleDisplayName=Coconut into bin/coconut.app/Contents/Info.plist"
+
 echo "packaged: $ROOT/bin/coconut.app (sidecar embedded, version $COCONUT_VERSION)"

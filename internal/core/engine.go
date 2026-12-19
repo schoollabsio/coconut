@@ -24,12 +24,17 @@ import (
 // specific agent ("open in new window"). Consumed by the first
 // session.restore: that agent opens in that workspace instead of the
 // shared "last agent".
+//
+// A Fresh spec boots a window to NOTHING selected: no restore, no
+// state write, no sidecar, and no shared last-agent inheritance — and
+// that freshness is durable for the engine's lifetime (see freshBoot),
+// not just for the first restore.
 type BootSpec struct {
 	WorkspacePath string
 	AgentSlug     string
 	AgentName     string // for state + window title
 	SessionFile   string // optional: a specific session to restore
-	Fresh         bool   // blank window: no workspace/agent, no restore, no sidecar
+	Fresh         bool   // boot to nothing selected: no restore, no state write, no sidecar
 }
 
 type EngineConfig struct {
@@ -47,9 +52,14 @@ type Engine struct {
 	cfg EngineConfig
 
 	bootSpec *BootSpec // consumed once by session.restore (actor-only)
-
-	inbox chan input
-	done  chan struct{}
+	// freshBoot marks a fresh (blank) window for its whole lifetime:
+	// every session.restore answers needsWorkspace and the engine never
+	// falls into the shared last-agent restore path. Set from BootSpec.Fresh
+	// and cleared only when the user actually picks a workspace
+	// (cmdWorkspaceSet). Actor-only.
+	freshBoot bool
+	inbox     chan input
+	done      chan struct{}
 
 	state *domainState
 	seq   uint64
@@ -168,10 +178,21 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		e.state.settings.EnsureBashWhitelist(strings.Split(extra, ",")...)
 	}
 	e.state.app = loadState(cfg.ConfigDir)
-	e.state.workspacePath = e.state.app.WorkspacePath
-	if slug := e.state.app.ws(e.state.workspacePath).LastAgent; slug != "" {
-		e.state.agentSlug = slug
-		e.state.agentName = e.state.app.ws(e.state.workspacePath).agent(slug).Name
+	if boot := cfg.Boot; boot != nil && boot.Fresh {
+		// Fresh window (issue #106): never inherit the shared last
+		// workspace/agent — the engine boots with an empty workspace/agent
+		// for its lifetime, until the user picks a workspace.
+		e.freshBoot = true
+		e.state.workspacePath = ""
+		e.state.agentSlug = ""
+		e.state.agentName = ""
+		e.state.app.WorkspacePath = ""
+	} else {
+		e.state.workspacePath = e.state.app.WorkspacePath
+		if slug := e.state.app.ws(e.state.workspacePath).LastAgent; slug != "" {
+			e.state.agentSlug = slug
+			e.state.agentName = e.state.app.ws(e.state.workspacePath).agent(slug).Name
+		}
 	}
 	return e, nil
 }

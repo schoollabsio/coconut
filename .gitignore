@@ -20,6 +20,9 @@ node_modules/
 # the persisted floor lives at repo-root coverage-baseline.json and IS tracked)
 /frontend/coverage/
 
+# CI artifact: vitest JSON report consumed by frontend/scripts/zero-test-guard.mjs
+/frontend/vitest-results.json
+
 # Stray lockfile from running npm at the repo root (no root package.json; the
 # frontend owns frontend/package-lock.json and frontend/bun.lock)
 /package-lock.json

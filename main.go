@@ -31,7 +31,12 @@ func main() {
 	app := NewApp(nil)
 
 	wailsApp := application.New(application.Options{
-		Name: "coconut",
+		// Display name for the menu bar (App menu title) and About panel
+		// (issue #109). The bundle/executable identity stays "coconut"
+		// (wails.json name, bin/coconut.app, CFBundleExecutable); the dock/
+		// Finder label comes from CFBundleDisplayName, stamped onto the
+		// packaged Info.plist by scripts/package.sh.
+		Name: "Coconut",
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(dist),
 		},
@@ -45,6 +50,11 @@ func main() {
 	// is the drag region (--wails-draggable).
 	win := wailsApp.Window.NewWithOptions(windowOptions("coconut", "main"))
 	app.attach(win, nil) // main window: restore the shared last agent
+
+	// Custom macOS menu bar (issue #110): File ▸ New Window ⌘N / New
+	// Session ⌘⇧N / Settings ⌘, / Close Window ⌘W, plus the built-in
+	// App/Edit/View/Window/Help roles. No-op on other platforms.
+	app.installApplicationMenu()
 
 	if err := wailsApp.Run(); err != nil {
 		log.Fatal("coconut: ", err)

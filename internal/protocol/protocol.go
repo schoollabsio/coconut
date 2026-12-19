@@ -84,13 +84,13 @@ const (
 	CmdSessionRestore   = "session.restore" // startup bootstrap: reopen last agent
 	CmdAgentOpen        = "agent.open"      // open an agent (+ optional session)
 	CmdAgentRename      = "agent.rename"
-	CmdAgentReset       = "agent.reset"      // new underlying pi session, same agent
-	CmdAgentList        = "agent.list"       // scan workspace agents + sessions
-	CmdAgentPromptGet   = "agent.prompt.get" // read an agent's custom system prompt
-	CmdAgentPromptSet   = "agent.prompt.set" // write (or clear) an agent's custom system prompt
-	CmdAgentThinkingSet   = "agent.thinking.set" // set the live thinking level (runtime, no restart)
-	CmdAgentThinkingGet   = "agent.thinking.get" // current level + the levels the model supports
-	CmdWorkspacePick    = "workspace.pick"   // opens native dir picker
+	CmdAgentReset       = "agent.reset"        // new underlying pi session, same agent
+	CmdAgentList        = "agent.list"         // scan workspace agents + sessions
+	CmdAgentPromptGet   = "agent.prompt.get"   // read an agent's custom system prompt
+	CmdAgentPromptSet   = "agent.prompt.set"   // write (or clear) an agent's custom system prompt
+	CmdAgentThinkingSet = "agent.thinking.set" // set the live thinking level (runtime, no restart)
+	CmdAgentThinkingGet = "agent.thinking.get" // current level + the levels the model supports
+	CmdWorkspacePick    = "workspace.pick"     // opens native dir picker
 	CmdWorkspaceSet     = "workspace.set"
 	CmdAgentStart       = "agent.start"
 	CmdAgentCancel      = "agent.cancel"
@@ -100,8 +100,7 @@ const (
 	CmdSettingsSave     = "settings.save"
 	CmdSettingsValidate = "settings.validate"
 	CmdWindowNew        = "window.new"      // open an agent in a NEW window
-	CmdAppVersion       = "app.version"     // stamped binary version (manager-level; no engine)
-	CmdDiagnostics      = "diagnostics.log" // TEMP: frontend reports UI lifecycle for flicker debugging
+	CmdAppVersion       = "app.version" // stamped binary version (manager-level; no engine)
 
 	// Auth (provider credentials via the coconut-login helper).
 	CmdAuthStatus      = "auth.status"       // providers + credential status
@@ -138,7 +137,7 @@ const (
 	EvNotification           = "notification.created"
 	EvCompactionChanged      = "compaction.changed" // context-compaction lifecycle (CompactionPayload)
 	EvAgentThinkingCompleted = "agent.thinking.completed"
-	EvAgentPromptChanged     = "agent.prompt.changed" // custom system prompt saved/cleared
+	EvAgentPromptChanged     = "agent.prompt.changed"   // custom system prompt saved/cleared
 	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
 
 	// Auth login flow (all carry a loginId; the frontend renders the
@@ -236,16 +235,17 @@ type WorkspaceSetPayload struct {
 	Path string `json:"path"`
 }
 
-// WindowNewPayload opens a sibling window booted to the given agent in the
-// given workspace (same or different from the caller's). With Fresh: true,
-// the window opens blank — no workspace/agent restored (all other fields are
-// optional and ignored).
+// WindowNewPayload opens a sibling window. Two boot modes:
+//   - agent boot: Workspace + AgentSlug (AgentName/SessionFile optional)
+//     open the given agent in the given workspace;
+//   - fresh boot: Fresh=true opens a window with NOTHING selected (the
+//     choose-workspace empty state); all other fields are optional/ignored.
 type WindowNewPayload struct {
 	Workspace   string `json:"workspace"`
 	AgentSlug   string `json:"agentSlug"`
 	AgentName   string `json:"agentName,omitempty"`   // window title
 	SessionFile string `json:"sessionFile,omitempty"` // specific session (optional)
-	Fresh       bool   `json:"fresh,omitempty"`       // open a blank window (no workspace/agent)
+	Fresh       bool   `json:"fresh,omitempty"`       // blank window: no workspace/agent selected
 }
 
 // AppVersionPayload is the app.version response payload: the stamped
@@ -583,7 +583,7 @@ type NotificationPayload struct {
 // indicator rather than a corner toast. The summarization itself lives in the
 // sidecar; only the display signal is produced here.
 type CompactionPayload struct {
-	Phase   string `json:"phase"` // "compacting" | "compacted"
+	Phase   string `json:"phase"`             // "compacting" | "compacted"
 	Summary string `json:"summary,omitempty"` // summary of the compacted context (compacted only)
 }
 
