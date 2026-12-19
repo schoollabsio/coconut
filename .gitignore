@@ -1,6 +1,9 @@
 # Build
 bin/
 /frontend/dist
+# Release artifacts (scripts/release.sh: dist/coconut-<ver>.zip[.minisig]).
+# Ignored so build artifacts can't dirty the tree or be committed by accident.
+/dist/
 /coconut
 
 # Taskfile local build cache
