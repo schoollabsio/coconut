@@ -18,7 +18,9 @@ export function useProviderAuth(client: BackendClient) {
   const [model, setModel] = useState('')
   const [statusError, setStatusError] = useState<string | null>(null)
   const defaulted = useRef(false)
-  const modelsSeq = useRef(0)
+  // Per-provider sequence: a fetch is superseded only when a newer fetch for
+  // the same provider is issued.
+  const modelsSeq = useRef(new Map<string, number>())
 
   const fetchStatus = useCallback(() => {
     void client
@@ -47,15 +49,26 @@ export function useProviderAuth(client: BackendClient) {
 
   const fetchModels = useCallback(
     (pid: string) => {
-      const seq = ++modelsSeq.current
+      const seq = (modelsSeq.current.get(pid) ?? 0) + 1
+      modelsSeq.current.set(pid, seq)
+      // Capture the cache generation at issue time — a clearAuthModels() while
+      // this fetch is in flight invalidates the response, so a late success
+      // can never repopulate the cleared cache.
+      const generation = store.state.auth.modelsGeneration
       void client
         .command<{ models: AuthModel[] }>(Cmd.AuthModels, { provider: pid })
         .then((resp) => {
-          if (seq !== modelsSeq.current) return
-          store.setAuthModels(resp.ok && resp.payload ? resp.payload.models ?? [] : [], pid)
+          if (seq !== modelsSeq.current.get(pid)) return
+          if (generation !== store.state.auth.modelsGeneration) return
+          // Only cache a successful fetch. A failure leaves the entry absent
+          // (never `[]`), so the next read retries instead of showing a
+          // definitive "no models".
+          if (resp.ok && resp.payload) store.setAuthModels(resp.payload.models ?? [], pid)
         })
         .catch(() => {
-          if (seq === modelsSeq.current) store.setAuthModels([], pid)
+          if (seq !== modelsSeq.current.get(pid)) return
+          if (generation !== store.state.auth.modelsGeneration) return
+          // Leave the entry absent so the next open re-fetches.
         })
     },
     [client],

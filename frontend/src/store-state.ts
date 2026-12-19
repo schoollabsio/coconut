@@ -66,6 +66,10 @@ export interface AuthState {
    *  A provider absent from the map has not been fetched (or was cleared).
    *  An empty array means the fetch landed with no models. */
   modelsByProvider: Record<string, AuthModel[]>
+  /** Bumped every time the auth-models cache is cleared (settings.changed).
+   *  In-flight fetches capture this at issue time and drop their response if
+   *  it has moved — a late success must never repopulate a wiped cache. */
+  modelsGeneration: number
   /** Active login flow (at most one). */
   login: AuthLoginFlow | null
 }
@@ -163,6 +167,7 @@ export const initialState: UIState = {
   auth: {
     status: null,
     modelsByProvider: {},
+    modelsGeneration: 0,
     login: null,
   },
   notifications: [],

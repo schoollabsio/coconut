@@ -13,9 +13,10 @@ const NAV_ACTIONS: Record<string, 'up' | 'down' | 'home' | 'end'> = {
 /**
  * The open popover of the provider/model combobox: the search field plus the
  * grouped listbox. Owns the keyboard contract — type-to-filter (the parent
- * holds the query), ↑/↓/Home/End to move the highlight, Enter to pick,
- * Escape to close (focus returns to the button, handled by the parent).
- * Pure render + key translation; every piece of state arrives as props.
+ * holds the query), ↑/↓/Home/End to move the highlight, Enter to pick.
+ * Escape is handled once at the document level (the parent owns the close +
+ * focus-return path), not here, so the two never double-fire. Pure render +
+ * key translation; every piece of state arrives as props.
  */
 export function ComboboxPopover({
   query,
@@ -26,7 +27,6 @@ export function ComboboxPopover({
   activeIdx,
   onNavigate,
   onPick,
-  onClose,
   searchRef,
 }: {
   query: string
@@ -37,7 +37,6 @@ export function ComboboxPopover({
   activeIdx: number
   onNavigate: (idx: number) => void
   onPick: (providerId: string, modelId: string) => void
-  onClose: () => void
   searchRef: RefObject<HTMLInputElement | null>
 }) {
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -51,11 +50,6 @@ export function ComboboxPopover({
       e.preventDefault()
       const row = rows[activeIdx]
       if (row && row.kind === 'model' && row.model) onPick(row.providerId, row.model.id)
-      return
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      onClose()
     }
   }
 
@@ -134,6 +128,7 @@ function ComboboxList({
                     id={row.id}
                     role="option"
                     aria-selected={row.selected}
+                    tabIndex={-1}
                     onClick={() => onPick(g.provider.id, m.id)}
                     onMouseEnter={() => onHover(idx)}
                     className={`w-full flex items-baseline gap-2 px-3 py-1.5 text-left transition-colors ${

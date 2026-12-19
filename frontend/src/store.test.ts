@@ -475,6 +475,24 @@ describe('UIStore auth login flow', () => {
     expect(s.state.auth.modelsByProvider).toEqual({})
     expect(s.state.auth.login?.loginId).toBe('L1')
   })
+
+  it('clearAuthModels bumps the cache generation; setAuthStatus/setAuthModels preserve it', () => {
+    const s = new UIStore()
+    const before = s.state.auth.modelsGeneration
+    s.setAuthModels([{ id: 'm1', name: 'M1', provider: 'a' }], 'a')
+    expect(s.state.auth.modelsGeneration).toBe(before)
+    s.setAuthStatus({ providers: [], credentials: [] } as never)
+    expect(s.state.auth.modelsGeneration).toBe(before)
+
+    s.clearAuthModels()
+    expect(s.state.auth.modelsGeneration).toBe(before + 1)
+
+    // A fresh fetch after the wipe writes into the fresh (empty) map; the
+    // previous generation's response is dropped by the guards in the fetch
+    // hooks (useProviderModels / useProviderAuth), not by the store itself.
+    s.setAuthModels([{ id: 'm1', name: 'M1', provider: 'a' }], 'a')
+    expect(s.state.auth.modelsByProvider.a).toHaveLength(1)
+  })
 })
 
 describe('settings draft (Advanced pane)', () => {

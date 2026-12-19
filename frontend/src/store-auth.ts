@@ -21,7 +21,14 @@ export interface AuthCtx {
 export function setAuthStatus(ctx: AuthCtx, status: AuthStatusResult | null): void {
   const a = ctx.state.auth
   const login = a.login && a.login.result === null ? a.login : null
-  ctx.set({ auth: { status, modelsByProvider: a.modelsByProvider, login } })
+  ctx.set({
+    auth: {
+      ...a,
+      status,
+      modelsByProvider: a.modelsByProvider,
+      login,
+    },
+  })
 }
 
 /** Cache one provider's auth.models result (per-provider map: the composer
@@ -33,9 +40,17 @@ export function setAuthModels(ctx: AuthCtx, models: AuthModel[], provider: strin
 }
 
 /** Drop every cached auth.models result so the next read refetches it —
- *  called when settings change, since models.json may have been rewritten. */
+ *  called when settings change, since models.json may have been rewritten.
+ *  Also bumps the generation so in-flight fetches issued before the wipe
+ *  drop their late response instead of repopulating the cleared cache. */
 export function clearAuthModels(ctx: AuthCtx): void {
-  ctx.set({ auth: { ...ctx.state.auth, modelsByProvider: {} } })
+  ctx.set({
+    auth: {
+      ...ctx.state.auth,
+      modelsByProvider: {},
+      modelsGeneration: ctx.state.auth.modelsGeneration + 1,
+    },
+  })
 }
 
 /** Begin tracking a login flow (from the auth.login response). */
