@@ -12,9 +12,7 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
   const s = snap.state
   // Keep the focused approval while it is still pending; otherwise focus the
   // first pending one so the panel shows something actionable.
-  const focusedApprovalId = s.pendingApprovals.some((a) => a.id === prev.focusedApprovalId)
-    ? prev.focusedApprovalId
-    : (s.pendingApprovals[0]?.id ?? null)
+  const focusedApprovalId = reconcileApprovalFocus(s.pendingApprovals, prev.focusedApprovalId)
   return {
     connected: true,
     needsWorkspace: !(s.workspace?.path),
@@ -39,6 +37,12 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     settingsYaml: s.settingsYaml,
     thinkingLevel: s.thinkingLevel ?? '',
   }
+}
+
+/** Keep the focused pending approval, or focus the first pending one. */
+function reconcileApprovalFocus(approvals: UIState['pendingApprovals'], prevId: string | null): string | null {
+  if (approvals.some((a) => a.id === prevId)) return prevId
+  return approvals[0]?.id ?? null
 }
 
 /** An approval focus wins; otherwise the tool-call focus survives only while

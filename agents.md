@@ -214,7 +214,7 @@ On every commit the hook acts only on the staged files:
   and lets the commit proceed. It blocks the commit only if `gofmt` hits a
   syntax error it cannot format.
 - **Frontend** — when any staged `frontend/src/*.ts`/`.tsx` file is present, it
-  runs `eslint src --ext .ts,.tsx --fix` (the same scope as `npm run lint`),
+  runs `eslint src --fix` (the same scope as `npm run lint`),
   re-stages any auto-fixed files, and lets the commit proceed. It blocks the
   commit only when eslint reports an error that `--fix` cannot resolve.
 
@@ -669,7 +669,7 @@ this — don't "simplify" it back.
   send to `inbox` are safe from any goroutine.
 - **TypeScript/React**: Tailwind for styling. Components use `useUIState`
   selectors — never subscribe to raw backend events as state sources.
-- **File size and complexity** (`frontend/.eslintrc.json`): frontend files cap at
+- **File size and complexity** (`frontend/eslint.config.js`, the ESLint 10 flat config): frontend files cap at
   200 significant lines, functions at cyclomatic complexity 10. When a file hits
   the cap, split it along a real seam — a state hook, an orchestrator plus
   pieces, or a pure helper module — instead of adding an exemption; the store,

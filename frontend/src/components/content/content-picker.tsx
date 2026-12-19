@@ -27,7 +27,6 @@ export function ContentPicker({
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setFilter('')
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActive(0)
       inputRef.current?.focus()
     }

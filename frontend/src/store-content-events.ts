@@ -12,10 +12,7 @@ export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
     const doc = (payload as ContentDoc | null) ?? null
     // Fresh agent output shows itself (the modal is the document surface now,
     // not the approval surface): pin on arrival, drop on null.
-    let contentPinned = ctx.state.contentPinned
-    if (doc == null) contentPinned = false
-    else contentPinned = true
-    ctx.set({ content: doc, focusedToolCallId: null, contentPinned })
+    ctx.set({ content: doc, focusedToolCallId: null, contentPinned: doc != null })
   },
 
   [Ev.ContentLibraryChanged]: (ctx, payload) => {

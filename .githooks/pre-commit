@@ -79,7 +79,7 @@ if [ "$has_frontend" -eq 1 ] && [ -d "$frontend_dir" ]; then
   fi
 
   if [ "${#eslint_cmd[@]}" -gt 0 ]; then
-    if ! "${eslint_cmd[@]}" src --ext .ts,.tsx --fix; then
+    if ! "${eslint_cmd[@]}" src --fix; then
       echo "pre-commit: eslint reported errors that --fix could not resolve in frontend/src." >&2
       echo "         Fix them before committing; the commit is blocked." >&2
       exit 1

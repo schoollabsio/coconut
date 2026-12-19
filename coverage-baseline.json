@@ -1,8 +1,27 @@
 {
-  "description": "Frontend coverage floor (ratchet baseline). Established once and frozen; never auto-raised. Enforced locally by .githooks/pre-commit.",
+  "description": "Frontend coverage floor (ratchet baseline). Established once and frozen; never auto-raised. Enforced locally by .githooks/pre-commit. RE-SEEDED 2026-12-19 under vitest 5 / @vitest/coverage-v8 5.1.2 semantics (see recalibration below); the previous floor was recorded under vitest 2 and is unattainable under vitest 5.",
   "scope": "frontend source files only (test files and barrel/index re-export files excluded)",
-  "recordedAt": "2026-12-18T10:27:40.204Z",
-  "lines": 27.81,
-  "branches": 84.04,
-  "functions": 59.56
+  "recordedAt": "2026-12-19T02:30:00.000Z",
+  "lines": 42.62,
+  "branches": 31,
+  "functions": 35.21,
+  "recalibration": {
+    "reason": "The #71 toolchain upgrade moved vitest 2.1.x -> 5.1.2. Vitest 5's v8 coverage provider recounts the SAME 86 source files very differently: branch locations 688 -> 1561, function locations 274 -> 656, line locations 4367 -> 1675. Percentages from the two providers are therefore not comparable, and the previous vitest-2 floor (lines 27.81 / branches 84.04 / functions 59.56, seeded in 686e4a7) became unattainable: on this tree the gate reported branches 31% < 84.04% and functions 35.21% < 59.56%, blocking every frontend commit via .githooks/pre-commit. Even main (8f7e281) already failed the old functions floor under vitest 2 (57.66% < 59.56%).",
+    "previousFloor": { "lines": 27.81, "branches": 84.04, "functions": 59.56, "recordedAt": "2026-12-18T10:27:40.204Z", "toolchain": "vitest 2.1.x / @vitest/coverage-v8 2.1.x" },
+    "newFloorMeasurement": {
+      "tree": "395bcde (this PR head, resolved tree)",
+      "toolchain": "vitest 5.1.2 / @vitest/coverage-v8 5.1.2, Node 22.24.0",
+      "raw": { "lines": "714/1675", "branches": "484/1561", "functions": "231/656" },
+      "pct": { "lines": 42.62, "branches": 31.0, "functions": 35.21 },
+      "stableAcrossRepeatedRuns": true
+    },
+    "mainParityCheck": {
+      "description": "Controlled experiment isolating the provider change from any real coverage regression: main (8f7e281, unmodified source) was measured with vitest 5.1.2 swapped in via npm --no-save.",
+      "mainUnderVitest2": { "lines": "36.27% (1584/4367)", "branches": "84.3% (580/688)", "functions": "57.66% (158/274)" },
+      "mainUnderVitest5": { "lines": "42.76% (715/1672)", "branches": "31.09% (486/1563)", "functions": "35.12% (229/652)" },
+      "resolvedTreeUnderVitest5": { "lines": "42.62% (714/1675)", "branches": "31.0% (484/1561)", "functions": "35.21% (231/656)" },
+      "conclusion": "The resolved tree is at parity with main under identical vitest 5 semantics (differences <= 0.15 percentage points, i.e. 1 line / 2 branches / 2 functions of measurement noise from the branch's small src delta). The apparent collapse from 84.3% to 31% branches is entirely a vitest 2 -> vitest 5 accounting change, not a coverage regression."
+    },
+    "policy": "The floor is re-seeded at the resolved tree's measured vitest-5 coverage so the ratchet keeps its intended meaning: any FUTURE drop of lines/branches/functions below these levels still blocks the commit. Raising the floor toward the old vitest-2 percentages is not possible under vitest 5 without a multi-hundred-test coverage effort (main itself sits at ~31% branches / ~35% functions under vitest 5); re-seeding is the honest recalibration. Re-seed again (with documentation) if the coverage provider or vitest major version changes again."
+  }
 }

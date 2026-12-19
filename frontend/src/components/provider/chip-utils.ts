@@ -8,6 +8,7 @@ import {
   Cmd,
   type AuthModel,
   type AuthStatusResult,
+  type CommandResponse,
   type SettingsValidateResult,
 } from '../../protocol'
 import { modelDisplayName, resolveModelId } from '../../model-ref'
@@ -71,7 +72,12 @@ export async function saveSelection(client: BackendClient, provider: string, mod
   const next = withProviderModel(cur.payload.yaml, provider, model)
   const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: next })
   if (!resp.ok) {
-    const problems = resp.payload?.problems?.map((p) => p.message).join(' · ')
-    store.pushNotification('error', problems || resp.error?.message || 'settings save failed')
+    store.pushNotification('error', saveFailureMessage(resp))
   }
+}
+
+/** The validator's problems joined, else the raw error, else a generic line. */
+function saveFailureMessage(resp: CommandResponse<SettingsValidateResult>): string {
+  const problems = resp.payload?.problems?.map((p) => p.message).join(' · ')
+  return problems || resp.error?.message || 'settings save failed'
 }

@@ -5,6 +5,11 @@ import { store, useUIState } from '../store'
 
 const VALIDATE_DEBOUNCE_MS = 350
 
+/** Saving is blocked while invalid, busy, or with nothing new to save. */
+function saveBlocked(hasErrors: boolean, validating: boolean, saving: boolean, draft: string | null, dirty: boolean): boolean {
+  return hasErrors || validating || saving || draft == null || !dirty
+}
+
 /** Derive the editor's text + dirty flag from the store draft and the YAML
  *  persisted on disk (the reset point for "discard"). */
 function draftOutcome(draft: string | null, savedYaml: string | null): { text: string; dirty: boolean } {
@@ -92,7 +97,7 @@ export function AdvancedPanel({ client }: { client: BackendClient }) {
   const close = () => store.setSettingsOpen(false)
 
   const save = async () => {
-    if (hasErrors || validating || saving || draft == null || !dirty) return
+    if (saveBlocked(hasErrors, validating, saving, draft, dirty)) return
     setSaving(true)
     setSaveError(null)
     try {

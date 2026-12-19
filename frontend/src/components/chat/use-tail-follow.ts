@@ -24,7 +24,7 @@ import { afterPin, afterScroll, atTail, maxScrollTop } from './tail-follow'
  *  detach trigger): absorbs a small scroll-up and browser scrollTop rounding. */
 const DEFAULT_SLACK_PX = 24
 
-/** A ref to a live element; structural so `RefObject<HTMLDivElement>` fits. */
+/** A ref to a live element; structural so `RefObject<HTMLDivElement | null>` fits. */
 type ElementRef = RefObject<HTMLElement | null>
 
 export interface TailFollowOptions {

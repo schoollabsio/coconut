@@ -25,9 +25,9 @@ type RowContext = {
 interface ChatListProps extends RowContext {
   railRows: RenderRow[]
   railPaths: RailPath[]
-  scrollRef: React.RefObject<HTMLDivElement>
-  contentRef: React.RefObject<HTMLDivElement>
-  bodyRef: React.RefObject<HTMLDivElement>
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  contentRef: React.RefObject<HTMLDivElement | null>
+  bodyRef: React.RefObject<HTMLDivElement | null>
   onScroll: (event: React.UIEvent<HTMLDivElement>) => void
 }
 

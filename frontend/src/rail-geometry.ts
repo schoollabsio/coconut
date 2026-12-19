@@ -94,7 +94,7 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
 }
 
 /** The last drawn position in a branch, falling back to a thinking header. */
-function branchStart(walk: Walk, branch: Branch): RailMeasure | null {
+function branchOrigin(walk: Walk, branch: Branch): RailMeasure | null {
   if (!branch.lastChildKey) return walk.get(branch.headerKey)
   return walk.get(branch.lastChildKey)
     ?? (branch.isThinking ? walk.get(branch.headerKey) : null)
@@ -124,7 +124,7 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
     // this row, and once the paragraph markers are measured the walk reconnects
     // header -> paragraphs -> this row with the usual elbows.
     if (branch.lastChildKey) {
-      const from = branchStart(walk, branch)
+      const from = branchOrigin(walk, branch)
       if (from) walk.curves.push(elbowPath(from, pos))
     }
     walk.openBranch = null
@@ -167,7 +167,7 @@ function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
     return
   }
   if (!branch || branch.headerKey !== row.parentKey) return
-  const from = branchStart(walk, branch)
+  const from = branchOrigin(walk, branch)
   if (from) pushChildPath(walk, branch, from, pos)
   // Advance even when the bullet above was unmeasured, so the next child does
   // not keep retrying the same missing anchor.

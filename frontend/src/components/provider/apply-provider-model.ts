@@ -1,5 +1,5 @@
 import { BackendClient } from '../../backend'
-import { Cmd, type SettingsValidateResult } from '../../protocol'
+import { Cmd, type CommandResponse, type SettingsValidateResult } from '../../protocol'
 import { withProviderModel } from '../../yaml-patch'
 import { store } from '../../store'
 
@@ -38,6 +38,10 @@ export async function saveProviderModel(
     yaml: withProviderModel(base, provider, model || null),
   })
   if (resp.ok) return null
-  // A rejected save shows the validator's problems joined, else the raw error.
+  return saveFailureMessage(resp)
+}
+
+/** A rejected save shows the validator's problems joined, else the raw error. */
+function saveFailureMessage(resp: CommandResponse<SettingsValidateResult>): string {
   return resp.payload?.problems?.map((p) => p.message).join(' · ') || resp.error?.message || 'save failed'
 }

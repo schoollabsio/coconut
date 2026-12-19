@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type AuthLoginStartPayload } from '../../protocol'
+import { Cmd, type AuthLoginStartPayload, type AuthStatusResult } from '../../protocol'
 import { store, useUIState, type AuthLoginFlow } from '../../store'
 import { ApplyFooter } from './apply-footer'
 import { readyToApply, saveProviderModel } from './apply-provider-model'
@@ -25,8 +25,7 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
   const [applyError, setApplyError] = useState<string | null>(null)
   const [loginError, setLoginError] = useState<string | null>(null)
 
-  const providers = auth.status?.providers ?? []
-  const activeId = auth.status?.activeProvider
+  const { providers, activeId } = statusSlice(auth.status)
   const selected = providers.find((p) => p.id === provider)
   // The flow belonging to the selected provider. A settled flow still counts as
   // present — its banner offers retry/refresh, and while it is on screen the
@@ -118,6 +117,11 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
       <ApplyFooter disabled={!applyEnabled} busy={applyBusy} error={applyError} onApply={() => void apply()} />
     </div>
   )
+}
+
+/** Providers + active id out of the auth.status result (empty until it lands). */
+function statusSlice(status: AuthStatusResult | null): { providers: AuthStatusResult['providers']; activeId: string | undefined } {
+  return { providers: status?.providers ?? [], activeId: status?.activeProvider }
 }
 
 /** The login flow on screen for the selected provider, if it is that provider's. */
