@@ -51,7 +51,7 @@ func TestAuthStatusRealHelper(t *testing.T) {
 	cmd := protocol.Command{Type: "command", ID: "1", Name: protocol.CmdAuthStatus}
 	b, _ := json.Marshal(cmd)
 	var resp protocol.CommandResponse
-	if err := json.Unmarshal(e.HandleCommand(b), &resp); err != nil {
+	if err := json.Unmarshal(e.HandleCommand(context.Background(), b), &resp); err != nil {
 		t.Fatalf("response parse: %v", err)
 	}
 	if resp.Error != nil {
@@ -112,7 +112,7 @@ func TestAuthModelsRealHelper(t *testing.T) {
 	}
 	b, _ := json.Marshal(cmd)
 	var resp protocol.CommandResponse
-	if err := json.Unmarshal(e.HandleCommand(b), &resp); err != nil {
+	if err := json.Unmarshal(e.HandleCommand(context.Background(), b), &resp); err != nil {
 		t.Fatalf("response parse: %v", err)
 	}
 	if resp.Error != nil {
@@ -179,7 +179,7 @@ func TestAuthLoginFlowRealHelper(t *testing.T) {
 	}
 	b, _ := json.Marshal(cmd)
 	var resp protocol.CommandResponse
-	if err := json.Unmarshal(e.HandleCommand(b), &resp); err != nil {
+	if err := json.Unmarshal(e.HandleCommand(context.Background(), b), &resp); err != nil {
 		t.Fatalf("response parse: %v", err)
 	}
 	if resp.Error != nil {
@@ -229,7 +229,7 @@ cancelled:
 	}
 	cb, _ := json.Marshal(c)
 	var cres protocol.CommandResponse
-	if err := json.Unmarshal(e.HandleCommand(cb), &cres); err != nil {
+	if err := json.Unmarshal(e.HandleCommand(context.Background(), cb), &cres); err != nil {
 		t.Fatalf("cancel response parse: %v", err)
 	}
 	if cres.Error != nil {

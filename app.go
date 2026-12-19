@@ -63,6 +63,19 @@ func (a *App) attach(w application.Window, boot *core.BootSpec) {
 		PickDir:       a.pickDirFor(w),
 		Emit:          a.emitTo(w),
 		Boot:          boot,
+		// Update feature (issue #102): the stamped version feeds the
+		// check/compare; Quit drives the post-install relaunch cycle;
+		// UpdatePublicKey is #101's embedded constant — this reference
+		// is the honest landing gate on #101 (publickey.go is NOT
+		// created here, so package main does not build until #101
+		// lands; internal/* build and test clean without it).
+		CurrentVersion: version,
+		Quit: func() {
+			if a.wails != nil {
+				a.wails.Quit()
+			}
+		},
+		UpdatePublicKey: update.PublicKey,
 	})
 	if err != nil {
 		log.Printf("coconut: engine init failed: %v", err)
@@ -126,9 +139,10 @@ func notReady(commandID string) string {
 }
 
 // Command routes a serialized command envelope: manager-level commands
-// (window.new, app.version, update.*) are handled here; everything else
-// goes to the calling window's engine. Domain errors are reported
-// in-envelope; the Go error return is never used for domain failures.
+// (window.new, app.version) are handled here; everything else — including
+// update.* (issue #102, engine-intercepted off-actor) — goes to the
+// calling window's engine. Domain errors are reported in-envelope; the Go
+// error return is never used for domain failures.
 func (a *App) Command(ctx context.Context, reqJSON string) string {
 	var head struct {
 		ID   string `json:"id"`
@@ -139,22 +153,6 @@ func (a *App) Command(ctx context.Context, reqJSON string) string {
 	// it never reaches the engine); it needs no calling window.
 	if headOK && head.Name == protocol.CmdAppVersion {
 		return a.handleAppVersion(head.ID)
-	}
-	// update.* is manager-level too (issue #102): handled here BEFORE the
-	// window lookup, mirroring handleAppVersion. The update is app-wide —
-	// one cache file, one swap, one relaunch — so it never reaches a
-	// window's engine or seq space. Dependencies (stamped version,
-	// ConfigDir, os.Executable target resolution, browser, quit) are
-	// injected into internal/update here.
-	if headOK {
-		switch head.Name {
-		case protocol.CmdUpdateCheck:
-			return a.handleUpdateCheck(ctx, head.ID, reqJSON)
-		case protocol.CmdUpdateInstall:
-			return a.handleUpdateInstall(head.ID, reqJSON)
-		case protocol.CmdUpdateOpenRelease:
-			return a.handleUpdateOpenRelease(head.ID, reqJSON)
-		}
 	}
 	w, ok := windowFromCtx(ctx)
 	if !ok {
@@ -167,7 +165,7 @@ func (a *App) Command(ctx context.Context, reqJSON string) string {
 	if entry == nil {
 		return notReady(head.ID)
 	}
-	return string(entry.engine.HandleCommand([]byte(reqJSON)))
+	return string(entry.engine.HandleCommand(ctx, []byte(reqJSON)))
 }
 
 // RequestSnapshot returns the calling window's engine snapshot envelope,
@@ -202,197 +200,6 @@ func (a *App) RequestSnapshot(ctx context.Context) string {
 func (a *App) handleAppVersion(commandID string) string {
 	b, _ := json.Marshal(protocol.OKResponse(commandID, protocol.AppVersionPayload{Version: version}))
 	return string(b)
-}
-
-// ---------------------------------------------------------------------------
-// update.* (issue #102 — manager-level, before the window lookup)
-// ---------------------------------------------------------------------------
-
-// parseUpdateEnvelope decodes the command head + optional payload of an
-// update.* command. A malformed envelope is a not-ready-style error —
-// domain failures never travel as Go errors.
-func parseUpdateEnvelope(reqJSON string) (commandID string, payload json.RawMessage, errEnv string) {
-	var env struct {
-		ID string          `json:"id"`
-		P  json.RawMessage `json:"payload"`
-	}
-	if err := json.Unmarshal([]byte(reqJSON), &env); err != nil {
-		return "", nil, notReady("")
-	}
-	return env.ID, env.P, ""
-}
-
-// updateErrEnvelope maps an internal/update failure to its in-envelope
-// error response (OKResponse/ErrResponse idiom; never a Go error).
-func updateErrEnvelope(commandID string, err error) string {
-	b, _ := json.Marshal(protocol.ErrResponse(commandID, update.ErrorCode(err), err.Error()))
-	return string(b)
-}
-
-// handleUpdateCheck (command update.check) runs one update check with
-// the dependencies injected from the facade. A strictly-newer result
-// also emits the manager-level update.available event (seq 0) to ALL
-// open windows; cache-served and failed checks emit nothing.
-func (a *App) handleUpdateCheck(ctx context.Context, commandID, reqJSON string) string {
-	id, payload, errEnv := parseUpdateEnvelope(reqJSON)
-	if errEnv != "" {
-		return errEnv
-	}
-	var req protocol.UpdateCheckRequest
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &req); err != nil {
-			return notReady(id)
-		}
-	}
-	dir, err := core.ConfigDir()
-	if err != nil {
-		return updateErrEnvelope(id, err)
-	}
-	result, uerr := update.Check(ctx, update.CheckConfig{
-		CurrentVersion: version,
-		ConfigDir:      dir,
-		Force:          req.Force,
-		APIURL:         updateAPIURLOverride(),
-	})
-	if uerr != nil {
-		return updateErrEnvelope(id, uerr)
-	}
-	resp, _ := json.Marshal(protocol.OKResponse(id, result))
-	if result.Available {
-		// available implies latest > current; the event payload is the
-		// same struct → byte-identical to the response payload.
-		a.emitUpdateAvailable(result)
-	}
-	return string(resp)
-}
-
-// handleUpdateInstall (command update.install) downloads, verifies and
-// stages the latest signed release, then spawns the detached helper.
-// On success the app quits shortly after the response is delivered.
-// Any failure responds in-envelope and best-effort opens the release
-// page (D9: a user-initiated install never dead-ends).
-func (a *App) handleUpdateInstall(commandID, reqJSON string) string {
-	id, _, errEnv := parseUpdateEnvelope(reqJSON)
-	if errEnv != "" {
-		return errEnv
-	}
-	dir, err := core.ConfigDir()
-	if err != nil {
-		return updateErrEnvelope(id, err)
-	}
-	result, uerr := update.Install(context.Background(), update.InstallConfig{
-		CurrentVersion: version,
-		ConfigDir:      dir,
-		Executable:     selfPath(),
-		APIURL:         updateAPIURLOverride(),
-		// PublicKey is #101's artifact (internal/update/publickey.go):
-		// this reference is the honest landing gate on #101.
-		PublicKey: update.PublicKey,
-	})
-	if uerr != nil {
-		a.autoOpenReleasePage(dir)
-		return updateErrEnvelope(id, uerr)
-	}
-	resp, _ := json.Marshal(protocol.OKResponse(id, result))
-	// Quit AFTER the response is serialized; the short delay keeps the
-	// quit from racing the response delivery back to the frontend.
-	go func() {
-		time.Sleep(250 * time.Millisecond)
-		if a.wails != nil {
-			a.wails.Quit()
-		}
-	}()
-	return string(resp)
-}
-
-// handleUpdateOpenRelease (command update.open_release) is the universal
-// fallback (D9): explicit URL → cached release URL → hard-coded
-// releases page, opened in the default browser.
-func (a *App) handleUpdateOpenRelease(commandID, reqJSON string) string {
-	id, payload, errEnv := parseUpdateEnvelope(reqJSON)
-	if errEnv != "" {
-		return errEnv
-	}
-	var req protocol.UpdateOpenReleaseRequest
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &req); err != nil {
-			return notReady(id)
-		}
-	}
-	dir, err := core.ConfigDir()
-	if err != nil {
-		return updateErrEnvelope(id, err)
-	}
-	url, oerr := update.OpenReleasePage(dir, req.URL, a.openBrowserURL)
-	if oerr != nil {
-		return updateErrEnvelope(id, oerr)
-	}
-	b, _ := json.Marshal(protocol.OKResponse(id, map[string]any{"url": url}))
-	return string(b)
-}
-
-// updateAPIURLOverride redirects the releases/latest endpoint for tests
-// (mirroring COCONUT_CONFIG_DIR's dev/test override); empty in
-// production → the internal/update default.
-func updateAPIURLOverride() string {
-	return os.Getenv("COCONUT_UPDATE_API_URL")
-}
-
-// openBrowserURL is the browser hook injected into the update package
-// (nil wails — e.g. tests — reports an in-envelope failure).
-func (a *App) openBrowserURL(url string) error {
-	if a.wails == nil {
-		return fmt.Errorf("wails app not bound")
-	}
-	return a.wails.Browser.OpenURL(url)
-}
-
-// autoOpenReleasePage is the best-effort, detached fallback opener used
-// when a user-initiated install fails: it never blocks or fails the
-// erroring command path.
-func (a *App) autoOpenReleasePage(configDir string) {
-	if a.wails == nil {
-		return
-	}
-	go func() {
-		_, _ = update.OpenReleasePage(configDir, "", a.openBrowserURL)
-	}()
-}
-
-// emitUpdateAvailable broadcasts the manager-level update.available
-// backend event (seq 0, outside any engine's seq pipeline) to ALL open
-// windows. The frontend applies it by name; the payload is the very
-// UpdateCheckResult marshaled in the check response.
-func (a *App) emitUpdateAvailable(result protocol.UpdateCheckResult) {
-	b, err := json.Marshal(protocol.Event{
-		Type:      "event",
-		Seq:       0,
-		Name:      protocol.EvUpdateAvailable,
-		Payload:   result,
-		Timestamp: time.Now().UnixMilli(),
-	})
-	if err != nil {
-		log.Printf("coconut: marshal update.available: %v", err)
-		return
-	}
-	// Round-trip through a plain JSON value so the event payload is a
-	// native object on the frontend (same as emitTo).
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		log.Printf("coconut: unmarshal update.available: %v", err)
-		return
-	}
-	a.mu.Lock()
-	entries := make([]*windowEntry, 0, len(a.entries))
-	for _, e := range a.entries {
-		entries = append(entries, e)
-	}
-	a.mu.Unlock()
-	for _, e := range entries {
-		if e.window != nil {
-			e.window.EmitEvent("backend", v)
-		}
-	}
 }
 
 // handleWindowNew (command window.new) opens a sibling window booted to

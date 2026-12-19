@@ -9,24 +9,27 @@
 //     package never imports wails, internal/core, or package main. All
 //     dependencies (stamped main.version, core.ConfigDir, the
 //     os.Executable target resolution, the browser-open hook, the quit
-//     hook) are injected by the App facade in app.go.
+//     hook) are injected by the engine wiring (internal/core, wired by
+//     app.go at attach time).
 //   - This package never emits events and never touches the engine.
-//     The update.available event (manager-level, seq 0) is emitted by
-//     App.Command; failures here are values, not panics or logged
-//     noise.
+//     The update.available event (engine-emitted, real per-window seq)
+//     is emitted by the engine's update.check intercept (issue #102's
+//     pinned engine wiring); failures here are values, not panics or
+//     logged noise.
 //   - Failures leave the target .app untouched and emit nothing: the
 //     target is only written by the detached helper, which is spawned
 //     as the very last step.
 //
 // The production minisign public key lives in publickey.go, which is
 // #101's artifact (NOT created here). The key is injected via
-// InstallConfig.PublicKey; app.go passes the embedded constant once
-// #101 lands.
+// InstallConfig.PublicKey (EngineConfig.UpdatePublicKey); app.go passes
+// the embedded constant once #101 lands. Empty fails closed.
 package update
 
 import (
 	"archive/zip"
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +39,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -54,10 +58,6 @@ const (
 	// releases/latest excludes prereleases by definition.
 	DefaultLatestReleaseAPI = "https://api.github.com/repos/schoollabsio/coconut/releases/latest"
 
-	// DefaultReleasesPage is the hard-coded human release page — the
-	// universal fallback (D9) when no release URL is known.
-	DefaultReleasesPage = "https://github.com/schoollabsio/coconut/releases/latest"
-
 	// CacheFileName lives in the shared config dir; sibling windows and
 	// the check/install flows all share this one file.
 	CacheFileName = "update-cache.json"
@@ -65,11 +65,12 @@ const (
 	// CacheTTL is the wall-clock freshness window for a cached verdict.
 	CacheTTL = 24 * time.Hour
 
-	// CheckTimeout bounds the releases/latest fetch.
-	CheckTimeout = 15 * time.Second
+	// CheckTimeout bounds the releases/latest fetch (pinned: ≤ 10 s).
+	CheckTimeout = 10 * time.Second
 
-	// DownloadTimeout bounds the zip + signature downloads.
-	DownloadTimeout = 120 * time.Second
+	// DownloadTimeout bounds the zip + signature downloads (pinned:
+	// artifact fetch ≤ 10 min — a full app bundle can be large).
+	DownloadTimeout = 10 * time.Minute
 
 	// BundleName is the .app expected at the release zip root, and the
 	// binary inside it.
@@ -81,23 +82,24 @@ const (
 
 // Stable failure codes (in-envelope Error values; pinned per stage).
 const (
-	CodeCheckFailed      = "check_failed"      // network/parse/no assets/unparseable latest
-	CodeDownloadFailed   = "download_failed"   // release fetch or artifact download
-	CodeVerifyFailed     = "verify_failed"     // minisign signature verify
-	CodeExtractionFailed = "extraction_failed" // zip-slip / missing or invalid bundle
-	CodeNotPackaged      = "not_packaged"      // no *.app ancestor of os.Executable (dev run)
-	CodeUnsupportedBuild = "unsupported_build" // .dev.app target (dev-run bundle)
-	CodeNotWritable      = "not_writable"      // writability pre-check of the target's parent
-	CodeSpawnFailed      = "spawn_failed"      // detached helper spawn
-	CodeInvalidURL       = "invalid_url"       // release URL not http(s)
-	CodeOpenFailed       = "open_failed"       // browser open failed
+	CodeCheckFailed        = "check_failed"        // network/parse/no assets/unparseable latest
+	CodeDownloadFailed     = "download_failed"     // release fetch or artifact download
+	CodeVerificationFailed = "verification_failed" // minisign signature verify
+	CodeExtractionFailed   = "extraction_failed"   // zip-slip / missing or invalid bundle
+	CodeUnsupportedBuild   = "unsupported_build"   // no .app ancestor OR a .dev.app target
+	CodeNotWritable        = "not_writable"        // writability pre-check of the target's parent
+	CodeSpawnFailed        = "spawn_failed"        // detached helper spawn (NOT in the pinned
+	// table — the table has no spawn-stage code; kept as an extension,
+	// flagged for the manager on PR #139 rather than silently re-pinned)
+	CodeInvalidURL = "invalid_url" // release URL not http(s) / missing-corrupt cache
+	CodeOpenFailed = "open_failed" // browser open failed
 )
 
 // ErrNotRelease is the in-result error value for a dev/unparseable
 // stamped version: a dev build never claims an update.
 const ErrNotRelease = "not a release"
 
-// Error is a typed, in-envelope failure. The App facade maps it to an
+// Error is a typed, in-envelope failure. The engine routing maps it to an
 // ErrResponse via ErrorCode; the Go error return of the Install path
 // carries one of these on every failure stage.
 type Error struct {
@@ -192,13 +194,14 @@ func (e *cacheEntry) cacheFresh(now time.Time, currentVersion string) bool {
 }
 
 // saveCache writes atomically (tmp + rename, PID-suffixed tmp like
-// core.saveState) with an explicit 0o644 mode.
+// core.saveState) with an explicit 0o600 mode (pinned: same pattern as
+// saveState).
 func saveCache(configDir string, e cacheEntry) error {
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		return err
 	}
 	tmp := filepath.Join(configDir, fmt.Sprintf(".%s.%d.tmp", CacheFileName, os.Getpid()))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -213,7 +216,7 @@ func saveCache(configDir string, e cacheEntry) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := f.Chmod(0o644); err != nil { // explicit, umask-proof
+	if err := f.Chmod(0o600); err != nil { // explicit, umask-proof
 		f.Close()
 		os.Remove(tmp)
 		return err
@@ -229,7 +232,7 @@ func saveCache(configDir string, e cacheEntry) error {
 // Check
 // ---------------------------------------------------------------------------
 
-// CheckConfig carries everything the App facade injects for a check.
+// CheckConfig carries everything the engine wiring injects for a check.
 type CheckConfig struct {
 	// CurrentVersion is the stamped main.version ("dev" → not a release).
 	CurrentVersion string
@@ -286,42 +289,61 @@ var (
 	sigNameRe = regexp.MustCompile(`.*\.(minisig2|minisig)$`)
 )
 
-// Check runs one update check: cache-first (unless Force), then an
-// unauthenticated releases/latest fetch, strict semver compare, and a
-// cache write on success only.
+// CheckOutcome is what CheckWithMeta returns: the result plus the
+// cache-served-ness the routing needs (pinned: "a cache-served check
+// emits no event" — only a FRESH strictly-newer verdict may emit).
+type CheckOutcome struct {
+	Result          protocol.UpdateCheckResult
+	ServedFromCache bool
+}
+
+// Check runs one update check with the pinned signature and returns
+// just the result. Use CheckWithMeta when the caller needs to know
+// whether the verdict was served from cache.
+func Check(ctx context.Context, cfg CheckConfig) (protocol.UpdateCheckResult, error) {
+	out, err := CheckWithMeta(ctx, cfg)
+	return out.Result, err
+}
+
+// CheckWithMeta runs one update check: cache-first (unless Force), then
+// an unauthenticated releases/latest fetch, strict semver compare, and
+// a cache write on success only. ServedFromCache reports whether the
+// verdict came from a fresh, version-matched cache file (zero network);
+// the engine suppresses the update.available event in that case.
 //
 // All failures are silent and in-band: available: false + Error code,
 // the previous cache is retained, nothing is written, and no event is
-// emitted (eventing is the App facade's job). The Go error return is
+// emitted (eventing is the engine's job). The Go error return is
 // reserved for programmer errors and is always nil today.
-func Check(ctx context.Context, cfg CheckConfig) (protocol.UpdateCheckResult, error) {
+func CheckWithMeta(ctx context.Context, cfg CheckConfig) (CheckOutcome, error) {
 	// A dev/unparseable stamp is a dev build: no network, no cache read
 	// or write, no event — a conservative no-op.
 	if _, ok := parseVersion(cfg.CurrentVersion); !ok {
-		return protocol.UpdateCheckResult{
+		return CheckOutcome{Result: protocol.UpdateCheckResult{
 			Available:      false,
 			CurrentVersion: cfg.CurrentVersion,
 			Error:          ErrNotRelease,
-		}, nil
+		}}, nil
 	}
 
-	// Fresh, version-matched cache → serve silently (zero network).
+	// Fresh, version-matched cache → serve silently (zero network, no
+	// event — the snapshot slice already carries the state).
 	if !cfg.Force {
 		if entry, err := loadCache(cfg.ConfigDir); err == nil && entry.cacheFresh(cfg.now(), cfg.CurrentVersion) {
-			return entry.Result, nil
+			return CheckOutcome{Result: entry.Result, ServedFromCache: true}, nil
 		}
 	}
 
 	rel, err := fetchLatest(ctx, cfg.client(), cfg.apiURL())
 	if err != nil {
-		return checkFailedResult(cfg.CurrentVersion, err), nil
+		return CheckOutcome{Result: checkFailedResult(cfg.CurrentVersion, err)}, nil
 	}
 	latest, ok := parseVersion(rel.TagName)
 	if !ok {
-		return checkFailedResult(cfg.CurrentVersion, fmt.Errorf("unparseable release tag %q", rel.TagName)), nil
+		return CheckOutcome{Result: checkFailedResult(cfg.CurrentVersion, fmt.Errorf("unparseable release tag %q", rel.TagName))}, nil
 	}
 	if _, _, err := selectAssets(rel); err != nil {
-		return checkFailedResult(cfg.CurrentVersion, err), nil
+		return CheckOutcome{Result: checkFailedResult(cfg.CurrentVersion, err)}, nil
 	}
 
 	result := protocol.UpdateCheckResult{
@@ -338,7 +360,20 @@ func Check(ctx context.Context, cfg CheckConfig) (protocol.UpdateCheckResult, er
 		CurrentVersion: cfg.CurrentVersion,
 		Result:         result,
 	})
-	return result, nil
+	return CheckOutcome{Result: result}, nil
+}
+
+// CachedResult is the shared cache-read path (pinned: "snapshot() and
+// the check use the same cache-read path"). It returns the cached verdict
+// iff the cache is valid — fresh (< 24 h) AND current-version-matched;
+// ok is false for a missing, corrupt, stale, or version-mismatched cache.
+// NewEngine seeds domainState.update through this.
+func CachedResult(configDir, currentVersion string) (result protocol.UpdateCheckResult, ok bool) {
+	entry, err := loadCache(configDir)
+	if err != nil || !entry.cacheFresh(time.Now(), currentVersion) {
+		return protocol.UpdateCheckResult{}, false
+	}
+	return entry.Result, true
 }
 
 func checkFailedResult(currentVersion string, err error) protocol.UpdateCheckResult {
@@ -417,7 +452,7 @@ func selectAssets(rel *ghRelease) (zipURL, sigURL string, err error) {
 // Install
 // ---------------------------------------------------------------------------
 
-// InstallConfig carries everything the App facade injects for an install.
+// InstallConfig carries everything the engine wiring injects for an install.
 type InstallConfig struct {
 	// CurrentVersion is the stamped main.version (recorded, not compared:
 	// install always targets the latest release).
@@ -428,8 +463,11 @@ type InstallConfig struct {
 	// resolved via os.Executable().
 	Executable string
 	// PublicKey is the minisign public key (.pub block content). In
-	// production app.go injects the embedded constant from
-	// internal/update/publickey.go (#101 — not created here).
+	// production the engine injects the embedded constant from
+	// internal/update/publickey.go (#101 — not created here) via
+	// EngineConfig.UpdatePublicKey; an empty key fails closed
+	// (verification_failed), so install can never succeed before #101
+	// lands.
 	PublicKey string
 
 	// APIURL / HTTPClient override the release fetch (tests).
@@ -460,14 +498,14 @@ func (c InstallConfig) client(timeout time.Duration) *http.Client {
 // leaves the target .app untouched and returns a typed *Error:
 //
 //  1. resolve the target .app walking up from os.Executable
-//     (no *.app ancestor → not_packaged; a .dev.app target →
-//     unsupported_build)
+//     (no *.app ancestor OR a .dev.app target → unsupported_build,
+//     per the pinned error table)
 //  2. fetch releases/latest + select the .zip + signature assets
 //     (→ download_failed)
 //  3. download both into a fresh os.MkdirTemp staging dir
 //     (→ download_failed; staging is removed on any failure)
 //  4. verify the zip against the injected public key
-//     (→ verify_failed)
+//     (→ verification_failed)
 //  5. unzip (zip-slip guarded) and validate <staging>/coconut.app with
 //     an executable Contents/MacOS/coconut (→ extraction_failed)
 //  6. pre-check writability of the target's parent dir
@@ -475,14 +513,14 @@ func (c InstallConfig) client(timeout time.Duration) *http.Client {
 //  7. spawn the detached helper (→ spawn_failed)
 //
 // On success the helper owns the staging dir (it cleans up post-quit)
-// and the facade quits the app.
+// and the caller (the engine's update.install intercept) quits the app.
 func Install(ctx context.Context, cfg InstallConfig) (protocol.UpdateInstallResult, error) {
 	// 1. Target resolution.
 	exe := cfg.Executable
 	if exe == "" {
 		var err error
 		if exe, err = os.Executable(); err != nil {
-			return protocol.UpdateInstallResult{}, newError(CodeNotPackaged, "cannot resolve executable path", err)
+			return protocol.UpdateInstallResult{}, newError(CodeUnsupportedBuild, "cannot resolve executable path", err)
 		}
 	}
 	target, err := resolveTargetApp(exe)
@@ -559,8 +597,9 @@ func Install(ctx context.Context, cfg InstallConfig) (protocol.UpdateInstallResu
 }
 
 // resolveTargetApp walks up from the executable to the first ancestor
-// ending in .app. A dev-run layout (no *.app ancestor) is not_packaged;
-// a .dev.app bundle (dev-run packaged layout) is unsupported_build.
+// ending in .app. The pinned error table maps BOTH "no .app ancestor"
+// (dev run) and ".dev.app target" (dev-run packaged layout) to
+// unsupported_build.
 func resolveTargetApp(exe string) (string, error) {
 	dir := filepath.Dir(exe)
 	for {
@@ -573,7 +612,7 @@ func resolveTargetApp(exe string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", newError(CodeNotPackaged, "running outside a packaged .app bundle", nil)
+			return "", newError(CodeUnsupportedBuild, "running outside a packaged .app bundle", nil)
 		}
 		dir = parent
 	}
@@ -612,22 +651,22 @@ func downloadFile(ctx context.Context, client *http.Client, url, dest string) er
 func verifyArtifact(zipPath, sigPath, publicKey string) error {
 	pk, err := minisign.DecodePublicKey(publicKey)
 	if err != nil {
-		return newError(CodeVerifyFailed, "invalid public key", err)
+		return newError(CodeVerificationFailed, "invalid public key", err)
 	}
 	sigText, err := os.ReadFile(sigPath)
 	if err != nil {
-		return newError(CodeVerifyFailed, "cannot read signature file", err)
+		return newError(CodeVerificationFailed, "cannot read signature file", err)
 	}
 	sig, err := minisign.DecodeSignature(string(sigText))
 	if err != nil {
-		return newError(CodeVerifyFailed, "invalid signature file", err)
+		return newError(CodeVerificationFailed, "invalid signature file", err)
 	}
 	ok, err := pk.VerifyFromFile(zipPath, sig)
 	if err != nil {
-		return newError(CodeVerifyFailed, "signature verification failed", err)
+		return newError(CodeVerificationFailed, "signature verification failed", err)
 	}
 	if !ok {
-		return newError(CodeVerifyFailed, "signature verification failed", nil)
+		return newError(CodeVerificationFailed, "signature verification failed", nil)
 	}
 	return nil
 }
@@ -713,72 +752,60 @@ func probeWritable(dir string) error {
 }
 
 // ---------------------------------------------------------------------------
-// Detached helper
+// Detached helper (pinned: go:embed helper.sh, argv <pid> <target.app>
+// <staged.app> <configDir>)
 // ---------------------------------------------------------------------------
 
-// helperScriptBody runs AFTER the injected variable assignments (both
-// travel over stdin of /bin/bash -s). It is the ONLY post-quit writer
-// of the bundle: bounded wait for the app to exit, refuse unverified
-// paths, swap, relaunch, clean up staging.
-const helperScriptBody = `# coconut update helper — detached (own session); logs to $LOG_FILE.
-PID_WAITED=0
-while kill -0 "$PID" 2>/dev/null; do
-  PID_WAITED=$((PID_WAITED + 1))
-  if [ "$PID_WAITED" -ge 120 ]; then break; fi
-  sleep 1
-done
-sleep 1  # let the quit finish tearing down
-# Refuse to touch unverified paths.
-case "$TARGET_APP" in
-  *.app) ;;
-  *) echo "helper: refusing non-.app target: $TARGET_APP"; exit 1 ;;
-esac
-case "$STAGED_BUNDLE" in
-  */coconut.app) ;;
-  *) echo "helper: refusing unexpected staged bundle: $STAGED_BUNDLE"; exit 1 ;;
-esac
-if [ ! -x "$STAGED_BUNDLE/Contents/MacOS/coconut" ]; then
-  echo "helper: staged bundle is incomplete"; exit 1
-fi
-rm -rf "$TARGET_APP" || exit 1
-ditto "$STAGED_BUNDLE" "$TARGET_APP" 2>/dev/null || cp -R "$STAGED_BUNDLE" "$TARGET_APP" || exit 1
-open "$TARGET_APP" || echo "helper: relaunch failed"
-rm -rf "$STAGED_BUNDLE"
-echo "helper: update complete $(date -u +%FT%TZ)"
-`
+// helperScript is the embedded swap helper (issue #102's pinned delivery
+// mechanism: go:embed of helper.sh, same pattern as frontend/dist). It is
+// extracted into the staging dir at install time and spawned detached with
+// argv <pid> <target.app> <staged.app> <configDir>. The helper is the ONLY
+// post-quit writer of the bundle.
+//
+//go:embed helper.sh
+var helperScript embed.FS
 
-// shQuote single-quotes a value for the helper's stdin assignments.
-func shQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+// helperFileName is the name the embedded script is extracted under inside
+// the staging dir (the helper removes the whole staging dir — itself
+// included — as its last act; POSIX unlink-of-open-file keeps bash's
+// script fd readable).
+const helperFileName = "coconut-update-helper.sh"
+
+// writeHelperScript extracts the embedded helper into dir (0o700) and
+// returns its path.
+func writeHelperScript(dir string) (string, error) {
+	b, err := helperScript.ReadFile("helper.sh")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, helperFileName)
+	if err := os.WriteFile(path, b, 0o700); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
-// buildHelperInput renders the stdin script: the four pinned values
-// ({pid, targetApp, stagedBundle, log}) followed by the helper body.
-func buildHelperInput(pid int, targetApp, stagedBundle, logPath string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "PID=%d\n", pid)
-	fmt.Fprintf(&b, "TARGET_APP=%s\n", shQuote(targetApp))
-	fmt.Fprintf(&b, "STAGED_BUNDLE=%s\n", shQuote(stagedBundle))
-	fmt.Fprintf(&b, "LOG_FILE=%s\n", shQuote(logPath))
-	b.WriteString(helperScriptBody)
-	return b.String()
-}
-
-// spawnHelper launches the detached swap helper: /bin/bash -s with the
-// script on stdin, a new session (Setsid) so it survives our exit, and
-// stdout/stderr appended to <configDir>/update-helper.log. It never
-// waits for the helper — the helper outlives the app by design.
+// spawnHelper launches the detached swap helper: the extracted helper.sh
+// with argv <pid> <target.app> <staged.app> <configDir>, a new session
+// (Setsid) so it survives our exit, and stdout/stderr appended to
+// <configDir>/update-helper.log. It never waits for the helper — the
+// helper outlives the app by design.
 func spawnHelper(pid int, targetApp, stagedBundle, configDir string) error {
+	staging := filepath.Dir(stagedBundle)
+	helperPath, err := writeHelperScript(staging)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		return err
 	}
 	logPath := filepath.Join(configDir, "update-helper.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("/bin/bash", "-s")
-	cmd.Stdin = strings.NewReader(buildHelperInput(pid, targetApp, stagedBundle, logPath))
+	cmd := exec.Command(helperPath,
+		strconv.Itoa(pid), targetApp, stagedBundle, configDir)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -799,27 +826,46 @@ func spawnHelper(pid int, targetApp, stagedBundle, configDir string) error {
 // Open-release fallback (D9 — the universal escape hatch)
 // ---------------------------------------------------------------------------
 
-// OpenReleasePage opens the release page in the user's browser:
-// explicit url → cached release URL → hard-coded releases page. The
-// browser hook is injected by the facade (a.wails.Browser.OpenURL in
-// production). It returns the resolved URL.
+// Open-release fallback — opens the release page in the user's browser.
+//
+// Pinned acceptance-criteria reading (issue #102): "update.open_release
+// opens the cached release page; a missing/corrupt cache responds with an
+// in-envelope error (and the page is never opened)." NOTE: the issue body
+// is internally contradictory here — the D10 fallback text ("the user
+// never lands on a dead end", universal hard-coded releases page) conflicts
+// with the acceptance criterion implemented below. This implements the
+// acceptance-criteria reading; the contradiction is escalated to the
+// manager on PR #139 rather than silently re-pinned.
+//
+// An explicit url (validated http(s)) still wins when provided; the
+// browser hook is injectable for tests (nil → DefaultOpenBrowser, the
+// pinned detached macOS `open`). It returns the resolved URL.
 func OpenReleasePage(configDir, url string, openBrowser func(string) error) (string, error) {
 	target := strings.TrimSpace(url)
 	if target == "" {
-		if entry, err := loadCache(configDir); err == nil && strings.TrimSpace(entry.Result.ReleaseURL) != "" {
-			target = strings.TrimSpace(entry.Result.ReleaseURL)
-		} else {
-			target = DefaultReleasesPage
+		entry, err := loadCache(configDir)
+		if err != nil || strings.TrimSpace(entry.Result.ReleaseURL) == "" {
+			// Missing or corrupt cache → in-envelope error; the page is
+			// never opened (pinned acceptance criterion).
+			return "", newError(CodeInvalidURL, "no cached release URL (cache missing or corrupt)", err)
 		}
+		target = strings.TrimSpace(entry.Result.ReleaseURL)
 	}
 	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
 		return "", newError(CodeInvalidURL, "release URL must be http(s): "+target, nil)
 	}
 	if openBrowser == nil {
-		return "", newError(CodeOpenFailed, "no browser hook injected", nil)
+		openBrowser = DefaultOpenBrowser
 	}
 	if err := openBrowser(target); err != nil {
 		return "", newError(CodeOpenFailed, "cannot open browser", err)
 	}
 	return target, nil
+}
+
+// DefaultOpenBrowser is the pinned browser hook: a detached, best-effort
+// macOS `open <url>` (never blocks the caller; Start without Wait).
+func DefaultOpenBrowser(url string) error {
+	cmd := exec.Command("open", url)
+	return cmd.Start()
 }

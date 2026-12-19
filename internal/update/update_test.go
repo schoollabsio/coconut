@@ -328,13 +328,14 @@ func TestCheckSuccessCachesResult(t *testing.T) {
 		t.Errorf("error = %q, want empty", result.Error)
 	}
 
-	// Cache written, mode 0644, round-trips to the same result.
+	// Cache written, mode 0600 (pinned: same PID-suffixed pattern as
+	// core.saveState), round-trips to the same result.
 	info, err := os.Stat(cachePath(dir))
 	if err != nil {
 		t.Fatalf("cache file missing: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o644 {
-		t.Errorf("cache mode = %o, want 644", perm)
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("cache mode = %o, want 600", perm)
 	}
 	entry, err := loadCache(dir)
 	if err != nil {
@@ -344,24 +345,37 @@ func TestCheckSuccessCachesResult(t *testing.T) {
 		t.Errorf("cache round-trip mismatch:\n got %+v\nwant %+v", entry.Result, result)
 	}
 
-	// Fresh cache → served silently, zero extra network.
+	// Fresh cache → served silently, zero extra network, and the
+	// cache-served-ness is surfaced (routing suppresses the event on it).
 	hitsBefore := rs.hits.Load()
-	cached, err := Check(context.Background(), cfg)
-	if err != nil || cached != result {
-		t.Fatalf("cached check = %+v, %v; want %+v, nil", cached, err, result)
+	cachedOut, err := CheckWithMeta(context.Background(), cfg)
+	if err != nil || cachedOut.Result != result {
+		t.Fatalf("cached check = %+v, %v; want %+v, nil", cachedOut.Result, err, result)
+	}
+	if !cachedOut.ServedFromCache {
+		t.Error("cached check did not report ServedFromCache")
 	}
 	if rs.hits.Load() != hitsBefore {
 		t.Errorf("cache-served check hit the network (%d → %d)", hitsBefore, rs.hits.Load())
 	}
 
+	// A fresh (non-cached) check reports ServedFromCache=false.
+	freshOut, err := CheckWithMeta(context.Background(), CheckConfig{
+		CurrentVersion: "v0.1.0", ConfigDir: dir, Force: true, APIURL: rs.apiURL(), HTTPClient: rs.server.Client(),
+	})
+	if err != nil || freshOut.ServedFromCache {
+		t.Errorf("forced check ServedFromCache = %v, want false", freshOut.ServedFromCache)
+	}
+
 	// Force → refetch regardless of freshness.
+	forcedBefore := rs.hits.Load()
 	if _, err := Check(context.Background(), CheckConfig{
 		CurrentVersion: "v0.1.0", ConfigDir: dir, Force: true, APIURL: rs.apiURL(), HTTPClient: rs.server.Client(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if rs.hits.Load() != hitsBefore+1 {
-		t.Errorf("forced check did not refetch (hits %d → %d)", hitsBefore, rs.hits.Load())
+	if rs.hits.Load() != forcedBefore+1 {
+		t.Errorf("forced check did not refetch (hits %d → %d)", forcedBefore, rs.hits.Load())
 	}
 }
 
@@ -550,11 +564,11 @@ func TestCacheRoundTripAndModes(t *testing.T) {
 
 func TestResolveTargetApp(t *testing.T) {
 	root := t.TempDir()
-	t.Run("dev run layout → not_packaged", func(t *testing.T) {
+	t.Run("dev run layout → unsupported_build", func(t *testing.T) {
 		exe := filepath.Join(root, "build", "bin", "coconut")
 		_, err := resolveTargetApp(exe)
-		if ErrorCode(err) != CodeNotPackaged {
-			t.Errorf("code = %v, want %s", err, CodeNotPackaged)
+		if ErrorCode(err) != CodeUnsupportedBuild {
+			t.Errorf("code = %v, want %s", err, CodeUnsupportedBuild)
 		}
 	})
 	t.Run("packaged layout → target .app", func(t *testing.T) {
@@ -605,19 +619,19 @@ func TestVerifyArtifact(t *testing.T) {
 	if err := os.WriteFile(tamperPath, tampered, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyArtifact(tamperPath, sigPath, pub); ErrorCode(err) != CodeVerifyFailed {
-		t.Errorf("tampered zip: code = %v, want %s", err, CodeVerifyFailed)
+	if err := verifyArtifact(tamperPath, sigPath, pub); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("tampered zip: code = %v, want %s", err, CodeVerificationFailed)
 	}
 
 	// Wrong key → verification_failed.
 	wrongPub, _ := testKey(t, "verify-other")
-	if err := verifyArtifact(zipPath, sigPath, wrongPub); ErrorCode(err) != CodeVerifyFailed {
-		t.Errorf("wrong key: code = %v, want %s", err, CodeVerifyFailed)
+	if err := verifyArtifact(zipPath, sigPath, wrongPub); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("wrong key: code = %v, want %s", err, CodeVerificationFailed)
 	}
 
 	// Garbage public key → verification_failed.
-	if err := verifyArtifact(zipPath, sigPath, "not a key"); ErrorCode(err) != CodeVerifyFailed {
-		t.Errorf("garbage key: code = %v, want %s", err, CodeVerifyFailed)
+	if err := verifyArtifact(zipPath, sigPath, "not a key"); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("garbage key: code = %v, want %s", err, CodeVerificationFailed)
 	}
 }
 
@@ -688,11 +702,11 @@ func TestInstallNotPackaged(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "build", "bin", "coconut")
 	env.cfg.Executable = exe
 	_, err := runInstall(t, env)
-	if ErrorCode(err) != CodeNotPackaged {
-		t.Errorf("code = %v, want %s", err, CodeNotPackaged)
+	if ErrorCode(err) != CodeUnsupportedBuild {
+		t.Errorf("code = %v, want %s", err, CodeUnsupportedBuild)
 	}
 	if env.spawnArg != nil {
-		t.Error("helper spawned on not_packaged")
+		t.Error("helper spawned on unsupported_build")
 	}
 }
 
@@ -719,12 +733,12 @@ func TestInstallFailuresLeaveTargetUntouched(t *testing.T) {
 		{"release fetch fails", ".minisig", func(h *releaseHooks, _ func([]byte) []byte) { h.status = http.StatusBadGateway }, CodeDownloadFailed},
 		{"no zip asset", ".minisig", func(h *releaseHooks, _ func([]byte) []byte) { h.noZipAsset = true }, CodeDownloadFailed},
 		{"tampered zip", ".minisig", func(h *releaseHooks, _ func([]byte) []byte) {
-			// Signature stays over the ORIGINAL bytes → verify_failed.
+			// Signature stays over the ORIGINAL bytes → verification_failed.
 			tampered := append([]byte(nil), buildReleaseZip(t)...)
 			tampered[len(tampered)-1] ^= 0xff
 			h.zipBody = tampered
-		}, CodeVerifyFailed},
-		{"wrong public key", ".minisig", nil, CodeVerifyFailed},
+		}, CodeVerificationFailed},
+		{"wrong public key", ".minisig", nil, CodeVerificationFailed},
 		// The cases below serve mutated-but-VALIDLY-SIGNED zips, so
 		// verification passes and the failure comes from the stage
 		// under test.
@@ -851,24 +865,47 @@ func TestInstallSuccessSpawnsHelperAndLeavesTargetForIt(t *testing.T) {
 // Helper input
 // ---------------------------------------------------------------------------
 
-func TestBuildHelperInput(t *testing.T) {
-	tricky := "/tmp/it's a 'test'/coconut.app"
-	input := buildHelperInput(4242, tricky, "/tmp/staged/coconut.app", "/tmp/log dir/helper.log")
+func TestEmbeddedHelperScript(t *testing.T) {
+	// Pinned delivery: go:embed of helper.sh with argv
+	// <pid> <target.app> <staged.app> <configDir>.
+	b, err := helperScript.ReadFile("helper.sh")
+	if err != nil {
+		t.Fatalf("embedded helper.sh missing: %v", err)
+	}
+	script := string(b)
 	for _, want := range []string{
-		"PID=4242\n",
-		"TARGET_APP='" + strings.ReplaceAll(tricky, "'", `'\''`) + "'\n",
-		"STAGED_BUNDLE='/tmp/staged/coconut.app'\n",
-		"LOG_FILE='/tmp/log dir/helper.log'\n",
-		helperScriptBody,
+		"kill -0",                  // bounded PID wait
+		"exit 1",                   // fail-closed paths
+		".bak",                     // backup/restore
+		"RESTORE FAILED",           // restore failure is loud
+		`rm -rf "$STAGING_DIR"`,    // owns + removes the whole staging dir
+		`dirname "$STAGED_BUNDLE"`, // staging dir derived from argv[3]
 	} {
-		if !strings.Contains(input, want) {
-			t.Errorf("helper input missing %q", want)
+		if !strings.Contains(script, want) {
+			t.Errorf("helper.sh missing %q", want)
 		}
 	}
-	// The values must come BEFORE the body (bash executes stdin as a
-	// script top to bottom).
-	if strings.Index(input, "PID=4242") > strings.Index(input, helperScriptBody) {
-		t.Error("helper input: assignments must precede the body")
+	// Safety: while the PID is still alive the helper must exit NON-ZERO
+	// without touching the bundle — the abort must precede any rm/mv.
+	abort := strings.Index(script, "aborting — bundle untouched")
+	firstMutate := strings.Index(script, `rm -rf "$BACKUP_APP"`)
+	if abort < 0 || firstMutate < 0 || abort > firstMutate {
+		t.Error("helper.sh: the still-alive abort must precede any bundle mutation")
+	}
+
+	// Extraction writes an executable copy into the staging dir.
+	dir := t.TempDir()
+	path, err := writeHelperScript(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("extracted helper not executable: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != script {
+		t.Error("extracted helper does not match the embedded script")
 	}
 }
 
@@ -918,11 +955,28 @@ func TestOpenReleasePage(t *testing.T) {
 		t.Fatalf("cached: got %q, %v; opened %v", got, err, opened)
 	}
 
-	// Empty + no cache → hard-coded releases page.
+	// Empty + missing cache → in-envelope error; the page is NEVER
+	// opened (pinned acceptance criterion — the hard-coded fallback was
+	// removed; see PR #139 for the D10-vs-acceptance contradiction).
 	emptyDir := t.TempDir()
-	got, err = OpenReleasePage(emptyDir, "", hook)
-	if err != nil || got != DefaultReleasesPage || len(opened) != 3 {
-		t.Fatalf("default: got %q, %v; opened %v", got, err, opened)
+	openedBefore := len(opened)
+	if _, err := OpenReleasePage(emptyDir, "", hook); ErrorCode(err) != CodeInvalidURL {
+		t.Errorf("missing cache: code = %v, want %s", err, CodeInvalidURL)
+	}
+	if len(opened) != openedBefore {
+		t.Error("page opened despite missing cache")
+	}
+
+	// Corrupt cache → same in-envelope error, page never opened.
+	corruptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDir, CacheFileName), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenReleasePage(corruptDir, "", hook); ErrorCode(err) != CodeInvalidURL {
+		t.Errorf("corrupt cache: code = %v, want %s", err, CodeInvalidURL)
+	}
+	if len(opened) != openedBefore {
+		t.Error("page opened despite corrupt cache")
 	}
 
 	// Non-http(s) → invalid_url, nothing opened.
@@ -939,8 +993,11 @@ func TestOpenReleasePage(t *testing.T) {
 		t.Errorf("browser failure: code = %v, want %s", err, CodeOpenFailed)
 	}
 
-	// No hook injected → open_failed.
-	if _, err := OpenReleasePage(dir, "https://example.com", nil); ErrorCode(err) != CodeOpenFailed {
-		t.Errorf("nil hook: code = %v, want %s", err, CodeOpenFailed)
+	// Nil hook → the pinned DefaultOpenBrowser (detached `open`). On
+	// this platform the command either runs or fails; both are
+	// acceptable — what matters is that nil no longer means open_failed
+	// by construction.
+	if _, err := OpenReleasePage(dir, "https://example.com", nil); err != nil && ErrorCode(err) != CodeOpenFailed {
+		t.Errorf("nil hook: unexpected code %v", err)
 	}
 }

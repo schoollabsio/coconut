@@ -99,7 +99,7 @@ const (
 	CmdSettingsGet      = "settings.get"
 	CmdSettingsSave     = "settings.save"
 	CmdSettingsValidate = "settings.validate"
-	CmdWindowNew        = "window.new"      // open an agent in a NEW window
+	CmdWindowNew        = "window.new"  // open an agent in a NEW window
 	CmdAppVersion       = "app.version" // stamped binary version (manager-level; no engine)
 
 	// Auth (provider credentials via the coconut-login helper).
@@ -111,14 +111,16 @@ const (
 	CmdAuthSetApiKey   = "auth.set_api_key"  // store an API key credential
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
 
-	// Update (issue #102). Manager-level: handled in App.Command BEFORE
-	// the window lookup (mirroring app.version / window.new) — no engine,
-	// no per-window seq space. The App facade injects the dependencies
-	// (stamped main.version, core.ConfigDir, os.Executable target
-	// resolution, browser open, quit hook) into internal/update.
+	// Update (issue #102). Engine-level: intercepted off-actor in
+	// Engine.HandleCommand (the workspace.pick pattern) BEFORE the inbox.
+	// The engine injects the dependencies (stamped main.version,
+	// ConfigDir, os.Executable target resolution, quit hook) into
+	// internal/update. update.check forwards its result to the actor,
+	// which sets domainState.update and emits update.available with the
+	// window's real seq — only for a fresh strictly-newer verdict.
 	CmdUpdateCheck       = "update.check"        // check releases/latest (24h cache; force refetches)
 	CmdUpdateInstall     = "update.install"      // download + verify + stage + swap the running .app
-	CmdUpdateOpenRelease = "update.open_release" // universal fallback: open the release page in the browser
+	CmdUpdateOpenRelease = "update.open_release" // open the cached release page in the browser
 )
 
 // ---------------------------------------------------------------------------
@@ -158,11 +160,13 @@ const (
 	EvAuthLoginCancelled = "auth.login.cancelled"
 	EvAuthLoginFailed    = "auth.login.failed"
 
-	// EvUpdateAvailable is a MANAGER-level backend event (issue #102):
-	// emitted by App.Command (not an engine) to ALL open windows with
-	// seq: 0, payload byte-identical to the update.check response. The
-	// frontend applies it by name, outside the per-window seq pipeline
-	// (seq 0 never participates in gap/resync logic).
+	// EvUpdateAvailable is an ENGINE-emitted backend event (issue #102):
+	// emitted by the engine's update.check intercept via emitEvent, so it
+	// carries the window's real seq and flows through the frontend's
+	// dedupe/gap-resync pipeline like every other backend event. Only a
+	// FRESH strictly-newer check emits it (a cache-served check emits no
+	// event — the snapshot slice already carries the state); the payload
+	// is byte-identical to the update.check response.
 	EvUpdateAvailable = "update.available"
 )
 
@@ -282,11 +286,12 @@ type UpdateCheckRequest struct {
 }
 
 // UpdateCheckResult is the single schema shared by the update.check
-// response and the update.available event payload (byte-identical by
-// construction: both marshal this struct). Only a strictly greater,
-// strictly-semver release tag yields available: true; a dev/unparseable
-// currentVersion is "not a release" (available: false); failures are
-// silent (available: false + Error code, no event, no cache write).
+// response, the update.available event payload, and the snapshot's
+// update slice (byte-identical by construction: all marshal this struct).
+// Only a strictly greater, strictly-semver release tag yields
+// available: true; a dev/unparseable currentVersion is "not a release"
+// (available: false); failures are silent (available: false + Error code,
+// no event, no cache write).
 type UpdateCheckResult struct {
 	Available      bool   `json:"available"`
 	CurrentVersion string `json:"currentVersion"`
@@ -305,8 +310,8 @@ type UpdateInstallResult struct {
 }
 
 // UpdateOpenReleaseRequest is the update.open_release payload. URL is
-// optional: empty falls back to the cached release URL, then the
-// hard-coded releases page.
+// optional: empty opens the cached release URL; a missing/corrupt cache
+// responds with an in-envelope error and the page is never opened.
 type UpdateOpenReleaseRequest struct {
 	URL string `json:"url,omitempty"`
 }
@@ -587,6 +592,11 @@ type SnapshotState struct {
 	PendingApprovals []ApprovalRequest `json:"pendingApprovals"`
 	SettingsYAML     string            `json:"settingsYaml"`
 	ThinkingLevel    string            `json:"thinkingLevel,omitempty"`
+	// Update is the update-feature slice (issue #102): ALWAYS present
+	// (no omitempty) — defaults to {available:false, currentVersion:<stamped>}
+	// until a check runs. Seeded at NewEngine from the shared cache-read
+	// path; carried wholesale by snapshot(); NOT reset by resetAgent.
+	Update UpdateCheckResult `json:"update"`
 }
 
 // ---------------------------------------------------------------------------

@@ -212,7 +212,7 @@ describe('name registries stay in sync with the Go constants', () => {
   // direction must fail this test, not just a subset of the dispatch surface.
   // Keep in sync manually: the Go file is the source of truth.
 
-  it('pins every Cmd name (27) to the Go constants', () => {
+  it('pins every Cmd name (30) to the Go constants', () => {
     expect(Cmd).toEqual({
       SessionRestore: 'session.restore',
       AgentOpen: 'agent.open',
@@ -243,10 +243,13 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthLogout: 'auth.logout',
       AuthSetApiKey: 'auth.set_api_key',
       AuthModels: 'auth.models',
+      UpdateCheck: 'update.check',
+      UpdateInstall: 'update.install',
+      UpdateOpenRelease: 'update.open_release',
     })
   })
 
-  it('pins every Ev name (28) to the Go constants', () => {
+  it('pins every Ev name (29) to the Go constants', () => {
     expect(Ev).toEqual({
       SessionRestored: 'session.restored',
       WorkspaceChanged: 'workspace.changed',
@@ -276,6 +279,7 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthLoginCompleted: 'auth.login.completed',
       AuthLoginCancelled: 'auth.login.cancelled',
       AuthLoginFailed: 'auth.login.failed',
+      UpdateAvailable: 'update.available',
     })
   })
 

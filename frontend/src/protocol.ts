@@ -91,11 +91,13 @@ export const Cmd = {
   AuthSetApiKey: 'auth.set_api_key',
   AuthModels: 'auth.models',
 
-  // Update (issue #102) — manager-level commands, handled in App.Command
-  // before the window lookup (no engine, no per-window seq space).
+  // Update (issue #102) — engine-level commands, intercepted off-actor in
+  // Engine.HandleCommand (the workspace.pick pattern). update.check forwards
+  // its result to the actor, which emits update.available with the window's
+  // real seq for a fresh strictly-newer verdict.
   UpdateCheck: 'update.check', // check releases/latest (24h cache; force refetches)
   UpdateInstall: 'update.install', // download + verify + stage + swap the running .app
-  UpdateOpenRelease: 'update.open_release', // universal fallback: open the release page in the browser
+  UpdateOpenRelease: 'update.open_release', // open the cached release page in the browser
 } as const
 
 // ---------------------------------------------------------------------------
@@ -134,10 +136,11 @@ export const Ev = {
   AuthLoginCancelled: 'auth.login.cancelled',
   AuthLoginFailed: 'auth.login.failed',
 
-  // Manager-level backend event (issue #102): emitted by App.Command
-  // (not an engine) to ALL open windows with seq: 0, payload
-  // byte-identical to the update.check response. The store applies it
-  // by name, outside the per-window seq pipeline.
+  // Engine-emitted backend event (issue #102): emitted by the engine's
+  // update.check intercept via emitEvent — it carries the window's real
+  // seq and flows through the dedupe/gap-resync pipeline. Only a fresh
+  // strictly-newer check emits it; payload byte-identical to the
+  // update.check response.
   UpdateAvailable: 'update.available',
 } as const
 
@@ -410,12 +413,12 @@ export interface AppVersionPayload {
  *  (Single-line: src/protocol.ts carries a strict max-lines budget.) */
 export interface UpdateCheckRequest { force?: boolean }
 
-/** Single schema shared by the update.check response and the
- *  update.available event payload (byte-identical by construction).
- *  Only a strictly greater, strictly-semver release tag yields
- *  available: true; a dev/unparseable currentVersion is "not a release"
- *  (available: false); failures are silent (available: false + error code,
- *  no event, no cache write). */
+/** Single schema shared by the update.check response, the
+ *  update.available event payload, and the snapshot's update slice
+ *  (byte-identical by construction). Only a strictly greater,
+ *  strictly-semver release tag yields available: true; a dev/unparseable
+ *  currentVersion is "not a release" (available: false); failures are
+ *  silent (available: false + error code, no event, no cache write). */
 export interface UpdateCheckResult {
   available: boolean
   currentVersion: string
@@ -430,8 +433,9 @@ export interface UpdateCheckResult {
  *  error, never a payload. */
 export interface UpdateInstallResult { started: boolean; tag?: string }
 
-/** update.open_release payload. url is optional: empty falls back to the
- *  cached release URL, then the hard-coded releases page. */
+/** update.open_release payload. url is optional: empty opens the cached
+ *  release URL; a missing/corrupt cache responds with an in-envelope
+ *  error and the page is never opened. */
 export interface UpdateOpenReleaseRequest { url?: string }
 
 /** settings.get response / settings.save request+response payload. */
@@ -481,6 +485,9 @@ export interface SnapshotState {
   pendingApprovals: ApprovalRequest[]
   settingsYaml: string
   thinkingLevel?: string
+  /** Update-feature slice (issue #102): always present on the wire; the
+   *  store handler + snapshot patch are #103's scope. */
+  update?: UpdateCheckResult
 }
 
 /** One agent in a workspace scan (agent.list / workspace.changed). */
