@@ -5,11 +5,12 @@ import { store, useUIState } from './store'
 
 /**
  * useAuthStatus — keeps the store's provider credential status populated
- * outside the settings modal (the header chip reads it):
+ * outside the settings modal (the composer's provider/model combobox reads
+ * it — the hook moved there with the control):
  *   - fetches once on mount when nothing is cached yet
  *   - refetches whenever settings change (a save can migrate an apiKey
  *     into the credential store or switch the active provider)
- * Fire-and-forget: a failed fetch just leaves the status empty (the chip
+ * Fire-and-forget: a failed fetch just leaves the status empty (the combobox
  * shows the neutral state; the Provider panel reports its own errors).
  */
 export function useAuthStatus(client: BackendClient): AuthStatusResult | null {
@@ -25,7 +26,7 @@ export function useAuthStatus(client: BackendClient): AuthStatusResult | null {
           if (!cancelled && resp.ok && resp.payload) store.setAuthStatus(resp.payload)
         })
         .catch(() => {
-          /* header chip falls back to the neutral state */
+          /* combobox falls back to the neutral state */
         })
     }
 

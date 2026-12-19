@@ -1,7 +1,7 @@
 /**
- * Pure chip logic, kept out of the component so ProviderModelPicker stays a
- * thin render: the derivations below read backend state, and saveSelection
- * owns the read-guard-save round trip.
+ * Pure selector logic, kept out of the components so ProviderModelCombobox /
+ * ThinkingControl stay thin renders: the derivations below read backend state,
+ * and saveSelection owns the read-guard-save round trip.
  */
 import { BackendClient } from '../../backend'
 import {
@@ -26,7 +26,7 @@ export function activeSelection(status: AuthStatusResult | null) {
   }
 }
 
-/** The model half shows the friendly name and keeps the raw id as the tooltip. */
+/** The model segment shows the friendly name and keeps the raw id as the tooltip. */
 export function chipLabels(activeModel: string, activeId: string, activeModels: AuthModel[]) {
   if (!activeModel) return { currentModelId: '', modelLabel: 'choose model…' }
   return {
@@ -41,16 +41,6 @@ export function chipClass(busy: boolean): string {
 
 export function dotClass(configured: boolean): string {
   return `w-1.5 h-1.5 rounded-full shrink-0 ${configured ? 'bg-accent' : 'bg-faint'}`
-}
-
-export function modelTitle(configured: boolean, currentModelId: string): string {
-  return configured ? `Model: ${currentModelId || 'unset'} — click to pick` : 'Sign in to pick a model'
-}
-
-/** An unset model is a warning the session cannot run yet; a set one is plain text. */
-export function modelClass(hasModel: boolean): string {
-  const tone = hasModel ? 'text-mute hover:text-ink' : 'text-warn hover:text-ink'
-  return `font-mono whitespace-nowrap text-xs rounded px-0.5 -mx-0.5 transition-colors disabled:text-faint ${tone}`
 }
 
 /**
