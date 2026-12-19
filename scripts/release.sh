@@ -51,8 +51,9 @@
 #   2. refuse if the GitHub release for <tag> already exists
 #   3. resolve (or explicitly generate) the minisign key; never implicit
 #   4. create/validate the annotated tag at the verified HEAD and ensure it
-#      is pushed to origin (otherwise `gh release create --verify-tag` could
-#      silently point the release at the wrong commit)
+#      is on origin AND points at the same commit (otherwise `gh release
+#      create --verify-tag` could silently point the release at the wrong
+#      commit — --verify-tag checks existence, not identity)
 #   5. export COCONUT_VERSION=<tag> and run scripts/package.sh
 #   6. ditto -c -k --keepParent bin/coconut.app dist/coconut-<tag>.zip
 #   7. minisign -Sm dist/coconut-<tag>.zip (key via -p <path>) → .minisig
@@ -165,8 +166,17 @@ fi
 # 3. Refuse to re-create an existing release (never overwrite)
 # ---------------------------------------------------------------------------
 command -v gh >/dev/null 2>&1 || die "gh CLI is required but not installed (and must be authenticated)"
-if gh release view "$TAG" >/dev/null 2>&1; then
+# Fail closed up front: an unauthenticated gh would otherwise look like
+# "release does not exist" below and the script would mutate state before
+# `gh release create` fails.
+gh auth status >/dev/null 2>&1 || die "gh is not authenticated — run 'gh auth login' before releasing (the re-release guard needs an authenticated gh to work)"
+# Distinguish "release does not exist" (proceed) from other gh failures
+# (network error, repo access problem, ...): anything not clearly a
+# not-found is a hard error, so the guard fails closed.
+if RELEASE_VIEW_OUT="$(gh release view "$TAG" 2>&1)"; then
   die "GitHub release '$TAG' already exists — refusing to re-create it. If you really want to re-publish, delete it manually first: gh release delete $TAG --yes"
+elif ! printf '%s\n' "$RELEASE_VIEW_OUT" | grep -Eiq 'release not found|HTTP 404'; then
+  die "'gh release view $TAG' failed unexpectedly — cannot confirm whether a release already exists; refusing to proceed. gh said: $RELEASE_VIEW_OUT"
 fi
 
 # ---------------------------------------------------------------------------
@@ -209,33 +219,61 @@ command -v minisign >/dev/null 2>&1 || die "minisign is required but not install
 [ -r "$KEY_PATH" ] || die "minisign private key is not readable: $KEY_PATH"
 
 # ---------------------------------------------------------------------------
-# 5. Tag: create at the verified HEAD or validate the existing one, and
-#    make sure origin has it (gh release create --verify-tag requires the
-#    tag to exist on the remote; otherwise it would auto-create it from the
-#    default branch — potentially the wrong commit).
+# 5. Tag: create at the verified HEAD or validate the existing one, and make
+#    sure origin has it at the verified HEAD (gh release create --verify-tag
+#    requires the tag to exist on the remote — but it only checks EXISTENCE,
+#    not identity — and would otherwise auto-create it from the default
+#    branch at the wrong commit).
 # ---------------------------------------------------------------------------
 HEAD_COMMIT="$(git rev-parse HEAD)"
 
+# Resolve a remote tag to its commit: prefer the peeled (^{}) line for
+# annotated tags (that is the commit the tag object points at); fall back to
+# the raw ref (lightweight tags have no peeled line). Note the trailing "*"
+# in the pattern: ls-remote with an EXACT ref pattern omits the peeled ^{}
+# line, while a wildcard pattern includes it. The awk filter below still
+# matches only the exact refs (raw and peeled) for $TAG.
+resolve_remote_tag_sha() {
+  git ls-remote --tags origin "refs/tags/$TAG*" 2>/dev/null | awk -v t="$TAG" '
+    $2 == "refs/tags/" t "^{}" { peeled = $1 }
+    $2 == "refs/tags/" t      { raw = $1 }
+    END { print (peeled != "" ? peeled : raw) }' || true
+}
+
+# 5a. Divergence guard, BEFORE any local mutation: if origin already has
+#     the tag, it must point at the verified HEAD exactly. A diverged remote
+#     tag would make `gh release create --verify-tag` publish a release at
+#     the remote tag's commit while the artifacts are built from local HEAD —
+#     breaking the binary/tag/release agreement invariant.
+REMOTE_TAG_SHA="$(resolve_remote_tag_sha)"
+if [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" != "$HEAD_COMMIT" ]; then
+  die "tag '$TAG' already exists on origin but points at $REMOTE_TAG_SHA, not HEAD ($HEAD_COMMIT) — refusing to release: the GitHub release would point at the remote tag's commit while the artifacts are built from HEAD. Resolve the divergence first (release from the remote-tagged commit, or delete/move the remote tag if you own it: git push origin :refs/tags/$TAG)."
+fi
+
+# 5b. Local tag: create at the verified HEAD, or validate the existing one.
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   TAG_COMMIT="$(git rev-parse "${TAG}^{commit}")"
   if [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
     die "tag '$TAG' already exists but points at $TAG_COMMIT, not HEAD ($HEAD_COMMIT) — refusing to release the wrong commit. Move or delete the tag, or release from the tagged commit."
   fi
-  echo "tag '$TAG' already exists at HEAD ($HEAD_COMMIT)"
+  echo "tag '$TAG' already exists locally at HEAD ($HEAD_COMMIT)"
 else
   git tag -a "$TAG" -m "coconut $TAG" || die "failed to create annotated tag '$TAG' at HEAD"
   echo "created annotated tag '$TAG' at HEAD ($HEAD_COMMIT)"
 fi
 
-# Ensure the tag is on origin (no-op if already pushed). Push before building
-# so a long build cannot leave a locally-created tag unpushed.
-REMOTE_TAG_REFS="$(git ls-remote --tags origin "refs/tags/$TAG" | grep -v '\^{}' || true)"
-if [ -z "$REMOTE_TAG_REFS" ]; then
+# 5c. Ensure origin has the tag at the verified HEAD. Push before building so
+#     a long build cannot leave a locally-created tag unpushed; re-resolve
+#     after the push to confirm it landed on the right commit.
+if [ -z "$REMOTE_TAG_SHA" ]; then
   git push origin "$TAG" || die "failed to push tag '$TAG' to origin — the release cannot be created with an unpushed tag"
   echo "pushed tag '$TAG' to origin"
-else
-  echo "tag '$TAG' already exists on origin"
+  REMOTE_TAG_SHA="$(resolve_remote_tag_sha)"
 fi
+if [ "$REMOTE_TAG_SHA" != "$HEAD_COMMIT" ]; then
+  die "tag '$TAG' on origin points at '${REMOTE_TAG_SHA:-<unresolvable>}', not HEAD ($HEAD_COMMIT) — refusing to release against a diverged remote tag"
+fi
+echo "tag '$TAG' confirmed on origin at HEAD ($HEAD_COMMIT)"
 
 # ---------------------------------------------------------------------------
 # 6. Build with the tag verbatim as the version stamp
