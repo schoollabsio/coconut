@@ -23,7 +23,7 @@ vi.mock('../rail-geometry', async (importOriginal) => {
   }
 })
 
-vi.mock('../backend', () => ({ diagnose: vi.fn(), BackendClient: class {} }))
+vi.mock('../backend', () => ({ BackendClient: class {} }))
 vi.mock('@wailsio/runtime', () => ({
   Browser: { OpenURL: vi.fn() },
   Events: { On: vi.fn() },
@@ -113,8 +113,15 @@ describe('Chat rail DOM measurement', () => {
   })
 
   async function renderChat() {
+    // Stub client: the composer's provider/model combobox issues auth.status /
+    // auth.models commands on mount — resolve them as failed so the control
+    // falls back to its neutral state without network chatter.
+    const client = {
+      command: vi.fn(() => Promise.resolve({ ok: false, error: { code: 'x', message: 'stub' } })),
+      onMessage: vi.fn(() => () => {}),
+    } as unknown as BackendClient
     await act(async () => {
-      root.render(createElement(Chat, { client: {} as BackendClient }))
+      root.render(createElement(Chat, { client }))
     })
   }
 

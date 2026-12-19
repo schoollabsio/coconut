@@ -453,22 +453,26 @@ describe('UIStore auth login flow', () => {
     expect(s.state.auth.login).toBeNull()
   })
 
-  it('stores models keyed by provider', () => {
+  it('stores models per provider without dropping other providers', () => {
     const s = new UIStore()
     s.setAuthModels([{ id: 'm1', name: 'M1', provider: 'a' }], 'a')
-    expect(s.state.auth.modelsFor).toBe('a')
-    s.setAuthModels([], 'b')
-    expect(s.state.auth.modelsFor).toBe('b')
-    expect(s.state.auth.models).toHaveLength(0)
+    expect(s.state.auth.modelsByProvider['a']).toEqual([{ id: 'm1', name: 'M1', provider: 'a' }])
+    s.setAuthModels([{ id: 'm2', name: 'M2', provider: 'b' }], 'b')
+    expect(s.state.auth.modelsByProvider['b']).toHaveLength(1)
+    // Each provider keeps its own entry — no single-slot clobbering.
+    expect(s.state.auth.modelsByProvider['a']).toHaveLength(1)
+    s.setAuthModels([], 'a')
+    expect(s.state.auth.modelsByProvider['a']).toHaveLength(0)
+    expect(s.state.auth.modelsByProvider['b']).toHaveLength(1)
   })
 
-  it('clearAuthModels empties the cache but keeps the in-flight login flow', () => {
+  it('clearAuthModels empties every provider cache but keeps the in-flight login flow', () => {
     const s = new UIStore()
     s.setAuthModels([{ id: 'm1', name: 'M1', provider: 'a' }], 'a')
+    s.setAuthModels([{ id: 'm2', name: 'M2', provider: 'b' }], 'b')
     s.beginAuthLogin({ loginId: 'L1', provider: 'a', authType: 'oauth' })
     s.clearAuthModels()
-    expect(s.state.auth.models).toEqual([])
-    expect(s.state.auth.modelsFor).toBe('')
+    expect(s.state.auth.modelsByProvider).toEqual({})
     expect(s.state.auth.login?.loginId).toBe('L1')
   })
 })

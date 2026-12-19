@@ -11,7 +11,7 @@ import { isTrustedHttpUrl } from '../url-validation'
  *  border-collapse and mixed colors on adjacent edges collapse unpredictably. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={`select-text text-base text-mute leading-loose space-y-4 [&_p]:leading-loose ${className ?? ''}`}>
+    <div className={`select-text [font-size:var(--text-base)] text-mute leading-body max-w-[80ch] space-y-3 [&_p]:leading-body ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -30,10 +30,10 @@ export function Markdown({ text, className }: { text: string; className?: string
           ul: ({ children }) => <ul className="list-disc list-outside ml-4 space-y-1.5">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal list-outside ml-4 space-y-1.5">{children}</ol>,
           li: ({ children }) => <li>{children}</li>,
-          h1: ({ children }) => <h1 className="text-3xl font-semibold text-ink">{children}</h1>,
-          h2: ({ children }) => <h2 className="text-xl font-semibold text-brownbright">{children}</h2>,
-          h3: ({ children }) => <h3 className="text-lg font-semibold text-ink">{children}</h3>,
-          h4: ({ children }) => <h4 className="text-base font-medium text-ink">{children}</h4>,
+          h1: ({ children }) => <h1 className="text-xl font-semibold leading-tight text-ink">{children}</h1>,
+          h2: ({ children }) => <h2 className="text-lg font-semibold leading-snug text-brownbright">{children}</h2>,
+          h3: ({ children }) => <h3 className="text-md-lg font-semibold leading-snug text-ink">{children}</h3>,
+          h4: ({ children }) => <h4 className="[font-size:var(--text-base)] font-medium leading-body text-ink">{children}</h4>,
           a: ({ children, href }) => (
             <a
               href={href}
@@ -71,7 +71,7 @@ export function Markdown({ text, className }: { text: string; className?: string
           ),
           table: ({ children }) => (
             <div className="overflow-x-auto overflow-hidden rounded-lg border border-linestrong">
-              <table className="w-full text-xs leading-5">{children}</table>
+              <table className="w-full text-xs">{children}</table>
             </div>
           ),
           thead: ({ children }) => <thead className="bg-surface2 text-ink">{children}</thead>,

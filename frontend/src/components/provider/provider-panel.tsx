@@ -43,7 +43,7 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
   const flow = flowFor(auth.login, provider)
   const flowPresent = flow !== null
   const flowActive = flowPresent && flow.result === null
-  const models = auth.modelsFor === provider ? auth.models : []
+  const models = auth.modelsByProvider[provider] ?? []
 
   const pickProvider = (id: string) => {
     setProvider(id)

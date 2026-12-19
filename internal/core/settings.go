@@ -565,7 +565,7 @@ func saveState(configDir string, st appState) error {
 		return err
 	}
 	if err := os.Rename(tmp, statePath(configDir)); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil

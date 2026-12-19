@@ -3,7 +3,7 @@
 Canonical definitions for Coconut's core-concept proper nouns. Keep this
 document in sync with the code and docs: whenever a change introduces, renames,
 or redefines a core concept, update the matching entry here (see the note in
-[`agents.md`](../agents.md)).
+[`agents.md`](../agents.md), Coconut's AGENTS entry point).
 
 When in doubt about whether a term is a "core concept", prefer including it
 with a short definition over omitting it.
@@ -27,7 +27,7 @@ with a short definition over omitting it.
 - **`propose_edit`** — a tool registered by the coconut extension. The agent
   calls it to request a file edit; the call is blocked until a human approves it.
 - **`show_content`** — a tool registered by the coconut extension. The agent
-  calls it to render an agent-output document into the content panel and
+  calls it to render an agent-output document into the content modal and
   persist it to the content library.
 
 ## Backend
@@ -77,21 +77,24 @@ with a short definition over omitting it.
 
 ## Frontend
 
-- **React frontend** (`frontend/`) — the event-driven Wails frontend: a two-panel
-  layout (chat timeline | content panel) plus a sidebar settings modal.
+- **React frontend** (`frontend/`) — the event-driven Wails frontend: a
+  full-width chat timeline with a floating content modal
+  (`components/content-modal.tsx`) plus a sidebar settings modal.
 - **UI store** (`frontend/src/store.ts`) — the single client-side state store.
   It applies events and snapshots and owns transient UI state (including the auth
   slice).
 - **timeline rail** — the unified railed timeline of messages and tool calls in
-  the chat panel; each message/tool call is a bullet on the rail.
+  the chat timeline; each message/tool call is a bullet on the rail.
 
 ## Content
 
-- **content panel** — the right-hand panel of the two-panel layout that renders
-  the currently referenced `show_content` document.
+- **content modal** (`frontend/src/components/content-modal.tsx`) — the modal
+  that floats over the chat timeline and renders the currently referenced
+  `show_content` document (or a focused tool call / pinned diff); closed via
+  the ✕, backdrop click, or Escape.
 - **content library** — every `show_content` document, persisted under
   `.coconut/agents/<slug>/content/` (per agent, shared across its sessions) and
-  browsable from the panel header's filterable dropdown, newest first.
+  browsable from the modal header's filterable dropdown, newest first.
 
 ## Agents, sessions, and storage
 

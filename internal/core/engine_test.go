@@ -1214,3 +1214,156 @@ func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
 		t.Fatalf("settings.save failed after the run settled: %+v", resp.Error)
 	}
 }
+
+// TestFreshBootSpecNoRestore pins the fresh-window boot path (issue #106):
+// a window whose BootSpec carries Fresh must answer EVERY session.restore
+// with needsWorkspace=true and must NOT inherit the shared last workspace/
+// agent, start a sidecar, or write state.json — for the engine's whole
+// lifetime, not just until the one-shot BootSpec is consumed. The config
+// dir is pre-seeded with a shared state.json (the normal real-app
+// situation) so a leaked shared restore would be visible.
+func TestFreshBootSpecNoRestore(t *testing.T) {
+	configDir := t.TempDir()
+	// Seed the shared state.json the way the main window leaves it behind:
+	// a workspace with a last agent, in a non-canonical single-line form.
+	// Any write to the file (saveState re-serializes with indentation)
+	// changes the bytes, which the final assertion catches.
+	seed := `{"workspacePath":"/tmp/shared-ws","workspaces":{"/tmp/shared-ws":{"lastAgent":"primary","agents":{"primary":{"name":"Primary"}}}}}`
+	seedPath := filepath.Join(configDir, "state.json")
+	if err := os.WriteFile(seedPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{
+		ConfigDir: configDir,
+		Emit:      collector.emit,
+		Boot:      &BootSpec{Fresh: true},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer engine.Shutdown()
+	go engine.Run(context.Background())
+
+	// The snapshot must report an empty workspace/agent, never the shared
+	// last workspace/agent loaded from state.json.
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snap.State.Workspace.Path != "" {
+		t.Fatalf("snapshot workspace = %q, want empty", snap.State.Workspace.Path)
+	}
+	if snap.State.AgentSlug != "" {
+		t.Fatalf("snapshot agent slug = %q, want empty", snap.State.AgentSlug)
+	}
+	if snap.State.AgentName != "" {
+		t.Fatalf("snapshot agent name = %q, want empty", snap.State.AgentName)
+	}
+
+	assertFresh := func(what string) {
+		t.Helper()
+		resp := sendCommand(t, engine, protocol.CmdSessionRestore, map[string]any{})
+		if !resp.OK {
+			t.Fatalf("%s: %+v", what, resp.Error)
+		}
+		payload, ok := resp.Payload.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: payload is not a JSON object: %#v", what, resp.Payload)
+		}
+		if payload["needsWorkspace"] != true {
+			t.Fatalf("%s: needsWorkspace = %v, want true", what, payload["needsWorkspace"])
+		}
+	}
+	assertFresh("session.restore (fresh)")
+	assertFresh("session.restore (fresh, spec consumed)")
+	assertFresh("session.restore (fresh, repeated)")
+
+	// The header is visible in the choose-workspace empty state, so the
+	// agent-name input commits on blur — agent.rename must be a no-op
+	// here: blank window stays blank, no shared state.json write.
+	resp := sendCommand(t, engine, protocol.CmdAgentRename, map[string]any{"name": "Bob"})
+	if !resp.OK {
+		t.Fatalf("agent.rename (fresh): %+v", resp.Error)
+	}
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snap.State.Workspace.Path != "" || snap.State.AgentSlug != "" || snap.State.AgentName != "" {
+		t.Fatalf("snapshot after agent.rename leaked a name: workspace=%q agentSlug=%q agentName=%q",
+			snap.State.Workspace.Path, snap.State.AgentSlug, snap.State.AgentName)
+	}
+
+	// No sidecar was started and no session.restored event was emitted.
+	if _, _, ok := collector.find(t, isEvent(protocol.EvSessionRestored)); ok {
+		t.Fatal("session.restored emitted by a fresh boot — sidecar must not start")
+	}
+
+	// The shared state.json must be untouched: a fresh boot never writes it.
+	b, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatalf("state.json must still exist: %v", err)
+	}
+	if string(b) != seed {
+		t.Fatalf("state.json was modified by a fresh boot:\nbefore: %s\nafter:  %s", seed, string(b))
+	}
+}
+
+// TestFreshBootClearsOnWorkspacePick pins the other half of the fresh
+// contract: picking a workspace clears the fresh marker, so the window
+// behaves like any other window from then on.
+func TestFreshBootClearsOnWorkspacePick(t *testing.T) {
+	configDir := t.TempDir()
+	seed := `{"workspacePath":"/tmp/shared-ws","workspaces":{"/tmp/shared-ws":{"lastAgent":"primary","agents":{"primary":{"name":"Primary"}}}}}`
+	if err := os.WriteFile(filepath.Join(configDir, "state.json"), []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	// One on-disk agent so the pick takes the needsPick path (no sidecar,
+	// no transcript restore).
+	agentDir := filepath.Join(workspace, ".coconut", "agents", "beta")
+	if err := os.MkdirAll(filepath.Join(agentDir, "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{
+		ConfigDir: configDir,
+		Emit:      collector.emit,
+		Boot:      &BootSpec{Fresh: true},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer engine.Shutdown()
+	go engine.Run(context.Background())
+
+	// Fresh window: still blank.
+	resp := sendCommand(t, engine, protocol.CmdSessionRestore, map[string]any{})
+	if !resp.OK {
+		t.Fatalf("session.restore (fresh): %+v", resp.Error)
+	}
+
+	// The user picks a workspace.
+	resp = sendCommand(t, engine, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+
+	// Freshness is over: the marker is cleared (safe to read — the respond
+	// channel orders the actor's write before this test goroutine's read).
+	// (A session.restore here would start a sidecar, which the sandbox
+	// cannot run; the flag assertion pins the contract instead.)
+	if engine.freshBoot {
+		t.Fatal("freshBoot still set after workspace.set — freshness must clear on pick")
+	}
+
+	// The picked workspace is now reflected in the snapshot.
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snap.State.Workspace.Path != workspace {
+		t.Fatalf("snapshot workspace = %q, want %q", snap.State.Workspace.Path, workspace)
+	}
+}

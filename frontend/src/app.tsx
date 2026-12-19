@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { BackendClient, BackendUnavailableError } from './backend'
 import { Cmd, type BackendMessage } from './protocol'
+import { Events } from '@wailsio/runtime'
 import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
@@ -23,12 +24,6 @@ export default function App() {
   // second subscription, leaving the app deaf to all backend events.
   // Cleanup must fully undo setup; setup must be safe to run twice.
   useEffect(() => {
-    // TEMP (flicker diagnosis): report UI lifecycle to the backend log.
-    const diag = (kind: string, detail?: string) => {
-      client.command(Cmd.Diagnostics, { kind, detail: detail ?? '' }).catch(() => {})
-    }
-    diag('page.load', window.location.href)
-
     // Buffer events until the initial snapshot lands, then flush in
     // order (Appendix A: connect → snapshot → live events).
     let gotSnapshot = false
@@ -40,12 +35,10 @@ export default function App() {
     const resync = async () => {
       if (resyncing) return
       resyncing = true
-      diag('store.resync', `lastSeq=${store.state.lastBackendSeq}`)
       try {
         const snap = await client.requestSnapshot()
         if (!cancelled) {
           store.applyBackendMessage(snap)
-          diag('store.snapshot', `seq=${(snap as { seq?: number }).seq ?? '?'}`)
         }
       } finally {
         resyncing = false
@@ -78,6 +71,22 @@ export default function App() {
       throw err
     }
 
+    // macOS menu bar ▸ Settings (⌘,) — issue #110: the native menu item
+    // emits a plain wails UI event (NOT a domain envelope; it bypasses the
+    // "backend" channel and the seq machinery). v3 broadcasts custom events
+    // app-wide, so filter by sender the same way the backend channel is
+    // filtered (store.ts), then take the same path as the header gear.
+    // Idempotent: always open, never toggle. ⌘, lives on the native item —
+    // the webview never sees the keypress, so there is no frontend binding.
+    let unsubscribeSettings: (() => void) | undefined
+    if (Events) {
+      unsubscribeSettings = Events.On('settings.open', (ev) => {
+        if (cancelled) return
+        if (ev.sender && store.windowName && ev.sender !== store.windowName) return
+        store.setSettingsOpen(true)
+      })
+    }
+
     void (async () => {
       try {
         const resp = await client.command<{ needsWorkspace?: boolean }>(Cmd.SessionRestore, {})
@@ -98,6 +107,7 @@ export default function App() {
     return () => {
       cancelled = true
       unsubscribe?.()
+      unsubscribeSettings?.()
     }
   }, [client])
 

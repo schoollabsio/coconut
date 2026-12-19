@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"log"
 	"os"
 	"strings"
 
@@ -69,14 +68,6 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 		e.cmdCustomProviderInfo(cmd, respond)
 	case protocol.CmdCustomProviderDiscover:
 		e.cmdCustomProviderDiscoverModels(cmd, respond)
-	case protocol.CmdDiagnostics:
-		var p struct {
-			Kind   string `json:"kind"`
-			Detail string `json:"detail"`
-		}
-		_ = json.Unmarshal(cmd.Payload, &p)
-		log.Printf("coconut-diagnostics: %s %s", p.Kind, p.Detail)
-		respond <- respondOK(cmd, map[string]any{})
 	default:
 		respond <- respondErr(cmd, "unknown_command", "unknown command: "+cmd.Name)
 	}
@@ -112,6 +103,17 @@ func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, f
 // (new window opened for a specific agent) takes precedence: it opens
 // that agent in that workspace.
 func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
+	// Fresh window (issue #106): durable freshness — every restore answers
+	// needsWorkspace and the engine never falls into the shared last-agent
+	// restore path, never starts a sidecar, and never writes state.json.
+	// Distinct from the WorkspacePath == "" fallthrough below (the main
+	// window's shared last-agent path). Cleared in cmdWorkspaceSet when the
+	// user actually picks a workspace.
+	if e.freshBoot {
+		e.bootSpec = nil
+		respond <- respondOK(cmd, map[string]any{"needsWorkspace": true})
+		return
+	}
 	if boot := e.bootSpec; boot != nil && boot.WorkspacePath != "" {
 		e.bootSpec = nil
 		e.state.workspacePath = boot.WorkspacePath
@@ -247,6 +249,15 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_payload", "agent.rename needs {name}")
 		return
 	}
+	// Fresh (blank) window (issue #106): there is no agent to rename and
+	// the window stays blank for its lifetime — acknowledge the rename but
+	// never mutate in-memory state or write the shared state.json. The
+	// header is visible in the choose-workspace empty state, so this is
+	// reachable there (blur commits "Untitled Agent").
+	if e.freshBoot {
+		respond <- respondOK(cmd, nil)
+		return
+	}
 	e.state.agentName = p.Name
 	if e.state.workspacePath != "" && e.state.agentSlug != "" {
 		agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
@@ -305,6 +316,10 @@ func (e *Engine) cmdWorkspaceSet(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_workspace", "not a directory: "+p.Path)
 		return
 	}
+
+	// The user picked a workspace: the fresh (blank) window is no longer
+	// blank — freshness is over and the normal pick path resumes.
+	e.freshBoot = false
 
 	// Restart the world on workspace change.
 	e.stopSidecarLocked()
@@ -421,10 +436,7 @@ func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
 	}
 	// The agent is running again (tool now executing / declining).
 	e.setStatus(protocol.StatusThinking, cmd.ID)
-	e.emitEvent(protocol.EvApprovalResolved, protocol.ApprovalResolvedPayload{
-		ApprovalID: p.ApprovalID,
-		Decision:   p.Decision,
-	}, cmd.ID)
+	e.emitEvent(protocol.EvApprovalResolved, protocol.ApprovalResolvedPayload(p), cmd.ID)
 	respond <- respondOK(cmd, nil)
 }
 
@@ -482,7 +494,7 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 
 	prev, _ := loadSettingsYAML(e.cfg.ConfigDir)
 
-	cfg, problems, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
+	cfg, _, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
 	if err != nil {
 		respond <- respondErr(cmd, "persist_failed", err.Error())
 		return
@@ -495,7 +507,7 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 		e.state.settings.EnsureBashWhitelist(strings.Split(extra, ",")...)
 	}
 	e.state.settingsRaw = p.YAML
-	e.emitEvent(protocol.EvSettingsChanged, protocol.SettingsYAMLPayload{YAML: p.YAML}, cmd.ID)
+	e.emitEvent(protocol.EvSettingsChanged, protocol.SettingsYAMLPayload(p), cmd.ID)
 
 	// Deprecation migration: a built-in provider's top-level apiKey moves
 	// to pi's credential store (auth.json). Best-effort, notified.

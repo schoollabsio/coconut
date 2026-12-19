@@ -61,9 +61,11 @@ export interface AuthLoginFlow {
 export interface AuthState {
   /** auth.status result (providers + credential status). */
   status: AuthStatusResult | null
-  /** auth.models result for `modelsFor`. */
-  models: AuthModel[]
-  modelsFor: string
+  /** auth.models results keyed by provider id — the composer combobox lists
+   *  every signed-in provider's models, the Provider pane the selected one.
+   *  A provider absent from the map has not been fetched (or was cleared).
+   *  An empty array means the fetch landed with no models. */
+  modelsByProvider: Record<string, AuthModel[]>
   /** Active login flow (at most one). */
   login: AuthLoginFlow | null
 }
@@ -160,8 +162,7 @@ export const initialState: UIState = {
   agentList: [],
   auth: {
     status: null,
-    models: [],
-    modelsFor: '',
+    modelsByProvider: {},
     login: null,
   },
   notifications: [],

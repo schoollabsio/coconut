@@ -44,9 +44,9 @@ type domainState struct {
 	thinkMs    int64
 
 	// pi-side correlation
-	toolArgs          map[string]toolStartInfo // toolCallId → args snapshot
-	pendingByID       map[string]pendingApproval
-	restoredToolCalls []restoredToolCall
+	toolArgs           map[string]toolStartInfo // toolCallId → args snapshot
+	pendingByID        map[string]pendingApproval
+	restoredToolCalls  []restoredToolCall
 	dismissedToolCalls map[string]bool // toolCallId → user dismissed the approval
 	// live thinking level (refreshed from get_state + thinking_level_changed)
 	thinkingLevel string
@@ -56,13 +56,13 @@ type toolStartInfo struct {
 	ToolName   string
 	Path       string
 	Command    string
-	What       string // tool call's action description, if provided
-	Why        string // tool call's rationale, if provided
+	What       string   // tool call's action description, if provided
+	Why        string   // tool call's rationale, if provided
 	Steps      []string // agent-written step-by-step breakdown (gated tools)
-	Content    string // show_content composed-document payload
-	File       string // show_content render-an-existing-file payload
-	Format     string // show_content display format: "markdown" (default) | "html"
-	GroupLabel string // agent-assigned label for tool call grouping
+	Content    string   // show_content composed-document payload
+	File       string   // show_content render-an-existing-file payload
+	Format     string   // show_content display format: "markdown" (default) | "html"
+	GroupLabel string   // agent-assigned label for tool call grouping
 	Args       map[string]any
 }
 
@@ -80,9 +80,9 @@ type pendingApproval struct {
 
 func newDomainState() *domainState {
 	return &domainState{
-		agentStatus: protocol.StatusIdle,
-		toolArgs:    map[string]toolStartInfo{},
-		pendingByID: map[string]pendingApproval{},
+		agentStatus:        protocol.StatusIdle,
+		toolArgs:           map[string]toolStartInfo{},
+		pendingByID:        map[string]pendingApproval{},
 		dismissedToolCalls: map[string]bool{},
 	}
 }
