@@ -111,6 +111,15 @@ const (
 	CmdAuthLogout      = "auth.logout"       // remove a provider credential
 	CmdAuthSetApiKey   = "auth.set_api_key"  // store an API key credential
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
+
+	// Update (issue #102). Manager-level: handled in App.Command BEFORE
+	// the window lookup (mirroring app.version / window.new) — no engine,
+	// no per-window seq space. The App facade injects the dependencies
+	// (stamped main.version, core.ConfigDir, os.Executable target
+	// resolution, browser open, quit hook) into internal/update.
+	CmdUpdateCheck       = "update.check"        // check releases/latest (24h cache; force refetches)
+	CmdUpdateInstall     = "update.install"      // download + verify + stage + swap the running .app
+	CmdUpdateOpenRelease = "update.open_release" // universal fallback: open the release page in the browser
 )
 
 // ---------------------------------------------------------------------------
@@ -149,6 +158,13 @@ const (
 	EvAuthLoginCompleted = "auth.login.completed"
 	EvAuthLoginCancelled = "auth.login.cancelled"
 	EvAuthLoginFailed    = "auth.login.failed"
+
+	// EvUpdateAvailable is a MANAGER-level backend event (issue #102):
+	// emitted by App.Command (not an engine) to ALL open windows with
+	// seq: 0, payload byte-identical to the update.check response. The
+	// frontend applies it by name, outside the per-window seq pipeline
+	// (seq 0 never participates in gap/resync logic).
+	EvUpdateAvailable = "update.available"
 )
 
 // Stream (unsequenced) names.
@@ -249,6 +265,47 @@ type WindowNewPayload struct {
 // binary version (ldflags -X main.version; see docs/plans/update-feature-plan.md).
 type AppVersionPayload struct {
 	Version string `json:"version"`
+}
+
+// ---------------------------------------------------------------------------
+// Update payloads (issue #102 — keep frontend/src/protocol.ts in sync)
+// ---------------------------------------------------------------------------
+
+// UpdateCheckRequest is the update.check payload. Force bypasses the
+// 24h cache (<configDir>/update-cache.json) and refetches
+// releases/latest.
+type UpdateCheckRequest struct {
+	Force bool `json:"force,omitempty"`
+}
+
+// UpdateCheckResult is the single schema shared by the update.check
+// response and the update.available event payload (byte-identical by
+// construction: both marshal this struct). Only a strictly greater,
+// strictly-semver release tag yields available: true; a dev/unparseable
+// currentVersion is "not a release" (available: false); failures are
+// silent (available: false + Error code, no event, no cache write).
+type UpdateCheckResult struct {
+	Available      bool   `json:"available"`
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion,omitempty"` // verbatim release tag_name
+	ReleaseURL     string `json:"releaseUrl,omitempty"`    // release html_url
+	Notes          string `json:"notes,omitempty"`         // release body
+	Error          string `json:"error,omitempty"`         // stable failure code ("" on success)
+}
+
+// UpdateInstallResult is the update.install payload. Started=true means
+// the detached helper was spawned and the app is about to quit; every
+// failure is an in-envelope error, never a payload.
+type UpdateInstallResult struct {
+	Started bool   `json:"started"`
+	Tag     string `json:"tag,omitempty"`
+}
+
+// UpdateOpenReleaseRequest is the update.open_release payload. URL is
+// optional: empty falls back to the cached release URL, then the
+// hard-coded releases page.
+type UpdateOpenReleaseRequest struct {
+	URL string `json:"url,omitempty"`
 }
 
 type AgentStartPayload struct {
