@@ -159,12 +159,13 @@ export class UIStore implements EventCtx {
     authActions.setAuthStatus(this, status)
   }
 
+  /** Cache one provider's auth.models result (keyed by provider id). */
   setAuthModels(models: AuthModel[], provider: string) {
     authActions.setAuthModels(this, models, provider)
   }
 
-  /** Drop the cached auth.models result so the next read refetches it. Called
-   *  when settings change — models.json may have been rewritten. */
+  /** Drop every cached auth.models result so the next read refetches it.
+   *  Called when settings change — models.json may have been rewritten. */
   clearAuthModels() {
     authActions.clearAuthModels(this)
   }

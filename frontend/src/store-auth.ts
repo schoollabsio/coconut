@@ -21,17 +21,21 @@ export interface AuthCtx {
 export function setAuthStatus(ctx: AuthCtx, status: AuthStatusResult | null): void {
   const a = ctx.state.auth
   const login = a.login && a.login.result === null ? a.login : null
-  ctx.set({ auth: { status, models: a.models, modelsFor: a.modelsFor, login } })
+  ctx.set({ auth: { status, modelsByProvider: a.modelsByProvider, login } })
 }
 
+/** Cache one provider's auth.models result (per-provider map: the composer
+ *  combobox lists every signed-in provider, the Provider pane the selected). */
 export function setAuthModels(ctx: AuthCtx, models: AuthModel[], provider: string): void {
-  ctx.set({ auth: { ...ctx.state.auth, models, modelsFor: provider } })
+  ctx.set({
+    auth: { ...ctx.state.auth, modelsByProvider: { ...ctx.state.auth.modelsByProvider, [provider]: models } },
+  })
 }
 
-/** Drop the cached auth.models result so the next read refetches it — called
- *  when settings change, since models.json may have been rewritten. */
+/** Drop every cached auth.models result so the next read refetches it —
+ *  called when settings change, since models.json may have been rewritten. */
 export function clearAuthModels(ctx: AuthCtx): void {
-  ctx.set({ auth: { ...ctx.state.auth, models: [], modelsFor: '' } })
+  ctx.set({ auth: { ...ctx.state.auth, modelsByProvider: {} } })
 }
 
 /** Begin tracking a login flow (from the auth.login response). */
