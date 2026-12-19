@@ -3,7 +3,7 @@
 A desktop coding-agent app: chat with an agent that works in a folder you
 choose, watch its unified railed timeline of messages and tool calls, and
 approve every file edit before it lands. Agent output documents render
-into a fenced content panel.
+into a fenced content modal.
 
 Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, [docs/plans/PLAN.md](docs/plans/PLAN.md) for the full spec, [docs/vocabulary.md](docs/vocabulary.md) for the canonical definitions of core concepts):
 
@@ -28,16 +28,16 @@ Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, 
   — owns domain state, normalizes pi events, sequences everything with a
   global `seq`, serves snapshots, bridges approvals, and owns the helper
   lifecycle.
-- **React frontend** (`frontend/`) — event-driven UI: two-panel layout
-  (chat timeline | content panel), resizable/collapsible, and a sidebar
-  settings modal (structured Provider panel + raw YAML Advanced pane).
+- **React frontend** (`frontend/`) — event-driven UI: a chat timeline plus a
+  content modal that floats over the chat, and a sidebar settings modal
+  (structured Provider pane + raw YAML Advanced pane).
 - **Per-agent system prompts** — each agent can carry custom instructions
   (`.coconut/agents/<slug>/system-prompt.md`), editable from the Agents &
   sessions dialog. The extension appends them to the system prompt on every
   run, so saving applies to the next message without a restart.
 - **Content library** — every `show_content` document persists under
   `.coconut/agents/<slug>/content/` (per agent, shared across its sessions)
-  and is browsable from the panel header's filterable dropdown, newest
+  and is browsable from the modal header's filterable dropdown, newest
   first — even while an approval is pending.
 
 ## Develop

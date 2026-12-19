@@ -1,9 +1,9 @@
-# AGENTS.md — Coconut: A human-in-the-loop coding agent
+# agents.md — Coconut: A human-in-the-loop coding agent
 
 Coconut is a desktop coding-agent app: chat with an agent that works in a
 folder you choose, watch its unified railed timeline of messages and tool
 calls, and approve every file edit before it lands. Agent output documents
-render into a fenced content panel.
+render into a fenced content modal.
 
 Architecture:
 
@@ -22,10 +22,10 @@ Architecture:
 - **Go backend** (`internal/core`, `internal/piadapter`, `internal/protocol`) —
   owns domain state, normalizes pi events, sequences everything with a global
   `seq`, serves snapshots, and bridges approvals. Single-writer actor.
-- **React frontend** (`frontend/`) — event-driven UI: two-panel layout
-  (chat timeline | content panel), resizable/collapsible, and a sidebar
-  settings modal (structured **Provider** panel + raw YAML **Advanced**
-  pane).
+- **React frontend** (`frontend/`) — event-driven UI: a chat timeline plus a
+  content modal (`components/content-modal.tsx`) that floats over the chat,
+  and a sidebar settings modal (structured **Provider** pane, split across
+  `components/provider/*`, + raw YAML **Advanced** pane as the escape hatch).
 
 Read `docs/plans/PLAN.md` (the full technical spec) and `README.md` first.
 
@@ -103,34 +103,34 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 ├── app.go, main.go            # Wails app bindings (Command / RequestSnapshot / emit)
 ├── docs/plans/PLAN.md         # Technical specification (read this)
 ├── docs/mockups/             # Design mockups
-├── AGENTS.md                  # This file
+├── agents.md                  # This file
 ├── README.md                  # Project overview + dev/packaging instructions
 ├── frontend/                  # React + TypeScript + Vite + Tailwind
 │   ├── src/
 │   │   ├── backend.ts         # BackendClient: Wails ↔ protocol bridge
 │   │   ├── protocol.ts        # Mirror of internal/protocol (keep in sync)
 │   │   ├── timeline.ts        # pure buildTimeline(messages, toolCalls)
-│   │   ├── railGeometry.ts    # measured bullets → SVG rail paths
-│   │   ├── approvalActions.ts  # global ⌘⏎ approval targeting / dismiss-on-send
+│   │   ├── rail-geometry.ts   # measured bullets → SVG rail paths
+│   │   ├── approval-actions.ts # global ⌘⏎ approval targeting / dismiss-on-send
 │   │   ├── store.ts           # UIStore (single client-side state store; auth slice)
 │   │   ├── store.test.ts      # Vitest tests for the store
-│   │   ├── storeState.ts      # UIState / auth / notification types + initial value
-│   │   ├── storeEvents.ts     # EventCtx + event-name → handler registry
-│   │   ├── storeAgentEvents.ts # agent run / message / tool + approval handlers
-│   │   ├── storeContentEvents.ts # content / settings / session / workspace handlers
-│   │   ├── storeAuthEvents.ts # auth.login.* flow handlers
-│   │   ├── storeSnapshot.ts   # pure snapshot → state patch (focus reconciliation)
-│   │   ├── storeStreams.ts    # cumulative token/thinking payload application
-│   │   ├── App.tsx            # Orchestrator: connect → snapshot → live events
-│   │   ├── useAuthStatus.ts   # header chip: keep provider credential status fresh
-│   │   ├── yamlPatch.ts       # pure settings.yaml provider/model rewrite (tested)
-│   │   ├── components/        # Chat, ContentPanel, Header, SettingsModal, AdvancedPanel
-│   │   │   ├── chat/          # ChatList, ChatForm, rail rows, chatUtils
+│   │   ├── store-state.ts     # UIState / auth / notification types + initial value
+│   │   ├── store-events.ts    # EventCtx + event-name → handler registry
+│   │   ├── store-agent-events.ts # agent run / message / tool + approval handlers
+│   │   ├── store-content-events.ts # content / settings / session / workspace handlers
+│   │   ├── store-auth-events.ts # auth.login.* flow handlers
+│   │   ├── store-snapshot.ts  # pure snapshot → state patch (focus reconciliation)
+│   │   ├── store-streams.ts   # cumulative token/thinking payload application
+│   │   ├── app.tsx            # Orchestrator: connect → snapshot → live events
+│   │   ├── use-auth-status.ts # header chip: keep provider credential status fresh
+│   │   ├── yaml-patch.ts      # pure settings.yaml provider/model rewrite (tested)
+│   │   ├── components/        # Chat, ContentModal, Header, SettingsModal
+│   │   │   ├── chat/          # ChatList, ChatForm, rail rows, chat-utils
 │   │   │   ├── content/       # ToolCallView, ContentPicker, DiffView, HtmlPreview,
-│   │   │   │                  # EmptyPanel, panelHeader…
+│   │   │   │                  # EmptyPanel, panelHeader… (views inside the modal)
 │   │   │   ├── provider/      # the ProviderPanel split (select, credentials,
 │   │   │   │                  # model select, login flow, apply)
-│   │   │   └── AgentPicker/   # agent/session browser (+ SystemPromptSection)
+│   │   │   └── agent-picker/  # agent/session browser (+ SystemPromptSection)
 │   │   └── index.css          # Tailwind import
 │   └── dist/                  # Embedded via go:embed (built by `bun run build`)
 ├── internal/
@@ -235,7 +235,7 @@ with a warning instead of blocking the commit.
    `protocol.ApprovalKind*`.
 3. In `internal/protocol/protocol.go`: add the kind constant and the
    relevant `ApprovalRequest` fields (mirrored in `frontend/src/protocol.ts`).
-4. In `frontend/src/components/chat/ApprovalCardRow.tsx`: render the new kind's
+4. In `frontend/src/components/chat/approval-card-row.tsx`: render the new kind's
    card body — What/Why, the steps breakdown, and the Approve/Dismiss row are
    shared, so usually only the command/path/diff slot is kind-specific.
 
@@ -252,8 +252,9 @@ with a warning instead of blocking the commit.
 1. Add `EvXxx = "xxx"` in `internal/protocol/protocol.go` AND
    `Ev.Xxx = "xxx"` in `frontend/src/protocol.ts`.
 2. Emit it in `internal/core/normalize.go` via `e.emitEvent(...)`.
-3. Add a handler to the matching table (`storeAgentEvents.ts` / `storeContentEvents.ts`
-   / `storeAuthEvents.ts`) keyed by `Ev.Xxx`; `storeEvents.ts` composes them.
+3. Add a handler to the matching table (`store-agent-events.ts` /
+   `store-content-events.ts` / `store-auth-events.ts`) keyed by `Ev.Xxx`;
+   `store-events.ts` composes them.
    `applyEvent` only sequences (duplicate drop, seq-gap resync) and dispatches —
    it holds no domain logic. An event name with no entry is ignored (safe to
    skip v1 events your component doesn't need).
@@ -273,7 +274,7 @@ The diff is computed server-side in `internal/core/diff.go`:
 newContent; `buildUnifiedDiff` renders `--- a/file` / `+++ b/file` headers,
 a `@@ proposed changes @@` hunk header, 3 lines of context, and `…`
 elisions for collapsed context. The frontend (`DiffView` in
-`components/content/DiffView.tsx`) renders by prefix: ` `, `-`, `+`, `@`, `…`.
+`components/content/diff-view.tsx`) renders by prefix: ` `, `-`, `+`, `@`, `…`.
 
 ---
 
@@ -326,7 +327,7 @@ All messages share the base envelope: `{type, id?, payload, correlationId?, erro
 | `agent.completed` | No | Agent run finished |
 | `agent.failed` | No | Agent run failed |
 | `agent.sidecar.lost` | No | Sidecar process exited unexpectedly |
-| `content.updated` | No | show_content document promoted to content panel |
+| `content.updated` | No | show_content document promoted to the content modal |
 | `settings.changed` | No | Settings updated |
 | `notification.created` | No | Show a notification |
 | `auth.login.started` | No | Login flow started (`{loginId, provider, authType}`) |
@@ -348,8 +349,8 @@ All messages share the base envelope: `{type, id?, payload, correlationId?, erro
 | `propose_edit` | `path`, `what`, `why`, `steps`, `diff` |
 | `bash` | `command`, `what`, `why`, `steps` |
 
-Approvals are chat-first: the panel shows a tool call's detail (and pinned
-diffs), never an approval. The approval card lives in the chat timeline.
+Approvals are chat-first: the content modal shows a tool call's detail (and
+pinned diffs), never an approval. The approval card lives in the chat timeline.
 
 ### Approval decisions
 `allow` (approve) or `dismiss` (skip — the agent is told in chat, not retried automatically).
@@ -385,7 +386,7 @@ Translates raw pi events into domain mutations + backend emissions.
 `setStatus` only emits `agent.status.changed` on transitions.
 `extension_ui_request` events with `coconut://` titles are bridged to
 approval requests; `notify` method events pass through as notifications.
-`show_content` completions promote the call args into the content panel
+`show_content` completions promote the call args into the content modal
 doc: mode A (`path`+`content`) renders the composed document; mode B
 (`file`) re-reads the named file off disk (relative to the workspace) so
 its contents never enter the model transcript. Errors become notifications.
@@ -507,29 +508,29 @@ used to inline lives in the `store*` modules beside it.
   or `bufferStream`.
 - `applyEvent` — seq-gap detection → `resync()`, then `EVENT_HANDLERS[ev.name]`.
   It owns sequencing only; domain mutation lives in the handler tables.
-- `storeState.ts` — `UIState` / `AuthState` / `AuthLoginFlow` / `Notification`
+- `store-state.ts` — `UIState` / `AuthState` / `AuthLoginFlow` / `Notification`
   plus `initialState`, no behavior. `store.ts` re-exports the types so
   components still import them from `'./store'`; helper modules import them here.
-- `storeEvents.ts` — `EventCtx` (the narrow slice of the store a handler may
+- `store-events.ts` — `EventCtx` (the narrow slice of the store a handler may
   touch) plus the composed `Ev.*` → handler registry. The domain tables:
-  `storeAgentEvents.ts` (agent run, messages, tool calls, approvals),
-  `storeContentEvents.ts` (content / library / settings / window / notification,
-  workspace / session-restore / reset), `storeAuthEvents.ts` (the six
+  `store-agent-events.ts` (agent run, messages, tool calls, approvals),
+  `store-content-events.ts` (content / library / settings / window / notification,
+  workspace / session-restore / reset), `store-auth-events.ts` (the six
   `auth.login.*` events; terminal ones guarded by `loginId`).
   UIStore `implements EventCtx` and passes itself, so handlers read live state.
   `set` / `setAgent` / `finalized` are public only because those modules live
   outside the class — treat them as store-internal.
-- `storeSnapshot.ts` — `snapshotPatch(prev, snap)`: the authoritative snapshot
+- `store-snapshot.ts` — `snapshotPatch(prev, snap)`: the authoritative snapshot
   expressed as a pure patch. Focus ids are reconciled against the snapshot's own
   lists (a stale id would block auto-focus forever) and a content pin survives
   only while its document does.
-- `storeStreams.ts` — `applyStreamPayload(ctx, name, payload)` applies the
+- `store-streams.ts` — `applyStreamPayload(ctx, name, payload)` applies the
   cumulative payloads once `bufferStream` has coalesced them per
   `requestAnimationFrame`; both branches tolerate landing after the finalizing
   event (never reviving a terminal status or a finalized message id).
 - Does NOT own domain truth; derives UI state from backend messages.
 
-### App.tsx (`frontend/src/App.tsx`)
+### app.tsx (`frontend/src/app.tsx`)
 Bootstrapper:
 1. Connects to backend (buffers events until snapshot lands).
 2. Sends `session.restore`.
@@ -540,49 +541,50 @@ Bootstrapper:
 effects. Cleanup must fully undo setup; setup must be safe to run twice.
 
 ### Components (`frontend/src/components/`)
-- **Header.tsx** — agent name (rename), agents/sessions picker button, new-session button, workspace picker, settings gear.
-- **AgentPicker/** — agent/session browser modal (`index.tsx` with `AgentList`,
-  `SessionList`, `SystemPromptSection`): agents left, sessions right, new-agent +
-  new-session actions. `AgentPicker.tsx` is a re-export shim, so
-  `./components/AgentPicker` resolves to the directory.
-- **Chat.tsx** — unified railed timeline: messages + tool calls, sticky
+- **Header** (`header.tsx`) — agent name (rename), agents/sessions picker button, new-session button, workspace picker, settings gear.
+- **AgentPicker** (`agent-picker/`) — agent/session browser modal (`agent-picker/index.tsx` with
+  `AgentList`, `SessionList`, `SystemPromptSection`): agents left, sessions right, new-agent +
+  new-session actions. `agent-picker.tsx` is a re-export shim, so
+  `./components/agent-picker` resolves to the directory.
+- **Chat** (`chat.tsx`) — unified railed timeline: messages + tool calls, sticky
   latest user prompt, inline approval cards, and live/folded thinking. It keeps
   only the wiring (timeline build, rail measurement, auto-follow, prompt pin) and
   composes `chat/`: `ChatList` (the scroller, rows, rail overlay, approval cards,
-  busy hint), `ChatForm` (the input), the row components, and `chatUtils`
-  (`buildRailRows`, `isNearBottom`, thinking-duration formatting).
-- **ContentPanel.tsx** — the panel's precedence and header line only: which view
-  wins (focused tool > pinned diff > pinned/latest content > empty, via
-  `resolvePanelView`; approvals are chat-only and never occupy the panel) and the dot/file/status it prints
-  (`panelHeader`). Every view lives in `content/`: `ToolCallView` (what/why/steps/command), `HtmlPreview`,
-  `EmptyPanel`, `ContentPicker` (the library dropdown), `DiffView`, and the shared `Field`/`Prose`/`Meta` blocks in `fields.tsx`.
-- **SettingsModal.tsx** — sidebar shell: **Provider** (default) and
-  **Advanced** panes; defaults back to Provider on each open.
+  busy hint), `ChatForm` (the input), the row components, and `chat/chat-utils.ts`
+  (`buildRailRows`, `isNearBottom`, group/paragraph helpers).
+- **ContentModal** (`content-modal.tsx`) — the content modal that floats over the
+  chat (replacing the old right-hand content sidebar): the modal's precedence and
+  header line only — which view wins (focused tool > pinned diff > pinned/latest
+  content > empty, via `resolvePanelView`; approvals are chat-only and never
+  occupy the modal) and the dot/file/status it prints (`panelHeader`). Every view
+  lives in `content/`: `ToolCallView` (what/why/steps/command), `HtmlPreview`,
+  `EmptyPanel`, `ContentPicker` (the library dropdown), `DiffView`, and the shared
+  `Field`/`Prose`/`Meta` blocks in `content/fields.tsx`.
+- **SettingsModal** (`settings-modal.tsx`) — sidebar shell: **Provider** (default)
+  and **Advanced** panes; defaults back to Provider on each open.
 - **provider/** — the structured provider UI, split out of the old single
-  `ProviderPanel.tsx`: `ProviderPanel.tsx` composes `ProviderSelect`,
+  provider panel module: `provider/provider-panel.tsx` composes `ProviderSelect`,
   `CredentialCard` (status chip, sign-out, OAuth sign-in, API-key entry),
   `ModelSelect` (`auth.models`) and `ApplyFooter`, plus `LoginFlowCard` /
   `LoginPromptForm` / `LoginStepLine` / `LoginOutcome` for the in-flight sign-in
   card that renders the `auth.login.*` events (device code / auth URL / prompt
   forms, submit/skip/cancel, outcome banner). Shared state lives in
-  `useProviderAuth` (status + models fetch, the selection tracked across both
-  dropdowns); the Apply round-trip is `applyProviderModel.ts` — it rewrites the
-  top-level `provider:`/`model:` lines via `withProviderModel` in `yamlPatch.ts`
+  `use-provider-auth.ts` (the `useProviderAuth` hook: status + models fetch, the selection tracked across both
+  dropdowns); the Apply round-trip is `apply-provider-model.ts` — it rewrites the
+  top-level `provider:`/`model:` lines via `withProviderModel` in `yaml-patch.ts`
   → `settings.save`.
-- **AdvancedPanel.tsx** — raw YAML editor with live validation (debounced),
-  errors block save, warnings are informational.
-- **ProviderModelPicker.tsx** — header chip showing the live session's
-  `<provider> / <model>`; each half is a quick picker (signed-in providers
-  + "Manage providers…" / the provider's models) that applies via
-  `settings.save`. Driven by `auth.status` (`useAuthStatus` hook: fetches
-  once, refetches on `settings.changed`), so it tracks the live session.
-  Model refs are normalized by `modelRef.ts` (strip provider prefix /
-  `:thinking` suffix; friendly display names).
-- **Header.tsx** renders the picker (`ProviderModelPicker`) next to the
+- **AdvancedPanel** (`advanced-panel.tsx`) — raw YAML editor with live validation
+  (debounced), errors block save, warnings are informational.
+- **ProviderModelPicker** (`provider-model-picker.tsx`) — header chip showing the
+  live session's `<provider> / <model>`; each half is a quick picker (signed-in
+  providers + "Manage providers…" / the provider's models) that applies via
+  `settings.save`. Driven by `auth.status` (`useAuthStatus` hook in
+  `use-auth-status.ts`: fetches once, refetches on `settings.changed`), so it
+  tracks the live session. Model refs are normalized by `model-ref.ts` (strip
+  provider prefix / `:thinking` suffix; friendly display names).
+- **Header** (`header.tsx`) renders the picker (`ProviderModelPicker`) next to the
   settings gear.
-- **ColumnGrid.tsx** — resizable layout for chat | content, with a single
-  handle that can collapse the content pane.
-- **Markdown.tsx** — react-markdown renderer for content docs.
+- **Markdown** (`markdown.tsx`) — react-markdown renderer for content docs.
 
 ---
 
@@ -599,11 +601,11 @@ cd frontend && npx vitest run       # UI store tests
   snapshot verification. Also tests sequence monotonicity.
 - Frontend store tests use Vitest: `store.test.ts` covers the store end-to-end
   (snapshot application, event ordering, seq-gap recovery, stream coalescing,
-  approval state transitions); `storeSnapshot.test.ts` and `storeStreams.test.ts`
+  approval state transitions); `store-snapshot.test.ts` and `store-streams.test.ts`
   cover the extracted pure/helper modules directly — focus reconciliation and
   pin survival, and the races where an unsequenced stream flushes after the
   finalizing event.
-- The extracted store modules (`storeSnapshot.ts`, `storeStreams.ts`, the
+- The extracted store modules (`store-snapshot.ts`, `store-streams.ts`, the
   handler tables) take an `EventCtx` or plain args, so new logic there is
   unit-testable without a store round-trip.
 - `testdata/scenarios/*.json` drive fakepi for integration scenarios.
