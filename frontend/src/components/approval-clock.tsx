@@ -55,7 +55,7 @@ export function ApprovalClock({
     // one-line fact, kept out of the badge slot so the card never invents
     // a ring that would lie about a deadline that already passed.
     return (
-      <div className={`whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-[11px] text-mute ${className}`}>
+      <div className={`whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-xs text-mute ${className}`}>
         {view.label}
       </div>
     )
@@ -82,7 +82,7 @@ export function ApprovalClock({
       />
       {/* Face: dark disc with the time left. */}
       <div className="absolute inset-[7px] flex items-center justify-center rounded-full border border-line bg-[#14161a] group-hover:opacity-0 transition-opacity">
-        <span className="font-mono text-[11px] font-semibold leading-none tabular-nums text-warn">
+        <span className="font-mono text-xs font-semibold leading-none tabular-nums text-warn">
           {secondsLabel(view.leftMs)}
         </span>
       </div>

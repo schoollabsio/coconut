@@ -8,6 +8,7 @@
   --surface: #15171A;     /* Subtle background — panels, sidebars, cards */
   --surface-2: #1C1F24;   /* Muted background — hover surfaces, raised panels */
   --border: #262A30;      /* Border */
+  --border-strong: #3B4148; /* Strong border — raised outlines, rail lines */
 
   /* Text */
   --text: #FFFFFF;        /* Primary text */
@@ -35,6 +36,7 @@
   --danger: #E06458;    /* Danger / errors */
   --info: #7BA6C8;      /* Info / neutral */
   --blue: #7BA6C8;      /* Link/action (view diff) */
+  --pink: #E0558A;      /* Compaction rail (dark pink) */
 
   /* Spacing (one 4px-based scale). --space-5/6/7 intentionally diverge from
      Tailwind's default scale so spacing is canonical, not coincidental. */
@@ -50,20 +52,32 @@
   --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  /* Type scale (canonical sizes). */
-  --text-xs: 12px;      /* eyebrows, meta */
-  --text-sm: 13px;      /* secondary meta, helper text */
-  --text-base: 15px;    /* body */
-  --text-md: 17px;      /* strong card title / message lead */
-  --text-lg: 24px;      /* section heading */
-  --text-xl: 32px;      /* page / title */
+  /* Type scale (canonical sizes). Every text size in the app maps to one of
+     these tokens — no sub-12px sizes and no off-scale px values anywhere.
+     Note: the `text-base` utility name is ambiguous — the --color-base token
+     below makes Tailwind compile `text-base` to a color utility, not a
+     font-size. Consumers that need the 15px body size reference the token
+     directly (`[font-size:var(--text-base)]` or plain CSS) until the base
+     color token is renamed. */
+  --text-xs: 12px;      /* eyebrows, meta, micro-labels, thinking */
+  --text-sm: 13px;      /* secondary meta, helper text, tool rows */
+  --text-base: 15px;    /* body (grid baseline) */
+  --text-md: 17px;      /* message lead / strong card title */
+  --text-md-lg: 20px;   /* h3 / subheading (closes the 17→24 gap) */
+  --text-lg: 24px;      /* section heading / h2 */
+  --text-xl: 32px;      /* page title / h1 */
   --text-2xl: 40px;     /* rare hero */
 
-  /* Line-heights: tight for titles, loose for prose, snug for code. */
-  --lh-tight: 1.15;     /* titles */
-  --lh-snug: 1.3;       /* card title */
-  --lh-body: 1.6;       /* prose */
+  /* Line-heights: one body line-height for all prose; nothing drifts to 2.0. */
+  --lh-tight: 1.15;     /* titles, hero */
+  --lh-snug: 1.3;       /* card titles, headings */
+  --lh-body: 1.6;       /* prose, body, thinking */
   --lh-code: 1.4;       /* code */
+
+  /* Weight vocabulary: metadata is distinguished by weight + opacity, not by
+     invented sizes. */
+  --font-body: 400;     /* default copy */
+  --font-lead: 500;     /* message lead, card "what", secondary labels */
 
   /* Inline/block code: compact, no big pill, tight leading. */
   --code-size: 0.9em;
@@ -88,60 +102,84 @@
   --table-header-tracking: 0.04em;
 }
 
-/* Tailwind v4 theme: semantic utilities (bg-base, text-mute, …). */
+/* Tailwind v4 theme: semantic utilities (bg-base, text-mute, …).
+ *
+ * One source of truth: :root above is canonical and every value here is a
+ * reference to it — no literal is duplicated. Tailwind picks up the text,
+ * leading, and font tokens below to generate the matching utilities; the
+ * --text-*--line-height companions pin every text utility to a canonical
+ * line-height token, so a bare text-xs/text-sm can never inherit Tailwind's
+ * default companions (which reach 2.0 — the drift this issue eliminates).
+ * There is intentionally no tailwind.config.js: that would reintroduce a
+ * second source of truth. */
 @theme {
-  --color-base: #0E0F11;
-  --color-inset: #0A0B0C;
-  --color-onaccent: #0A0B0C;
-  --color-surface: #15171A;
-  --color-surface2: #1C1F24;
-  --color-raised: #262A30;
-  --color-line: #262A30;
-  --color-linestrong: #3B4148;
-  --color-ink: #FFFFFF;
-  --color-mute: #C9CED6;
-  --color-dim: #8C939C;
-  --color-accent: #58C97E;
-  --color-accenthover: #71E19B;
-  --color-accentsoft: rgb(88 201 126 / 0.14);
-  --color-greenpressed: #3EA965;
-  --color-focusring: rgb(88 201 126 / 0.38);
-  --color-brown: #A9784F;
-  --color-brownbright: #C69A72;
-  --color-browndeep: #6F4F36;
-  --color-brownsoft: rgb(169 120 79 / 0.14);
-  --color-brownborder: rgb(169 120 79 / 0.35);
-  --color-ok: #4FBE74;
-  --color-warn: #D9A05B;
-  --color-danger: #E06458;
-  --color-info: #7BA6C8;
-  --color-pink: #E0558A; /* dark pink: compaction rail (see compaction-rail) */
+  --color-base: var(--bg);
+  --color-inset: var(--inset);
+  --color-onaccent: var(--inset); /* ink on accent fills; same value as --inset */
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-raised: var(--border); /* raised surfaces share the border value */
+  --color-line: var(--border);
+  --color-linestrong: var(--border-strong);
+  --color-ink: var(--text);
+  --color-mute: var(--muted);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accenthover: var(--accent-hover);
+  --color-accentsoft: var(--accent-soft);
+  --color-greenpressed: var(--green-pressed);
+  --color-focusring: var(--focus-ring);
+  --color-brown: var(--brown);
+  --color-brownbright: var(--brown-bright);
+  --color-browndeep: var(--brown-deep);
+  --color-brownsoft: var(--brown-soft);
+  --color-brownborder: var(--brown-border);
+  --color-ok: var(--success);
+  --color-warn: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-pink: var(--pink); /* dark pink: compaction rail (see compaction-rail) */
 
   /* Utility-generating aliases for the canonical tokens above. Spacing matches
      Tailwind's scale for 1–4 and intentionally diverges for 5–7 (see :root). */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
+  --space-1: var(--space-1);
+  --space-2: var(--space-2);
+  --space-3: var(--space-3);
+  --space-4: var(--space-4);
+  --space-5: var(--space-5);
+  --space-6: var(--space-6);
+  --space-7: var(--space-7);
 
-  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-ui: var(--font-ui);
+  --font-mono: var(--font-mono);
 
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 15px;
-  --text-md: 17px;
-  --text-lg: 24px;
-  --text-xl: 32px;
-  --text-2xl: 40px;
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-base: var(--text-base);
+  --text-md: var(--text-md);
+  --text-md-lg: var(--text-md-lg);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+  --text-2xl: var(--text-2xl);
 
-  --leading-tight: 1.15;
-  --leading-snug: 1.3;
-  --leading-body: 1.6;
-  --leading-code: 1.4;
+  /* Companion line-heights: body-scale tokens default to the one body
+     line-height; heading-scale tokens default to their canonical heading
+     leading. Overrides Tailwind's defaults (text-xs would otherwise ship
+     a 2.0 companion). */
+  --text-xs--line-height: var(--lh-body);
+  --text-sm--line-height: var(--lh-body);
+  --text-base--line-height: var(--lh-body);
+  --text-md--line-height: var(--lh-snug);
+  --text-md-lg--line-height: var(--lh-snug);
+  --text-lg--line-height: var(--lh-snug);
+  --text-xl--line-height: var(--lh-tight);
+  --text-2xl--line-height: var(--lh-tight);
+
+  --leading-tight: var(--lh-tight);
+  --leading-snug: var(--lh-snug);
+  --leading-body: var(--lh-body);
+  --leading-code: var(--lh-code);
 }
 
 /* Custom scrollbars for a consistent dark aesthetic.
@@ -204,7 +242,7 @@ html, body, #root {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-ui);
   overscroll-behavior: none;
   /* Contain scroll: the chat timeline and content panel are independently
      scrollable panes inside the fixed h-full root, so the window itself must
@@ -321,6 +359,7 @@ html, body, #root {
   background: var(--surface-2);
   color: var(--text);
   padding: 0.75rem 1rem;
+  font-size: var(--text-base);
   line-height: 1.45;
   white-space: pre-wrap;
 }
@@ -400,7 +439,7 @@ html, body, #root {
 }
 .approval .what {
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--font-lead);
   color: var(--text);
   line-height: var(--lh-tight);
   margin-bottom: 2px;
@@ -432,7 +471,7 @@ html, body, #root {
 .steps li {
   position: relative;
   padding-left: 26px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.45;
 }
@@ -448,7 +487,7 @@ html, body, #root {
   background: #FFFFFF;
   border: 1px solid var(--border);
   color: var(--surface-2);
-  font-size: 9.5px;
+  font-size: var(--text-xs);
   line-height: 14px;
   text-align: center;
   font-family: ui-monospace, monospace;
@@ -459,6 +498,7 @@ html, body, #root {
   display: none;
   margin-top: var(--space-2);
   font-size: var(--text-sm);
+  font-weight: var(--font-lead);
   color: var(--info);
 }
 .toolrow-group:hover .hover-line,
@@ -525,19 +565,6 @@ table tbody td {
 }
 table tbody tr:last-child td {
   border-bottom: none;
-}
-
-/* Prose measure + heading balance (progressive enhancement). */
-.prose {
-  max-width: 80ch;
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--lh-body);
-  text-wrap: balance;
-}
-.prose :is(h1, h2, h3, h4) {
-  line-height: var(--lh-tight);
-  text-wrap: balance;
 }
 
 /* Visible focus for every interactive element. The app's many
