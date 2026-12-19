@@ -122,19 +122,19 @@ import { discover, persist, persistUpsert } from './custom-provider-utils'
 import { store } from '../../store'
 
 /** A BackendClient stub keyed by command name. */
-function stubClient(handlers: Record<string, CommandResponse<never> | (() => CommandResponse<never>)>) {
+function stubClient(handlers: Record<string, CommandResponse<unknown> | (() => CommandResponse<unknown>)>) {
   const calls: { name: string; payload: unknown }[] = []
   const client = {
-    command: (name: string, payload?: unknown): Promise<CommandResponse<never>> => {
+    command: (name: string, payload?: unknown): Promise<CommandResponse<unknown>> => {
       calls.push({ name, payload })
       const h = handlers[name]
-      return Promise.resolve((typeof h === 'function' ? h() : h) as CommandResponse<never>)
+      return Promise.resolve((typeof h === 'function' ? h() : h) as CommandResponse<unknown>)
     },
   }
   return { client: client as never, calls }
 }
 
-const ok = <T>(payload: T): CommandResponse<never> => ({ type: 'command_response', commandId: '1', ok: true, payload: payload as never })
+const ok = <T>(payload: T): CommandResponse<unknown> => ({ type: 'command_response', commandId: '1', ok: true, payload: payload as never })
 
 describe('discover', () => {
   it('returns the discovered models on success', async () => {
