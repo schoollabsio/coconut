@@ -1279,6 +1279,21 @@ func TestFreshBootSpecNoRestore(t *testing.T) {
 	assertFresh("session.restore (fresh, spec consumed)")
 	assertFresh("session.restore (fresh, repeated)")
 
+	// The header is visible in the choose-workspace empty state, so the
+	// agent-name input commits on blur — agent.rename must be a no-op
+	// here: blank window stays blank, no shared state.json write.
+	resp := sendCommand(t, engine, protocol.CmdAgentRename, map[string]any{"name": "Bob"})
+	if !resp.OK {
+		t.Fatalf("agent.rename (fresh): %+v", resp.Error)
+	}
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snap.State.Workspace.Path != "" || snap.State.AgentSlug != "" || snap.State.AgentName != "" {
+		t.Fatalf("snapshot after agent.rename leaked a name: workspace=%q agentSlug=%q agentName=%q",
+			snap.State.Workspace.Path, snap.State.AgentSlug, snap.State.AgentName)
+	}
+
 	// No sidecar was started and no session.restored event was emitted.
 	if _, _, ok := collector.find(t, isEvent(protocol.EvSessionRestored)); ok {
 		t.Fatal("session.restored emitted by a fresh boot — sidecar must not start")

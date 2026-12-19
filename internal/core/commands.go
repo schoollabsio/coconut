@@ -254,6 +254,15 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_payload", "agent.rename needs {name}")
 		return
 	}
+	// Fresh (blank) window (issue #106): there is no agent to rename and
+	// the window stays blank for its lifetime — acknowledge the rename but
+	// never mutate in-memory state or write the shared state.json. The
+	// header is visible in the choose-workspace empty state, so this is
+	// reachable there (blur commits "Untitled Agent").
+	if e.freshBoot {
+		respond <- respondOK(cmd, nil)
+		return
+	}
 	e.state.agentName = p.Name
 	if e.state.workspacePath != "" && e.state.agentSlug != "" {
 		agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
