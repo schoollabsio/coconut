@@ -251,6 +251,8 @@ describe('name registries stay in sync with the Go constants', () => {
       SettingsValidate: 'settings.validate',
       WindowNew: 'window.new',
       AppVersion: 'app.version',
+      // diagnostics.log was removed with the TEMP flicker-diagnosis plumbing
+      // (#115/#124); the pin must track Go's Cmd block exactly.
       AuthStatus: 'auth.status',
       AuthLogin: 'auth.login',
       AuthLoginPrompt: 'auth.login.prompt',
