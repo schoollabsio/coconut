@@ -19,8 +19,15 @@
 // Invoked by .githooks/pre-commit whenever a frontend/src .ts/.tsx file is
 // staged. Run it directly too, e.g. `node frontend/scripts/coverage-ratchet.mjs`
 // to seed a baseline manually.
+//
+// CI must NEVER re-seed: pass `--enforce-only` (alias `--no-seed`) —
+// `node frontend/scripts/coverage-ratchet.mjs --enforce-only`. In that mode
+// a missing baseline is a hard error (exit 1) checked BEFORE the test suite
+// runs, and the script never writes coverage-baseline.json. This prevents a
+// PR that deletes the baseline from having CI quietly mint a new floor at
+// whatever (possibly reduced) coverage it currently measures.
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 
@@ -34,6 +41,20 @@ const METRICS = ['lines', 'branches', 'functions']
 // Round to 2 decimals so the persisted floor and the comparison are stable
 // across runs (identical code + tests yield identical floats).
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100
+
+// CLI flags. `--enforce-only` / `--no-seed` disable baseline creation: the
+// script only ENFORCES an existing floor and fails when none exists.
+export function parseArgs(argv) {
+  let enforceOnly = false
+  for (const arg of argv) {
+    if (arg === '--enforce-only' || arg === '--no-seed') {
+      enforceOnly = true
+    } else {
+      throw new Error(`coverage-ratchet: unknown argument "${arg}"`)
+    }
+  }
+  return { enforceOnly }
+}
 
 function haveLocalVitest() {
   return existsSync(join(frontendDir, 'node_modules', 'vitest', 'vitest.mjs'))
@@ -85,7 +106,29 @@ function printSummary(current, baseline) {
   }
 }
 
-function main() {
+export function main(argv = process.argv.slice(2)) {
+  let enforceOnly
+  try {
+    ;({ enforceOnly } = parseArgs(argv))
+  } catch (err) {
+    console.error(err.message)
+    return 1
+  }
+
+  // Enforce-only contract (CI): a missing baseline is a hard failure, checked
+  // up front so we never run the suite and never create a floor here. Without
+  // this, a PR could delete coverage-baseline.json and CI would re-seed it at
+  // the current (possibly reduced) coverage — see PR #126 review.
+  if (enforceOnly && !existsSync(baselinePath)) {
+    console.error(
+      `coverage-ratchet: enforce-only mode but no baseline at ${baselinePath}.`,
+    )
+    console.error(
+      'coverage-ratchet: refusing to re-seed a floor in enforce-only mode; restore coverage-baseline.json (a deliberate, reviewed change).',
+    )
+    return 1
+  }
+
   const status = runCoverage()
 
   if (status === null) {
@@ -135,9 +178,13 @@ function main() {
   const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : null
   printSummary(current, baseline)
 
-  // No floor yet: record the current coverage as the (frozen) floor and allow
-  // the commit to proceed.
+  // No floor yet. In enforce-only mode this is unreachable (checked above),
+  // but guard defensively so a missing baseline can never be written here.
   if (!baseline) {
+    if (enforceOnly) {
+      console.error('coverage-ratchet: baseline is missing in enforce-only mode; refusing to re-seed.')
+      return 1
+    }
     const store = {
       description:
         'Frontend coverage floor (ratchet baseline). Established once and frozen; never auto-raised. Enforced locally by .githooks/pre-commit.',
@@ -179,4 +226,8 @@ function main() {
   return 0
 }
 
-process.exit(main())
+// Self-run only: importing this module (e.g. from coverage-ratchet.test.mjs)
+// must NOT execute the ratchet or call process.exit.
+if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
+  process.exit(main())
+}

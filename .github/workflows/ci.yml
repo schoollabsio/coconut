@@ -80,10 +80,12 @@ jobs:
         run: node scripts/zero-test-guard.mjs vitest-results.json
 
       # Enforces the persisted coverage-baseline.json floor (repo root).
-      # The baseline exists, so this only ENFORCES — it never re-seeds.
-      # Raising/adjusting the floor is a deliberate, separate act.
+      # --enforce-only makes a MISSING baseline a hard failure and disables
+      # seeding entirely, so a PR that deletes the baseline can never have CI
+      # re-seed a new (possibly reduced) floor. Raising/adjusting the floor is
+      # a deliberate, separate act.
       - name: coverage ratchet
-        run: node scripts/coverage-ratchet.mjs
+        run: node scripts/coverage-ratchet.mjs --enforce-only
 
   extension:
     name: Extension (bun test)
