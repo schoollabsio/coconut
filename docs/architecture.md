@@ -2,15 +2,15 @@
 
 Coconut is a desktop coding-agent app. A `pi` sidecar process runs the agent
 loop; a Go backend owns domain state and bridges the UI; a React frontend
-renders an event-driven chat timeline and content panel.
+renders an event-driven chat timeline with a floating content modal.
 
 ## High-Level Diagram
 
 ```mermaid
 flowchart LR
     subgraph Frontend["React Frontend (frontend/)"]
-        UI["Components<br/>Chat · ContentPanel · SettingsModal"]
-        Store["UI Store<br/>store.ts, storeEvents.ts, ..."]
+        UI["Components<br/>Chat · ContentModal · SettingsModal"]
+        Store["UI Store<br/>store.ts, store-events.ts, ..."]
         BackendTS["backend.ts<br/>Command / Snapshot client"]
         UI --> Store --> BackendTS
     end
@@ -61,7 +61,9 @@ flowchart LR
 ### React Frontend (`frontend/`)
 - Event-driven UI; owns transient UI state in the store (`src/store*.ts`).
 - Sends commands and requests snapshots through `src/backend.ts` over Wails IPC.
-- Two-panel layout (chat timeline | content panel) plus a settings modal.
+- Chat + content modal layout: a full-width chat timeline with a floating
+  content modal (`components/content-modal.tsx`), plus a settings modal
+  (structured `provider/` UI + raw-YAML Advanced pane).
 
 ### Go Backend (`app.go`, `internal/`)
 - `app.go` — Wails-bound facade and multi-window manager. Protocol-pure bound
