@@ -223,7 +223,16 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 				prob("error", "providers.%s: api is required for a custom provider (e.g. openai-completions)", id)
 			}
 			if len(p.Models) == 0 {
-				prob("error", "providers.%s: custom providers need at least one models: entry (e.g. - id: my-model)", id)
+				if p.BaseURL != "" && p.API != "" {
+					// Issue #105 (recommended default, option a): a custom
+					// provider freshly added from the UI may legitimately hold
+					// zero models until discovery runs. Validate loosely and
+					// warn — models are required before the provider can be
+					// used, so manual entry stays the fallback.
+					prob("warning", "providers.%s: no models yet — a custom provider needs at least one models: entry before it can be used (run model discovery in Settings → Provider, or add models: manually)", id)
+				} else {
+					prob("error", "providers.%s: custom providers need at least one models: entry (e.g. - id: my-model)", id)
+				}
 			}
 		}
 		for k := range p.Extra {
@@ -331,7 +340,10 @@ provider: anthropic
 apiKey: ""
 
 # Custom endpoints and headers. Entries are written to pi's models.json;
-# they can define new providers or override a built-in's endpoint.
+# they can define new providers or override a built-in's endpoint. A custom
+# provider (a name that isn't a built-in id) needs at least one models:
+# entry before it can be used — add them by hand, or let Settings →
+# Provider discover them (openai-completions / openai-responses only).
 # providers:
 #   openrouter:
 #     baseUrl: https://openrouter.ai/api/v1

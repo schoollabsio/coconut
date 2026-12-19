@@ -55,3 +55,9 @@ export function readProviderModel(yaml: string): { provider: string | null; mode
   }
   return { provider: value('provider'), model: value('model') }
 }
+
+// Structured providers: block editing (issue #105) lives in provider-yaml.ts
+// (read) and provider-yaml-write.ts (upsert/remove); re-exported here so the
+// whole structured-editing path has one home.
+export * from './provider-yaml'
+export * from './provider-yaml-write'

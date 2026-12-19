@@ -5,6 +5,9 @@ import { store, useUIState, type AuthLoginFlow } from '../../store'
 import { ApplyFooter } from './apply-footer'
 import { readyToApply, saveProviderModel } from './apply-provider-model'
 import { CredentialCard } from './credential-card'
+import { SelectedProviderCards } from './custom-provider-card'
+import { CustomProviders, useCustomProviderInfo } from './custom-providers'
+import { isCustomProvider, readProvidersSafe } from './custom-provider-fields'
 import { LoginFlowCard } from './login-flow-card'
 import { ModelSelect } from './model-select'
 import { ProviderSelect } from './provider-select'
@@ -24,9 +27,15 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
   const [applyBusy, setApplyBusy] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [loginError, setLoginError] = useState<string | null>(null)
+  const [editRequest, setEditRequest] = useState<string | null>(null)
+  const customInfo = useCustomProviderInfo(client)
 
   const { providers, activeId } = statusSlice(auth.status)
   const selected = providers.find((p) => p.id === provider)
+  // Custom providers (settings.yaml providers: entries, issue #105) have no
+  // credential-store flow: their card shows the endpoint and links to the
+  // Custom providers editor below instead of sign-in/sign-out.
+  const selectedCustom = isCustomProvider(customInfo, settingsYaml ?? '', provider)
   // The flow belonging to the selected provider. A settled flow still counts as
   // present — its banner offers retry/refresh, and while it is on screen the
   // card must not offer a competing sign out. Only an in-flight one blocks
@@ -92,27 +101,30 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
           onPick={pickProvider}
         />
         {selected && (
-          <CredentialCard
-            key={selected.id}
-            client={client}
+          <SelectedProviderCards
             selected={selected}
-            flowPresent={flowPresent}
-            flowActive={flowActive}
-            loginError={loginError}
-            onStartLogin={startLogin}
-            onStatusChanged={fetchStatus}
-          />
-        )}
-        {flow && (
-          <LoginFlowCard
-            client={client}
-            flow={flow}
-            onDone={fetchStatus}
-            onRetry={startLogin}
-            onDismiss={() => store.clearAuthLogin()}
+            custom={selectedCustom}
+            entry={readProvidersSafe(settingsYaml ?? '').find((p) => p.id === selected.id)}
+            onEditCustom={() => setEditRequest(selected.id)}
+            builtIn={
+              <>
+                <CredentialCard
+                  key={selected.id}
+                  client={client}
+                  selected={selected}
+                  flowPresent={flowPresent}
+                  flowActive={flowActive}
+                  loginError={loginError}
+                  onStartLogin={startLogin}
+                  onStatusChanged={fetchStatus}
+                />
+                {flow && <LoginFlowCard client={client} flow={flow} onDone={fetchStatus} onRetry={startLogin} onDismiss={() => store.clearAuthLogin()} />}
+              </>
+            }
           />
         )}
         <ModelSelect models={models} value={model} configured={!!selected?.configured} onPick={setModel} />
+        <CustomProviders client={client} info={customInfo} editRequest={editRequest} onEditHandled={() => setEditRequest(null)} />
       </div>
       <ApplyFooter disabled={!applyEnabled} busy={applyBusy} error={applyError} onApply={() => void apply()} />
     </div>

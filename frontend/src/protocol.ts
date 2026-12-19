@@ -91,6 +91,10 @@ export const Cmd = {
   AuthLogout: 'auth.logout',
   AuthSetApiKey: 'auth.set_api_key',
   AuthModels: 'auth.models',
+
+  // Custom providers (settings.yaml providers: entries — issue #105)
+  CustomProviderInfo: 'custom_provider.info',
+  CustomProviderDiscover: 'custom_provider.discover_models',
 } as const
 
 // ---------------------------------------------------------------------------
@@ -294,6 +298,29 @@ export interface AuthSetApiKeyPayload {
 
 export interface AuthModelsPayload {
   provider?: string
+}
+
+/** custom_provider.discover_models request: probe an OpenAI-style endpoint. */
+export interface CustomProviderDiscoverPayload {
+  baseUrl: string
+  api: string
+  apiKey?: string
+  headers?: Record<string, string>
+}
+
+/** custom_provider.discover_models result: discovered model ids. */
+export interface CustomProviderDiscoverResult {
+  models: string[]
+}
+
+/** custom_provider.info result: the custom-provider form's option sets. */
+export interface CustomProviderInfoResult {
+  /** pi's known API formats (the form's api dropdown). */
+  apis: string[]
+  /** Formats that support automatic model discovery (openai-completions/responses). */
+  discoverableApis: string[]
+  /** pi's built-in provider ids — custom-provider ids must not collide. */
+  builtinProviders: string[]
 }
 
 /** One provider in auth.status results. */
