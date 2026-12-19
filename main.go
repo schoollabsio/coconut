@@ -31,7 +31,12 @@ func main() {
 	app := NewApp(nil)
 
 	wailsApp := application.New(application.Options{
-		Name: "coconut",
+		// Display name for the menu bar (App menu title) and About panel
+		// (issue #109). The bundle/executable identity stays "coconut"
+		// (wails.json name, bin/coconut.app, CFBundleExecutable); the dock/
+		// Finder label comes from CFBundleDisplayName, stamped onto the
+		// packaged Info.plist by scripts/package.sh.
+		Name: "Coconut",
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(dist),
 		},
