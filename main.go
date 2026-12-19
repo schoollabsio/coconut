@@ -46,6 +46,11 @@ func main() {
 	win := wailsApp.Window.NewWithOptions(windowOptions("coconut", "main"))
 	app.attach(win, nil) // main window: restore the shared last agent
 
+	// Custom macOS menu bar (issue #110): File ▸ New Window ⌘N / New
+	// Session ⌘⇧N / Settings ⌘, / Close Window ⌘W, plus the built-in
+	// App/Edit/View/Window/Help roles. No-op on other platforms.
+	app.installApplicationMenu()
+
 	if err := wailsApp.Run(); err != nil {
 		log.Fatal("coconut: ", err)
 	}
