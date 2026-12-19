@@ -102,7 +102,11 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	e.sendPi("get_state", nil, func(resp piadapter.Response, err error) {
 		if err != nil || !resp.Success {
 			if done != nil {
-				done(fmt.Errorf("sidecar get_state: %v %s", err, resp.Err))
+				if err != nil {
+					done(fmt.Errorf("sidecar get_state: %w", err))
+				} else {
+					done(fmt.Errorf("sidecar get_state: %s", resp.Err))
+				}
 			}
 			return
 		}
@@ -230,7 +234,7 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 		// File doesn't exist (e.g. very first run) — nothing to restore.
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	type tcEntry struct {
 		id             string
@@ -747,7 +751,7 @@ func writeModelsJSON(dir string, cfg Settings) error {
 		return fmt.Errorf("sidecar config: write models.json: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return fmt.Errorf("sidecar config: rename models.json: %w", err)
 	}
 	return nil

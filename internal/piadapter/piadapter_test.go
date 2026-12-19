@@ -65,7 +65,7 @@ func (f *fakeSidecar) nextWrite(t *testing.T) string {
 
 func TestCommandResponseCorrelation(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	respCh := make(chan Response, 1)
 	go func() {
@@ -110,7 +110,7 @@ func TestCommandResponseCorrelation(t *testing.T) {
 
 func TestOutOfOrderResponses(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	type result struct {
 		resp Response
@@ -153,7 +153,7 @@ func TestOutOfOrderResponses(t *testing.T) {
 
 func TestEventsAndCRLF(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	// CRLF framing must be tolerated; blank lines skipped.
 	f.emit(t, "{\"type\":\"agent_start\"}\r")
@@ -174,7 +174,7 @@ func TestEventsAndCRLF(t *testing.T) {
 
 func TestWaitForExitPipeClient(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	if f.client.WaitForExit(10 * time.Millisecond) {
 		t.Fatal("pipe client exited before its output closed")
@@ -189,7 +189,7 @@ func TestWaitForExitPipeClient(t *testing.T) {
 
 func TestSendFireAndForget(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	if err := f.client.Send(map[string]any{"type": "extension_ui_response", "id": "u1", "confirmed": true}); err != nil {
 		t.Fatalf("send: %v", err)
@@ -237,7 +237,7 @@ func TestExitFailsPendingAndCloses(t *testing.T) {
 
 func TestCommandContextTimeout(t *testing.T) {
 	f := newFakeSidecar()
-	defer f.client.Close()
+	defer func() { _ = f.client.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

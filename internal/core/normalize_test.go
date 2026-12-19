@@ -298,7 +298,7 @@ func TestApprovedToolEndDoesNotDoubleResolve(t *testing.T) {
 	}
 	// …then the tool finishes. No second approval.resolved.
 	before := 0
-	for _, _ = range collector.envs {
+	for range collector.envs {
 		_ = before
 	} // (count via find below)
 	feedNorm(engine, "tool_execution_end", `{"toolCallId":"tc-1","toolName":"propose_edit","isError":false}`)
