@@ -16,6 +16,9 @@ bin/
 # Dependencies — ignore node_modules anywhere in the repo
 node_modules/
 
+# Vitest JSON reporter output (produced by CI's zero-test guard step)
+/frontend/vitest-results.json
+
 # Frontend coverage output (aggregate summary is produced by the ratchet hook;
 # the persisted floor lives at repo-root coverage-baseline.json and IS tracked)
 /frontend/coverage/
