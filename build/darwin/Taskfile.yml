@@ -6,6 +6,10 @@ includes:
 tasks:
   build:
     summary: Builds the application (natively on macOS)
+    # Version stamping (issue #100): scripts/package.sh exports COCONUT_VERSION
+    # (git describe --tags --always --dirty, with fallbacks); it is compiled
+    # into main.version via ldflags. Plain `go build` without the env var
+    # falls back to the source default ("dev", see main.go).
     deps:
       - task: common:go:mod:tidy
       - task: common:build:frontend
@@ -13,7 +17,7 @@ tasks:
           DEV:
             ref: .DEV
     cmds:
-      - '{{if eq .DEV "true"}}go build -buildvcs=false -gcflags=all="-l"{{else}}go build -tags production -trimpath -buildvcs=false -ldflags="-w -s"{{end}} -o "{{.BIN_DIR}}/{{.APP_NAME}}" .'
+      - '{{if eq .DEV "true"}}go build -buildvcs=false -gcflags=all="-l"{{else}}go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{env "COCONUT_VERSION" | default "dev"}}"{{end}} -o "{{.BIN_DIR}}/{{.APP_NAME}}" .'
     env:
       GOOS: darwin
       CGO_ENABLED: 1
