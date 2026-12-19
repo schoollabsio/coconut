@@ -100,8 +100,7 @@ const (
 	CmdSettingsSave     = "settings.save"
 	CmdSettingsValidate = "settings.validate"
 	CmdWindowNew        = "window.new"      // open an agent in a NEW window
-	CmdAppVersion       = "app.version"     // stamped binary version (manager-level; no engine)
-	CmdDiagnostics      = "diagnostics.log" // TEMP: frontend reports UI lifecycle for flicker debugging
+	CmdAppVersion       = "app.version" // stamped binary version (manager-level; no engine)
 
 	// Auth (provider credentials via the coconut-login helper).
 	CmdAuthStatus      = "auth.status"       // providers + credential status

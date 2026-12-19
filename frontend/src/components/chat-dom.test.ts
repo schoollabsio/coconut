@@ -23,7 +23,7 @@ vi.mock('../rail-geometry', async (importOriginal) => {
   }
 })
 
-vi.mock('../backend', () => ({ diagnose: vi.fn(), BackendClient: class {} }))
+vi.mock('../backend', () => ({ BackendClient: class {} }))
 vi.mock('@wailsio/runtime', () => ({
   Browser: { OpenURL: vi.fn() },
   Events: { On: vi.fn() },
