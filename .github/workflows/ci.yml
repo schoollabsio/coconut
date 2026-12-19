@@ -1,0 +1,99 @@
+name: CI
+
+# Additional/authoritative gate on top of the local .githooks/pre-commit hook
+# (issue #114). Runs Go + frontend + extension checks on PRs and pushes to main.
+#
+# NOTE: the golangci-lint job from #116 is intentionally NOT wired here yet —
+# #116 (and PR #122) is still open; wire it in after that lands.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (build / vet / test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The root package (main.go / app.go) imports wails v3 native deps
+      # (webview / pkg-config) for this macOS-targeted app and does not build
+      # on bare Linux runners (pre-existing; see PR #120 / issue #114). Scope
+      # to the packages that do build headless: ./internal/... ./cmd/...
+      - name: go build
+        run: go build ./internal/... ./cmd/...
+
+      - name: go vet
+        run: go vet ./internal/... ./cmd/...
+
+      - name: go test
+        run: go test ./internal/... ./cmd/...
+
+  frontend:
+    name: Frontend (lint / test / coverage ratchet)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Lockfile-checked install (fails if package-lock.json is out of sync).
+      - name: npm ci
+        run: npm ci
+
+      - name: lint
+        run: npm run lint
+
+      # JSON reporter output feeds the zero-test guard below; the default
+      # reporter still streams normal output to the log.
+      - name: test
+        run: npx vitest run --reporter=json --outputFile.json=vitest-results.json
+
+      # Silent-skip guard (#119 wiring): fail when any *.test.ts(x) file on
+      # disk is missing from the results or collected 0 tests (e.g. a missing
+      # happy-dom would make chat-dom.test.ts collect nothing while the suite
+      # still looks green).
+      - name: zero-test guard
+        run: node scripts/zero-test-guard.mjs vitest-results.json
+
+      # Enforces the persisted coverage-baseline.json floor (repo root).
+      # The baseline exists, so this only ENFORCES — it never re-seeds.
+      # Raising/adjusting the floor is a deliberate, separate act.
+      - name: coverage ratchet
+        run: node scripts/coverage-ratchet.mjs
+
+  extension:
+    name: Extension (bun test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # pi-extension/ is pure bun:test with no node_modules of its own (no
+      # lockfile to install against), so there is nothing to `bun install`.
+      - name: bun test
+        working-directory: pi-extension
+        run: bun test
