@@ -191,6 +191,11 @@ func (a *App) handleAppVersion(commandID string) string {
 // the given agent in the given workspace (same or different from the
 // caller's). The new window's first session.restore consumes the BootSpec
 // instead of the shared last agent.
+//
+// A fresh payload ({ fresh: true }, issue #106) instead opens a window with
+// NOTHING selected: the BootSpec carries Fresh, so session.restore responds
+// needsWorkspace (choose-workspace empty state) with no state writes and no
+// sidecar. The window title falls back to "coconut" until an agent is chosen.
 func (a *App) handleWindowNew(ctx context.Context, reqJSON string) string {
 	var env struct {
 		ID string          `json:"id"`
@@ -200,7 +205,19 @@ func (a *App) handleWindowNew(ctx context.Context, reqJSON string) string {
 		return notReady("")
 	}
 	var p protocol.WindowNewPayload
-	if err := json.Unmarshal(env.P, &p); err != nil || p.Workspace == "" || p.AgentSlug == "" {
+	if err := json.Unmarshal(env.P, &p); err != nil {
+		return notReady(env.ID)
+	}
+	boot := core.BootSpec{
+		WorkspacePath: p.Workspace,
+		AgentSlug:     p.AgentSlug,
+		AgentName:     p.AgentName,
+		SessionFile:   p.SessionFile,
+	}
+	if p.Fresh {
+		// Blank window (#106): no workspace/agent arguments are read.
+		boot = core.BootSpec{Fresh: true}
+	} else if p.Workspace == "" || p.AgentSlug == "" {
 		return notReady(env.ID)
 	}
 	title := p.AgentName
@@ -212,12 +229,7 @@ func (a *App) handleWindowNew(ctx context.Context, reqJSON string) string {
 	name := fmt.Sprintf("win-%d", a.winCounter)
 	a.mu.Unlock()
 	w := a.wails.Window.NewWithOptions(windowOptions(title, name))
-	a.attach(w, &core.BootSpec{
-		WorkspacePath: p.Workspace,
-		AgentSlug:     p.AgentSlug,
-		AgentName:     p.AgentName,
-		SessionFile:   p.SessionFile,
-	})
+	a.attach(w, &boot)
 	b, _ := json.Marshal(protocol.OKResponse(env.ID, map[string]any{"windowId": w.ID()}))
 	return string(b)
 }

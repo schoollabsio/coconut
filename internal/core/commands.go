@@ -108,6 +108,15 @@ func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, f
 // (new window opened for a specific agent) takes precedence: it opens
 // that agent in that workspace.
 func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
+	// Fresh window (issue #106): consume the boot spec and present the
+	// choose-workspace empty state — no restore, no state writes, no
+	// sidecar. Distinct from the WorkspacePath == "" fallthrough below
+	// (the main window's shared last-agent path).
+	if boot := e.bootSpec; boot != nil && boot.Fresh {
+		e.bootSpec = nil
+		respond <- respondOK(cmd, map[string]any{"needsWorkspace": true})
+		return
+	}
 	if boot := e.bootSpec; boot != nil && boot.WorkspacePath != "" {
 		e.bootSpec = nil
 		e.state.workspacePath = boot.WorkspacePath

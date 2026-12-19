@@ -1214,3 +1214,46 @@ func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
 		t.Fatalf("settings.save failed after the run settled: %+v", resp.Error)
 	}
 }
+
+// TestFreshBootSpecNoRestore pins the fresh-window boot path (issue #106):
+// a window whose BootSpec carries Fresh must answer the first
+// session.restore with needsWorkspace=true and must NOT touch state.json,
+// start a sidecar, or fall into the shared last-agent path. A second
+// restore behaves identically (the spec is consumed; the empty workspace
+// still means "choose workspace").
+func TestFreshBootSpecNoRestore(t *testing.T) {
+	configDir := t.TempDir()
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{
+		ConfigDir: configDir,
+		Emit:      collector.emit,
+		Boot:      &BootSpec{Fresh: true},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer engine.Shutdown()
+	go engine.Run(context.Background())
+
+	assertFresh := func(what string) {
+		t.Helper()
+		resp := sendCommand(t, engine, protocol.CmdSessionRestore, map[string]any{})
+		if !resp.OK {
+			t.Fatalf("%s: %+v", what, resp.Error)
+		}
+		payload, ok := resp.Payload.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: payload is not a JSON object: %#v", what, resp.Payload)
+		}
+		if payload["needsWorkspace"] != true {
+			t.Fatalf("%s: needsWorkspace = %v, want true", what, payload["needsWorkspace"])
+		}
+	}
+	assertFresh("session.restore (fresh)")
+	assertFresh("session.restore (fresh, spec consumed)")
+
+	// The fresh path must never persist app state.
+	if _, err := os.Stat(filepath.Join(configDir, "state.json")); !os.IsNotExist(err) {
+		t.Fatalf("state.json must not be written by a fresh boot (stat err: %v)", err)
+	}
+}
