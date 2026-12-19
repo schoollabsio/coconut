@@ -212,7 +212,7 @@ describe('name registries stay in sync with the Go constants', () => {
   // direction must fail this test, not just a subset of the dispatch surface.
   // Keep in sync manually: the Go file is the source of truth.
 
-  it('pins every Cmd name (28) to the Go constants', () => {
+  it('pins every Cmd name (29) to the Go constants', () => {
     expect(Cmd).toEqual({
       SessionRestore: 'session.restore',
       AgentOpen: 'agent.open',
@@ -234,7 +234,6 @@ describe('name registries stay in sync with the Go constants', () => {
       SettingsValidate: 'settings.validate',
       WindowNew: 'window.new',
       AppVersion: 'app.version',
-      Diagnostics: 'diagnostics.log',
       AuthStatus: 'auth.status',
       AuthLogin: 'auth.login',
       AuthLoginPrompt: 'auth.login.prompt',
@@ -242,6 +241,9 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthLogout: 'auth.logout',
       AuthSetApiKey: 'auth.set_api_key',
       AuthModels: 'auth.models',
+      // Custom providers (issue #105)
+      CustomProviderInfo: 'custom_provider.info',
+      CustomProviderDiscover: 'custom_provider.discover_models',
     })
   })
 
