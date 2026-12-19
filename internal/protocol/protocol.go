@@ -237,12 +237,15 @@ type WorkspaceSetPayload struct {
 }
 
 // WindowNewPayload opens a sibling window booted to the given agent in the
-// given workspace (same or different from the caller's).
+// given workspace (same or different from the caller's). With Fresh: true,
+// the window opens blank — no workspace/agent restored (all other fields are
+// optional and ignored).
 type WindowNewPayload struct {
 	Workspace   string `json:"workspace"`
 	AgentSlug   string `json:"agentSlug"`
 	AgentName   string `json:"agentName,omitempty"`   // window title
 	SessionFile string `json:"sessionFile,omitempty"` // specific session (optional)
+	Fresh       bool   `json:"fresh,omitempty"`       // open a blank window (no workspace/agent)
 }
 
 // AppVersionPayload is the app.version response payload: the stamped
