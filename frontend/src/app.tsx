@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { BackendClient, BackendUnavailableError } from './backend'
 import { Cmd, type BackendMessage } from './protocol'
+import { Events } from '@wailsio/runtime'
 import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
@@ -78,6 +79,22 @@ export default function App() {
       throw err
     }
 
+    // macOS menu bar ▸ Settings (⌘,) — issue #110: the native menu item
+    // emits a plain wails UI event (NOT a domain envelope; it bypasses the
+    // "backend" channel and the seq machinery). v3 broadcasts custom events
+    // app-wide, so filter by sender the same way the backend channel is
+    // filtered (store.ts), then take the same path as the header gear.
+    // Idempotent: always open, never toggle. ⌘, lives on the native item —
+    // the webview never sees the keypress, so there is no frontend binding.
+    let unsubscribeSettings: (() => void) | undefined
+    if (Events) {
+      unsubscribeSettings = Events.On('settings.open', (ev) => {
+        if (cancelled) return
+        if (ev.sender && store.windowName && ev.sender !== store.windowName) return
+        store.setSettingsOpen(true)
+      })
+    }
+
     void (async () => {
       try {
         const resp = await client.command<{ needsWorkspace?: boolean }>(Cmd.SessionRestore, {})
@@ -98,6 +115,7 @@ export default function App() {
     return () => {
       cancelled = true
       unsubscribe?.()
+      unsubscribeSettings?.()
     }
   }, [client])
 
