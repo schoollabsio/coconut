@@ -5,18 +5,16 @@ import { BackendClient } from '../backend'
 import { Cmd } from '../protocol'
 import type { AgentSummary } from '../protocol'
 import { store, useUIState } from '../store'
-import { useAuthStatus } from '../use-auth-status'
 import { usePathFit } from '../use-path-fit'
-import { ProviderModelPicker } from './provider-model-picker'
 import { AutoApproveToggle } from './auto-approve-toggle'
 
 /** Header row: agent name + agent/session controls, workspace path (click
- *  to change), settings gear. */
+ *  to change), settings gear. (The provider/model picker moved to the
+ *  composer row — see components/chat.tsx.) */
 export function Header({ client }: { client: BackendClient }) {
   const agentName = useUIState((s) => s.agentName)
   const workspace = useUIState((s) => s.workspace)
   const isFullscreen = useUIState((s) => s.isFullscreen)
-  const authStatus = useAuthStatus(client)
   const { spanRef: pathRef, display: pathDisplay } = usePathFit(workspace?.path ?? '', workspace?.homeDir)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -111,7 +109,6 @@ export function Header({ client }: { client: BackendClient }) {
       </button>
       <div className="ml-auto flex items-center gap-1">
         <AutoApproveToggle />
-        <ProviderModelPicker client={client} status={authStatus} />
         <button
           aria-label="Open settings"
           onClick={() => store.setSettingsOpen(true)}

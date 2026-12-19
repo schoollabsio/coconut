@@ -4,8 +4,6 @@ import {
   chipClass,
   chipLabels,
   dotClass,
-  modelClass,
-  modelTitle,
   saveSelection,
 } from './chip-utils'
 import type { BackendClient } from '../../backend'
@@ -139,16 +137,6 @@ describe('styling helpers', () => {
   it('dotClass reflects configured state', () => {
     expect(dotClass(true)).toContain('bg-accent')
     expect(dotClass(false)).toContain('bg-faint')
-  })
-
-  it('modelTitle switches between sign-in prompt and model summary', () => {
-    expect(modelTitle(true, 'claude-x')).toContain('claude-x')
-    expect(modelTitle(false, 'claude-x')).toBe('Sign in to pick a model')
-  })
-
-  it('modelClass warns while the session has no model', () => {
-    expect(modelClass(true)).toContain('text-mute')
-    expect(modelClass(false)).toContain('text-warn')
   })
 })
 
