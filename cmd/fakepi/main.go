@@ -115,7 +115,9 @@ func newServer() *server {
 	}
 	s.transcriptDir = os.Getenv("COCONUT_FAKEPI_TRANSCRIPT_DIR")
 	if s.transcriptDir != "" {
-		os.MkdirAll(s.transcriptDir, 0o755)
+		if err := os.MkdirAll(s.transcriptDir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "fakepi: create transcript dir %q: %v\n", s.transcriptDir, err)
+		}
 	}
 	s.initSessionFile()
 	return s
@@ -463,7 +465,7 @@ func (s *server) initSessionFile() {
 	defer s.transcriptMu.Unlock()
 
 	if s.transcriptFile != nil {
-		s.transcriptFile.Close()
+		_ = s.transcriptFile.Close()
 	}
 	s.transcriptFile = nil
 
@@ -509,7 +511,7 @@ func (s *server) newSessionFile() {
 	defer s.transcriptMu.Unlock()
 
 	if s.transcriptFile != nil {
-		s.transcriptFile.Close()
+		_ = s.transcriptFile.Close()
 	}
 	s.transcriptFile = nil
 
@@ -561,7 +563,7 @@ func (s *server) openTranscriptFile(path string) {
 	s.transcriptMu.Lock()
 	defer s.transcriptMu.Unlock()
 	if s.transcriptFile != nil {
-		s.transcriptFile.Close()
+		_ = s.transcriptFile.Close()
 	}
 	s.transcriptFile = nil
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {

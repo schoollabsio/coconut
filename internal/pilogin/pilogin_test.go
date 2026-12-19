@@ -49,7 +49,7 @@ func newFakeHelper(t *testing.T) (*Client, *fakeHelper) {
 func (f *fakeHelper) serve(t *testing.T, script func(f *fakeHelper)) {
 	t.Helper()
 	go func() {
-		defer f.out.Close() // helper exits → client sees EOF
+		defer func() { _ = f.out.Close() }() // helper exits → client sees EOF
 		script(f)
 	}()
 }
@@ -181,10 +181,8 @@ func TestLoginWithPromptAndDone(t *testing.T) {
 	got := map[string]bool{}
 	deadline := time.Now().Add(2 * time.Second)
 	for len(got) < 2 && time.Now().Before(deadline) {
-		select {
-		case ev := <-client.Events():
-			got[ev.Type] = true
-		}
+		ev := <-client.Events()
+		got[ev.Type] = true
 	}
 	if !got["notify"] || !got["prompt"] {
 		t.Fatalf("missing events: %v", got)

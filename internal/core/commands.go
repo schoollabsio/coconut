@@ -417,10 +417,7 @@ func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
 	}
 	// The agent is running again (tool now executing / declining).
 	e.setStatus(protocol.StatusThinking, cmd.ID)
-	e.emitEvent(protocol.EvApprovalResolved, protocol.ApprovalResolvedPayload{
-		ApprovalID: p.ApprovalID,
-		Decision:   p.Decision,
-	}, cmd.ID)
+	e.emitEvent(protocol.EvApprovalResolved, protocol.ApprovalResolvedPayload(p), cmd.ID)
 	respond <- respondOK(cmd, nil)
 }
 
@@ -478,7 +475,7 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 
 	prev, _ := loadSettingsYAML(e.cfg.ConfigDir)
 
-	cfg, problems, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
+	cfg, _, err := saveSettingsYAML(e.cfg.ConfigDir, p.YAML)
 	if err != nil {
 		respond <- respondErr(cmd, "persist_failed", err.Error())
 		return
@@ -491,7 +488,7 @@ func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
 		e.state.settings.EnsureBashWhitelist(strings.Split(extra, ",")...)
 	}
 	e.state.settingsRaw = p.YAML
-	e.emitEvent(protocol.EvSettingsChanged, protocol.SettingsYAMLPayload{YAML: p.YAML}, cmd.ID)
+	e.emitEvent(protocol.EvSettingsChanged, protocol.SettingsYAMLPayload(p), cmd.ID)
 
 	// Deprecation migration: a built-in provider's top-level apiKey moves
 	// to pi's credential store (auth.json). Best-effort, notified.
