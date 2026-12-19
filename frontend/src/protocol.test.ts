@@ -1,0 +1,236 @@
+/**
+ * Pins the WIRE SHAPE of the envelopes mirrored from
+ * internal/protocol/protocol.go (the Go file is the source of truth;
+ * this file is a MANUAL mirror — see the header note in protocol.ts).
+ *
+ * TypeScript interfaces vanish at runtime, so these tests do two jobs:
+ *
+ *  1. TYPE-LEVEL pins: the typed literals below fail `tsc --noEmit` if a
+ *     mirrored field is renamed, dropped, or retyped (the compile-time
+ *     guard against drift in either direction).
+ *  2. RUNTIME pins: the exact JSON keys that Go's `json.Marshal` produces
+ *     for each envelope (including `omitempty` behavior — fields Go
+ *     omits when empty must not be required by the frontend, and camelCase
+ *     names like `commandId`/`correlationId` must survive the wire).
+ *
+ * If this test fails, DO NOT "fix" protocol.ts to match: re-read
+ * internal/protocol/protocol.go, mirror the change there, and update the
+ * fixture here. See issue #119.
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  Cmd,
+  Ev,
+  Stream,
+  makeCommand,
+  type BackendEvent,
+  type Command,
+  type CommandResponse,
+  type ErrorMessage,
+  type SnapshotMessage,
+  type StreamMessage,
+} from './protocol'
+
+// Hand-written to match what Go's encoding/json produces for the types in
+// internal/protocol/protocol.go (field names come from the `json:` tags,
+// omitempty fields are absent when empty).
+
+describe('Command wire shape (Go: Command)', () => {
+  it('uses the exact JSON keys type/id/name (+ optional payload)', () => {
+    const wire = '{"type":"command","id":"cmd_1","name":"agent.rename","payload":{"name":"x"}}'
+    const cmd = JSON.parse(wire) as Command
+    expect(Object.keys(cmd).sort()).toEqual(['id', 'name', 'payload', 'type'])
+    expect(cmd.type).toBe('command')
+    expect(cmd.id).toBe('cmd_1')
+    expect(cmd.name).toBe('agent.rename')
+  })
+
+  it('accepts a command with no payload (omitempty on the Go side)', () => {
+    const cmd = JSON.parse('{"type":"command","id":"cmd_2","name":"agent.list"}') as Command
+    expect(cmd.payload).toBeUndefined()
+    expect(cmd.name).toBe('agent.list')
+  })
+
+  it('makeCommand emits the Go-expected envelope (payload omitted when unset)', () => {
+    const cmd = makeCommand(Cmd.SessionRestore)
+    expect(cmd.type).toBe('command')
+    expect(cmd.id.startsWith('cmd_')).toBe(true)
+    expect(cmd.name).toBe('session.restore')
+    // Go's Command.Payload is omitempty: an unset payload must not appear
+    // on the wire we send back.
+    expect(JSON.parse(JSON.stringify(cmd))).not.toHaveProperty('payload')
+  })
+})
+
+describe('CommandResponse wire shape (Go: CommandResponse)', () => {
+  it('pins the ok-response keys: type/commandId/ok/payload', () => {
+    const ok = {
+      type: 'command_response' as const,
+      commandId: 'cmd_1',
+      ok: true,
+      payload: { version: '1.2.3' },
+    }
+    const wire = JSON.parse(JSON.stringify(ok)) as CommandResponse
+    expect(Object.keys(wire).sort()).toEqual(['commandId', 'ok', 'payload', 'type'])
+    expect(wire.error).toBeUndefined()
+    expect(wire.commandId).toBe('cmd_1')
+  })
+
+  it('Go omits a nil payload: the frontend must tolerate its absence', () => {
+    // json:"payload,omitempty" in protocol.go — a successful response with
+    // no payload has exactly three keys on the wire.
+    const wire = '{"type":"command_response","commandId":"cmd_2","ok":true}'
+    const resp = JSON.parse(wire) as CommandResponse
+    expect(Object.keys(resp).sort()).toEqual(['commandId', 'ok', 'type'])
+    expect(resp.payload).toBeUndefined()
+    expect(resp.ok).toBe(true)
+  })
+
+  it('pins the error-response shape: camelCase error{code,message}, no payload', () => {
+    const err = {
+      type: 'command_response' as const,
+      commandId: 'cmd_3',
+      ok: false,
+      error: { code: 'agent_not_found', message: 'no such agent' },
+    }
+    const wire = JSON.parse(JSON.stringify(err)) as CommandResponse
+    expect(Object.keys(wire).sort()).toEqual(['commandId', 'error', 'ok', 'type'])
+    expect(wire.ok).toBe(false)
+    expect(wire.error).toEqual({ code: 'agent_not_found', message: 'no such agent' })
+    // The Go ErrorInfo field names are pinned: code + message (not msg/detail).
+    expect(wire.error && 'code' in wire.error).toBe(true)
+    expect(wire.error && 'message' in wire.error).toBe(true)
+  })
+})
+
+describe('BackendEvent wire shape (Go: Event)', () => {
+  it('pins type/seq/name/payload/timestamp with optional correlationId', () => {
+    // Go: Timestamp has NO omitempty (always on the wire); CorrelationID
+    // does (absent when empty).
+    const wire = JSON.parse(
+      '{"type":"event","seq":42,"name":"agent.started","payload":{"messageId":"m1","text":"hi"},"timestamp":1700000000000}',
+    ) as BackendEvent
+    expect(Object.keys(wire).sort()).toEqual(['name', 'payload', 'seq', 'timestamp', 'type'])
+    expect(wire.correlationId).toBeUndefined()
+    expect(wire.seq).toBe(42)
+    expect(wire.timestamp).toBe(1700000000000)
+    expect(wire.name).toBe('agent.started')
+  })
+
+  it('accepts a correlationId under the camelCase key', () => {
+    const wire = JSON.parse(
+      '{"type":"event","seq":1,"name":"workspace.changed","timestamp":1,"correlationId":"corr-1"}',
+    ) as BackendEvent
+    expect(wire.correlationId).toBe('corr-1')
+  })
+})
+
+describe('StreamMessage wire shape (Go: Stream)', () => {
+  it('is unsequenced: type/name/payload only, no seq', () => {
+    const wire = JSON.parse('{"type":"stream","name":"agent.token","payload":{"messageId":"m1","text":"abc"}}') as StreamMessage
+    expect(Object.keys(wire).sort()).toEqual(['name', 'payload', 'type'])
+    expect(wire.name).toBe(Stream.AgentToken)
+  })
+})
+
+describe('ErrorMessage wire shape (Go: ErrorMessage)', () => {
+  it('pins type/code/message', () => {
+    const wire = JSON.parse('{"type":"error","code":"sidecar_lost","message":"gone"}') as ErrorMessage
+    expect(Object.keys(wire).sort()).toEqual(['code', 'message', 'type'])
+    expect(wire.code).toBe('sidecar_lost')
+    expect(wire.message).toBe('gone')
+  })
+})
+
+describe('SnapshotMessage wire shape (Go: Snapshot + SnapshotState)', () => {
+  const snapshot = JSON.parse(`{
+    "type": "snapshot",
+    "seq": 7,
+    "state": {
+      "agentName": "Agent",
+      "agentSlug": "agent",
+      "workspace": { "path": "/ws", "name": "ws" },
+      "agent": { "status": "idle", "messages": [], "toolCalls": [] },
+      "content": null,
+      "pendingApprovals": [],
+      "settingsYaml": "model: x"
+    }
+  }`) as SnapshotMessage
+
+  it('pins the top-level keys: type/seq/state', () => {
+    expect(Object.keys(snapshot).sort()).toEqual(['seq', 'state', 'type'])
+    expect(snapshot.type).toBe('snapshot')
+    expect(snapshot.seq).toBe(7)
+  })
+
+  it('pins the SnapshotState keys the frontend reducer reads', () => {
+    // Mirrors Go SnapshotState: required fields always present,
+    // contentLibrary/thinkingLevel omitempty (absent above), content is a
+    // plain pointer field (null on the wire, never absent).
+    expect(Object.keys(snapshot.state).sort()).toEqual([
+      'agent',
+      'agentName',
+      'agentSlug',
+      'content',
+      'pendingApprovals',
+      'settingsYaml',
+      'workspace',
+    ])
+    expect(snapshot.state.content).toBeNull()
+    expect(snapshot.state.agentName).toBe('Agent')
+    expect(snapshot.state.agent.status).toBe('idle')
+  })
+
+  it('carries omitempty state fields under camelCase when set', () => {
+    const withExtras = JSON.parse(`{
+      "type": "snapshot",
+      "seq": 8,
+      "state": {
+        "agentName": "A",
+        "agentSlug": "a",
+        "workspace": { "path": "/p", "name": "p", "homeDir": "/home/u" },
+        "agent": { "status": "idle", "messages": [], "toolCalls": [] },
+        "content": null,
+        "pendingApprovals": [
+          { "id": "a1", "kind": "bash", "title": "ls", "toolCallId": "t1", "command": "ls" }
+        ],
+        "settingsYaml": "",
+        "contentLibrary": [{ "name": "report.md", "format": "markdown", "sizeBytes": 10, "updatedAt": 20 }],
+        "thinkingLevel": "medium"
+      }
+    }`) as SnapshotMessage
+    expect(withExtras.state.contentLibrary?.[0].name).toBe('report.md')
+    expect(withExtras.state.thinkingLevel).toBe('medium')
+    expect(withExtras.state.pendingApprovals[0].toolCallId).toBe('t1')
+    expect(withExtras.state.workspace.homeDir).toBe('/home/u')
+  })
+})
+
+describe('name registries stay in sync with the Go constants', () => {
+  it('pins the command names the store/backend dispatch on', () => {
+    expect(Cmd.SessionRestore).toBe('session.restore')
+    expect(Cmd.AgentRename).toBe('agent.rename')
+    expect(Cmd.AgentList).toBe('agent.list')
+    expect(Cmd.AgentPromptGet).toBe('agent.prompt.get')
+    expect(Cmd.AgentPromptSet).toBe('agent.prompt.set')
+    expect(Cmd.AppVersion).toBe('app.version')
+    expect(Cmd.AuthStatus).toBe('auth.status')
+    expect(Cmd.AuthSetApiKey).toBe('auth.set_api_key')
+  })
+
+  it('pins the event names the store listens for', () => {
+    expect(Ev.SessionRestored).toBe('session.restored')
+    expect(Ev.AgentReset).toBe('agent.session.reset')
+    expect(Ev.AgentMessage).toBe('agent.message.appended')
+    expect(Ev.ApprovalRequested).toBe('agent.approval.requested')
+    expect(Ev.ContentLibraryChanged).toBe('content.library.changed')
+    expect(Ev.CompactionChanged).toBe('compaction.changed')
+    expect(Ev.AgentThinkingChanged).toBe('agent.thinking.changed')
+  })
+
+  it('pins the stream names', () => {
+    expect(Stream.AgentToken).toBe('agent.token')
+    expect(Stream.ToolOutput).toBe('agent.tool.output')
+    expect(Stream.AgentThinking).toBe('agent.thinking')
+  })
+})
