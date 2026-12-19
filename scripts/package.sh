@@ -11,6 +11,12 @@
 #     - untagged (dev):    "<hash>[-dirty]-dev", e.g. "6e88d6b-dev" — the
 #                          -dev marker marks it as NOT a tagged release
 #     - git unavailable:   "dev-unknown" (never empty)
+#
+#   Release builds (issue #101): scripts/release.sh exports
+#   COCONUT_VERSION=<tag> before invoking this script; when it is already
+#   set, the tag verbatim is honored (no git-describe derivation, no -dev
+#   suffix) so the release binary, tag, and GitHub release agree on one
+#   version string.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,11 +28,17 @@ cd "$ROOT"
 # no git repo / no git binary → "dev-unknown"; HEAD not exactly on a tag →
 # append "-dev" so untagged builds are unmistakable as dev builds (the repo
 # has no tags yet, so `git describe` currently prints a bare hash).
-VERSION="$(git describe --tags --always --dirty 2>/dev/null || true)"
-if [ -z "$VERSION" ]; then
-  VERSION="dev-unknown"
-elif ! git describe --tags --exact-match >/dev/null 2>&1; then
-  VERSION="${VERSION}-dev"
+# A pre-set COCONUT_VERSION (release builds, see scripts/release.sh) is
+# honored verbatim — skip the derivation entirely.
+if [ -n "${COCONUT_VERSION:-}" ]; then
+  VERSION="$COCONUT_VERSION"
+else
+  VERSION="$(git describe --tags --always --dirty 2>/dev/null || true)"
+  if [ -z "$VERSION" ]; then
+    VERSION="dev-unknown"
+  elif ! git describe --tags --exact-match >/dev/null 2>&1; then
+    VERSION="${VERSION}-dev"
+  fi
 fi
 
 export COCONUT_VERSION="$VERSION"
