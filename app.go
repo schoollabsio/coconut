@@ -215,13 +215,15 @@ func (a *App) handleWindowNew(ctx context.Context, reqJSON string) string {
 		SessionFile:   p.SessionFile,
 	}
 	if p.Fresh {
-		// Blank window (#106): no workspace/agent arguments are read.
+		// Blank window (#106): fresh wins — workspace/agent arguments are
+		// ignored even if they were sent.
 		boot = core.BootSpec{Fresh: true}
 	} else if p.Workspace == "" || p.AgentSlug == "" {
 		return notReady(env.ID)
 	}
 	title := p.AgentName
-	if title == "" {
+	if p.Fresh || title == "" {
+		// Fresh payloads carry no agent: fall back to the plain window title.
 		title = "coconut"
 	}
 	a.mu.Lock()

@@ -108,11 +108,13 @@ func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, f
 // (new window opened for a specific agent) takes precedence: it opens
 // that agent in that workspace.
 func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
-	// Fresh window (issue #106): consume the boot spec and present the
-	// choose-workspace empty state — no restore, no state writes, no
-	// sidecar. Distinct from the WorkspacePath == "" fallthrough below
-	// (the main window's shared last-agent path).
-	if boot := e.bootSpec; boot != nil && boot.Fresh {
+	// Fresh window (issue #106): durable freshness — every restore answers
+	// needsWorkspace and the engine never falls into the shared last-agent
+	// restore path, never starts a sidecar, and never writes state.json.
+	// Distinct from the WorkspacePath == "" fallthrough below (the main
+	// window's shared last-agent path). Cleared in cmdWorkspaceSet when the
+	// user actually picks a workspace.
+	if e.freshBoot {
 		e.bootSpec = nil
 		respond <- respondOK(cmd, map[string]any{"needsWorkspace": true})
 		return
@@ -310,6 +312,10 @@ func (e *Engine) cmdWorkspaceSet(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_workspace", "not a directory: "+p.Path)
 		return
 	}
+
+	// The user picked a workspace: the fresh (blank) window is no longer
+	// blank — freshness is over and the normal pick path resumes.
+	e.freshBoot = false
 
 	// Restart the world on workspace change.
 	e.stopSidecarLocked()
