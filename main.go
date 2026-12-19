@@ -11,6 +11,12 @@ import (
 //go:embed all:frontend/dist
 var distAssets embed.FS
 
+// version is the stamped binary version. It is overridden at package time
+// via -ldflags "-X main.version=<value>" (scripts/package.sh → build/darwin/
+// Taskfile.yml); the value here is only the fallback for plain `go build`
+// dev runs. Exposed to the frontend via the app.version command (app.go).
+var version = "dev"
+
 func main() {
 	// The embedded FS is rooted at the repo; serve the built frontend from
 	// its dist subdirectory (index.html at the fs root).

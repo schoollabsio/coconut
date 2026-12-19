@@ -80,6 +80,7 @@ export const Cmd = {
   SettingsSave: 'settings.save',
   SettingsValidate: 'settings.validate',
   WindowNew: 'window.new',
+  AppVersion: 'app.version',
   Diagnostics: 'diagnostics.log',
 
   // Auth (provider credentials via the coconut-login helper)
@@ -376,6 +377,12 @@ export interface WindowNewPayload {
   agentSlug: string
   agentName?: string
   sessionFile?: string
+}
+
+/** app.version response payload: the stamped binary version
+ *  (ldflags -X main.version; see docs/plans/update-feature-plan.md). */
+export interface AppVersionPayload {
+  version: string
 }
 
 /** settings.get response / settings.save request+response payload. */

@@ -125,19 +125,25 @@ func notReady(commandID string) string {
 }
 
 // Command routes a serialized command envelope: manager-level commands
-// (window.new) are handled here; everything else goes to the calling
-// window's engine. Domain errors are reported in-envelope; the Go error
-// return is never used for domain failures.
+// (window.new, app.version) are handled here; everything else goes to the
+// calling window's engine. Domain errors are reported in-envelope; the Go
+// error return is never used for domain failures.
 func (a *App) Command(ctx context.Context, reqJSON string) string {
-	w, ok := windowFromCtx(ctx)
-	if !ok {
-		return `{"type":"command_response","ok":false,"error":{"code":"not_ready","message":"no calling window"}}`
-	}
 	var head struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := json.Unmarshal([]byte(reqJSON), &head); err == nil && head.Name == protocol.CmdWindowNew {
+	headOK := json.Unmarshal([]byte(reqJSON), &head) == nil
+	// app.version is manager-level and window-independent (like window.new
+	// it never reaches the engine); it needs no calling window.
+	if headOK && head.Name == protocol.CmdAppVersion {
+		return a.handleAppVersion(head.ID)
+	}
+	w, ok := windowFromCtx(ctx)
+	if !ok {
+		return `{"type":"command_response","ok":false,"error":{"code":"not_ready","message":"no calling window"}}`
+	}
+	if headOK && head.Name == protocol.CmdWindowNew {
 		return a.handleWindowNew(ctx, reqJSON)
 	}
 	entry := a.entryFor(w)
@@ -170,6 +176,14 @@ func (a *App) RequestSnapshot(ctx context.Context) string {
 	if err != nil {
 		return string(raw)
 	}
+	return string(b)
+}
+
+// handleAppVersion (command app.version) reports the stamped binary
+// version (ldflags -X main.version; see main.go and package.sh). It is
+// manager-level: no calling window or engine is involved.
+func (a *App) handleAppVersion(commandID string) string {
+	b, _ := json.Marshal(protocol.OKResponse(commandID, protocol.AppVersionPayload{Version: version}))
 	return string(b)
 }
 

@@ -100,6 +100,7 @@ const (
 	CmdSettingsSave     = "settings.save"
 	CmdSettingsValidate = "settings.validate"
 	CmdWindowNew        = "window.new"      // open an agent in a NEW window
+	CmdAppVersion       = "app.version"     // stamped binary version (manager-level; no engine)
 	CmdDiagnostics      = "diagnostics.log" // TEMP: frontend reports UI lifecycle for flicker debugging
 
 	// Auth (provider credentials via the coconut-login helper).
@@ -242,6 +243,12 @@ type WindowNewPayload struct {
 	AgentSlug   string `json:"agentSlug"`
 	AgentName   string `json:"agentName,omitempty"`   // window title
 	SessionFile string `json:"sessionFile,omitempty"` // specific session (optional)
+}
+
+// AppVersionPayload is the app.version response payload: the stamped
+// binary version (ldflags -X main.version; see docs/plans/update-feature-plan.md).
+type AppVersionPayload struct {
+	Version string `json:"version"`
 }
 
 type AgentStartPayload struct {
