@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"log"
 	"os"
 	"strings"
 
@@ -65,14 +64,6 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 		e.cmdAuthLogout(cmd, respond)
 	case protocol.CmdAuthModels:
 		e.cmdAuthModels(cmd, respond)
-	case protocol.CmdDiagnostics:
-		var p struct {
-			Kind   string `json:"kind"`
-			Detail string `json:"detail"`
-		}
-		_ = json.Unmarshal(cmd.Payload, &p)
-		log.Printf("coconut-diagnostics: %s %s", p.Kind, p.Detail)
-		respond <- respondOK(cmd, map[string]any{})
 	default:
 		respond <- respondErr(cmd, "unknown_command", "unknown command: "+cmd.Name)
 	}

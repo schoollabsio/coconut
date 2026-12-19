@@ -23,12 +23,6 @@ export default function App() {
   // second subscription, leaving the app deaf to all backend events.
   // Cleanup must fully undo setup; setup must be safe to run twice.
   useEffect(() => {
-    // TEMP (flicker diagnosis): report UI lifecycle to the backend log.
-    const diag = (kind: string, detail?: string) => {
-      client.command(Cmd.Diagnostics, { kind, detail: detail ?? '' }).catch(() => {})
-    }
-    diag('page.load', window.location.href)
-
     // Buffer events until the initial snapshot lands, then flush in
     // order (Appendix A: connect → snapshot → live events).
     let gotSnapshot = false
@@ -40,12 +34,10 @@ export default function App() {
     const resync = async () => {
       if (resyncing) return
       resyncing = true
-      diag('store.resync', `lastSeq=${store.state.lastBackendSeq}`)
       try {
         const snap = await client.requestSnapshot()
         if (!cancelled) {
           store.applyBackendMessage(snap)
-          diag('store.snapshot', `seq=${(snap as { seq?: number }).seq ?? '?'}`)
         }
       } finally {
         resyncing = false

@@ -81,7 +81,6 @@ export const Cmd = {
   SettingsValidate: 'settings.validate',
   WindowNew: 'window.new',
   AppVersion: 'app.version',
-  Diagnostics: 'diagnostics.log',
 
   // Auth (provider credentials via the coconut-login helper)
   AuthStatus: 'auth.status',
