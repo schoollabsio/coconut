@@ -111,6 +111,10 @@ const (
 	CmdAuthLogout      = "auth.logout"       // remove a provider credential
 	CmdAuthSetApiKey   = "auth.set_api_key"  // store an API key credential
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
+
+	// Custom providers (settings.yaml providers: entries — issue #105).
+	CmdCustomProviderInfo     = "custom_provider.info"             // known APIs, discoverable formats, built-in ids
+	CmdCustomProviderDiscover = "custom_provider.discover_models"  // GET {baseUrl}/models for OpenAI-style endpoints
 )
 
 // ---------------------------------------------------------------------------
@@ -351,6 +355,33 @@ type AuthSetApiKeyPayload struct {
 
 type AuthModelsPayload struct {
 	Provider string `json:"provider,omitempty"` // empty = all providers
+}
+
+// CustomProviderDiscoverPayload asks the backend to discover the model ids
+// an OpenAI-style endpoint serves (GET {baseUrl}/models with the bearer
+// token). Only openai-completions / openai-responses auto-discover; other
+// API formats are manual-entry only.
+type CustomProviderDiscoverPayload struct {
+	BaseURL string            `json:"baseUrl"`
+	API     string            `json:"api"`
+	APIKey  string            `json:"apiKey,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// CustomProviderDiscoverResult carries the discovered model ids. The frontend
+// persists them as bare provider model entries ({ id, reasoning: false }).
+type CustomProviderDiscoverResult struct {
+	Models []string `json:"models"`
+}
+
+// CustomProviderInfoResult describes the custom-provider form's option sets:
+// APIs are pi's known API formats, DiscoverableAPIs the subset that supports
+// automatic model discovery, and BuiltinProviders pi's built-in provider ids
+// (custom-provider ids must not collide with them).
+type CustomProviderInfoResult struct {
+	APIs             []string `json:"apis"`
+	DiscoverableAPIs []string `json:"discoverableApis"`
+	BuiltinProviders []string `json:"builtinProviders"`
 }
 
 // AuthProviderStatus is one provider in auth.status results.

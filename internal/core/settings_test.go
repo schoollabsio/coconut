@@ -125,6 +125,37 @@ func TestValidateCustomProviderMissingPieces(t *testing.T) {
 			t.Fatalf("expected %q in %v", want, msgs)
 		}
 	}
+	// baseUrl/api missing are errors; the zero-models finding for an entry
+	// without baseUrl/api stays an error too (issue #105 relaxation only
+	// covers entries that already carry baseUrl + api).
+	if !hasSeverity(msgs, "error") {
+		t.Fatalf("expected errors, got %v", msgs)
+	}
+}
+
+// Issue #105 (recommended default, open question 1): a custom provider with
+// baseUrl + api but zero models validates with a warning, not an error — a
+// freshly added provider legitimately holds no models until discovery runs.
+func TestValidateCustomProviderZeroModelsWarns(t *testing.T) {
+	yaml := `
+provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    models: []
+bashWhitelist: [ls]
+`
+	_, msgs := problemsFor(t, yaml, noEnv)
+	if hasSeverity(msgs, "error") {
+		t.Fatalf("zero-models custom provider should validate with a warning, got %v", msgs)
+	}
+	if !containsMsg(msgs, "no models yet") {
+		t.Fatalf("expected a 'no models yet' warning, got %v", msgs)
+	}
+	if !containsMsg(msgs, "before it can be used") {
+		t.Fatalf("expected the requires-models-before-use warning, got %v", msgs)
+	}
 }
 
 func TestValidateBadAPIValue(t *testing.T) {
