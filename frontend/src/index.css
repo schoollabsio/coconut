@@ -558,6 +558,11 @@ table tbody tr:last-child td {
 form:has(> textarea) textarea:focus-visible {
   outline: none;
 }
+/* Reserve the border permanently (transparent at rest) so focusing the
+   composer doesn't add 2px and reflow the surrounding layout. */
+form:has(> textarea) {
+  border: 1px solid transparent;
+}
 form:has(> textarea):focus-within {
   border: 1px solid var(--accent);
 }
