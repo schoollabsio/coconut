@@ -81,7 +81,6 @@ export const Cmd = {
   SettingsValidate: 'settings.validate',
   WindowNew: 'window.new',
   AppVersion: 'app.version',
-  Diagnostics: 'diagnostics.log',
 
   // Auth (provider credentials via the coconut-login helper)
   AuthStatus: 'auth.status',
@@ -399,12 +398,17 @@ export interface AuthLoginErrorPayload {
   message: string
 }
 
-/** window.new payload: open a sibling window booted to the given agent. */
+/** window.new payload: open a sibling window. Two boot modes:
+ *  - agent boot: workspace + agentSlug (optionally agentName/sessionFile)
+ *  - fresh boot: { fresh: true } opens a window with nothing selected
+ *    (choose-workspace empty state); all other fields optional/ignored. */
 export interface WindowNewPayload {
-  workspace: string
-  agentSlug: string
+  workspace?: string
+  agentSlug?: string
   agentName?: string
   sessionFile?: string
+  /** true: blank window — no workspace/agent selected (issue #106). */
+  fresh?: boolean
 }
 
 /** app.version response payload: the stamped binary version

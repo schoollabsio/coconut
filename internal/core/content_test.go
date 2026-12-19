@@ -35,7 +35,7 @@ func TestContentEntryName(t *testing.T) {
 	}{
 		{"report.md", "markdown", "report.md"},
 		{"", "markdown", "content"},
-		{"report", "html", "report.html"},   // suffix so re-selection derives html
+		{"report", "html", "report.html"},    // suffix so re-selection derives html
 		{"page.html", "html", "page.html"},   // already carries the extension
 		{"page.htm", "markdown", "page.htm"}, // .htm stays (still derives html)
 	}

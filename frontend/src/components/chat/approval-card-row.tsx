@@ -73,8 +73,8 @@ function ApprovalRail({ railKey, lane }: { railKey: string; lane: 'main' | 'chil
   )
 }
 
-const WHY_ROW = 'flex items-center gap-1 truncate ml-1 italic text-xs leading-[1.4] text-mute opacity-80 transition-opacity group-hover:opacity-100'
-const STEP_ROW = 'flex items-center gap-1 truncate not-italic text-xs leading-[1.4] text-mute opacity-80 transition-opacity group-hover:opacity-100'
+const WHY_ROW = 'flex items-center gap-1 truncate ml-1 italic text-xs leading-body text-mute opacity-80 transition-opacity group-hover:opacity-100'
+const STEP_ROW = 'flex items-center gap-1 truncate not-italic text-xs leading-body text-mute opacity-80 transition-opacity group-hover:opacity-100'
 
 /** what / why summary — white what, arrow-led italic why that dims until hover. */
 function ApprovalSummary({ what, why }: { what?: string; why?: string }) {
@@ -97,7 +97,7 @@ function ApprovalSteps({ steps }: { steps: string[] }) {
     <div className="mt-0.5 flex flex-col gap-0.5 ml-[18px]">
       {steps.map((step, i) => (
         <div key={i} className={STEP_ROW}>
-          <span className="w-3 shrink-0 text-center font-mono text-[10px] leading-none opacity-90">{i + 1}.</span>
+          <span className="w-4 shrink-0 text-center font-mono text-xs leading-none opacity-90">{i + 1}.</span>
           <span className="truncate">{step}</span>
         </div>
       ))}

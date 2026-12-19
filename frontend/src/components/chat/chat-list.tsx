@@ -92,7 +92,7 @@ export function ChatList({
       ref={scrollRef}
       onScroll={onScroll}
       style={{ overflowAnchor: 'none' }}
-      className="no-drag relative flex-1 min-h-0 overflow-y-auto pr-2 text-base select-text"
+      className="no-drag relative flex-1 min-h-0 overflow-y-auto pr-2 [font-size:var(--text-base)] leading-body select-text"
     >
       <CompactionRail />
       <div ref={contentRef} className="relative min-h-full">
