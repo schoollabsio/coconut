@@ -29,6 +29,7 @@ type BootSpec struct {
 	AgentSlug     string
 	AgentName     string // for state + window title
 	SessionFile   string // optional: a specific session to restore
+	Fresh         bool   // blank window: no workspace/agent, no restore, no sidecar
 }
 
 type EngineConfig struct {

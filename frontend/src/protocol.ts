@@ -371,12 +371,14 @@ export interface AuthLoginErrorPayload {
   message: string
 }
 
-/** window.new payload: open a sibling window booted to the given agent. */
+/** window.new payload: open a sibling window booted to the given agent, or
+ *  a blank window when fresh: true (other fields optional/ignored). */
 export interface WindowNewPayload {
-  workspace: string
-  agentSlug: string
+  workspace?: string
+  agentSlug?: string
   agentName?: string
   sessionFile?: string
+  fresh?: boolean
 }
 
 /** app.version response payload: the stamped binary version
