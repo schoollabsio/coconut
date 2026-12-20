@@ -143,7 +143,9 @@ func TestMigrateLegacyLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	migrateLegacyLayout(workspace)
+	if err := migrateLegacyLayout(workspace); err != nil {
+		t.Fatalf("legitimate legacy layout should migrate cleanly: %v", err)
+	}
 
 	moved := filepath.Join(sessionsDirFor(workspace, "primary"), "s.jsonl")
 	if !fileExists(moved) {

@@ -55,6 +55,11 @@ func readSystemPrompt(workspace, slug string) (string, error) {
 // file); an empty prompt removes the file.
 func writeSystemPrompt(workspace, slug, prompt string) error {
 	path := systemPromptPath(workspace, slug)
+	// Fail closed (#147): the prompt's parent dir must resolve inside the
+	// resolved workspace (no symlinked ancestor), or nothing is written.
+	if _, err := resolveContained(workspace, filepath.Dir(path)); err != nil {
+		return fmt.Errorf("system prompt: %w", err)
+	}
 	if prompt == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("system prompt: remove: %w", err)

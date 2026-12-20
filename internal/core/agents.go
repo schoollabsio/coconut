@@ -25,7 +25,11 @@ func (e *Engine) scanAgentsLocked() []protocol.AgentSummary {
 	if workspace == "" {
 		return nil
 	}
-	migrateLegacyLayout(workspace)
+	if err := migrateLegacyLayout(workspace); err != nil {
+		// #147: migration skipped because the layout is unsafe (symlinked or
+		// non-directory component) — surface the skip; nothing was moved.
+		e.notify("warning", "workspace session migration skipped: "+err.Error())
+	}
 	ws := e.state.app.ws(workspace)
 
 	root := filepath.Join(workspace, ".coconut", "agents")
