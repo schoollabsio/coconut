@@ -30,6 +30,55 @@ func contentDirFor(workspace, slug string) string {
 	return filepath.Join(agentDirFor(workspace, slug), "content")
 }
 
+// resolveContainedContentDir is the content-library containment guard
+// (issue #148): it verifies that every component of the library path below
+// the workspace root — .coconut, agents, <slug>, content — is a real
+// directory contained inside the resolved workspace, and returns the content
+// dir path. Components that don't exist yet are fine (their ancestors were
+// just verified as real dirs), but any component that exists as a symlink
+// or a non-directory — or whose resolved location escapes the resolved
+// workspace — is a hard error: callers must fail closed (notify the user,
+// write nothing). The workspace root itself may be a symlink; it is resolved
+// first and becomes the containment baseline.
+//
+// This guard is deliberately standalone so other workspace-derived write
+// paths (#147) can adopt it.
+func resolveContainedContentDir(workspace, slug string) (string, error) {
+	if workspace == "" || slug == "" || slug == "." || slug == ".." || strings.ContainsAny(slug, `/\\`) {
+		return "", errors.New("invalid agent directory layout")
+	}
+	wsReal, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return "", fmt.Errorf("workspace %s: %w", workspace, err)
+	}
+	wsReal = filepath.Clean(wsReal)
+	cur := wsReal
+	for _, comp := range []string{".coconut", "agents", slug, "content"} {
+		cur = filepath.Join(cur, comp)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue // not created yet; every ancestor is a verified real dir
+			}
+			return "", fmt.Errorf("%s: %w", cur, err)
+		}
+		// Lstat never resolves a symlink, so a symlinked component reports
+		// as a symlink (and never as a dir) — reject it explicitly.
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			return "", fmt.Errorf("%s: content library component is not a real directory", cur)
+		}
+		real, err := filepath.EvalSymlinks(cur)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", cur, err)
+		}
+		rel, relErr := filepath.Rel(wsReal, real)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", fmt.Errorf("%s: content library path escapes the workspace", cur)
+		}
+	}
+	return cur, nil
+}
+
 // sanitizeContentName reduces an agent-supplied path to a safe flat file
 // name inside the content dir: basename only, stray separators and NULs
 // mapped to underscores, no dotfiles. "" when nothing usable remains.
@@ -117,24 +166,22 @@ func (e *Engine) rescanContentLibraryLocked() {
 }
 
 // persistContentLocked writes one library entry atomically (PID-tmp +
-// rename; multiple windows share the dir). Name is identity: an existing
+// rename; multiple windows share the dir) after the containment guard
+// (issue #148): resolveContainedContentDir fails closed if any component of
+// the library path is a symlink or escapes the resolved workspace — nothing
+// is written outside the workspace, and the error is surfaced. The write
+// itself goes through writeLibraryEntry, which on linux/darwin pins every
+// path component with O_NOFOLLOW directory descriptors so no symlink can be
+// followed even in a race with the guard. Name is identity: an existing
 // entry of the same name is overwritten, which also floats it to the top
 // of the mtime-sorted list. Best-effort: failures notify but never block
 // display. Actor-only.
 func (e *Engine) persistContentLocked(name, content string) {
-	dir := contentDirFor(e.state.workspacePath, e.state.agentSlug)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if _, err := resolveContainedContentDir(e.state.workspacePath, e.state.agentSlug); err != nil {
 		e.notify("error", "content library: "+err.Error())
 		return
 	}
-	path := filepath.Join(dir, name)
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		e.notify("error", "content library: "+err.Error())
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeLibraryEntry(e.state.workspacePath, e.state.agentSlug, name, []byte(content)); err != nil {
 		e.notify("error", "content library: "+err.Error())
 	}
 }

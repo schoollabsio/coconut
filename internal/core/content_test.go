@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,5 +254,215 @@ func TestReconcileContentSelection(t *testing.T) {
 	engine.reconcileContentSelectionLocked()
 	if engine.state.content.Path != "from-transcript.md" {
 		t.Fatalf("transcript content should win, got %+v", engine.state.content)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Containment guard (issue #148): the content-library write path must never
+// follow a symlinked component out of the workspace. The "attacker" side is
+// always a scratch temp dir — the tests classify the payload, they verify
+// that nothing lands outside the workspace and that the failure is surfaced.
+// ---------------------------------------------------------------------------
+
+// hasContentLibraryError reports whether an error notification about the
+// content library was emitted.
+func hasContentLibraryError(t *testing.T, collector *envelopeCollector) bool {
+	t.Helper()
+	_, _, ok := collector.find(t, func(envType, name string, raw json.RawMessage) bool {
+		if envType != "event" || name != protocol.EvNotification {
+			return false
+		}
+		var n protocol.NotificationPayload
+		_ = json.Unmarshal(raw, &n)
+		return n.Level == "error" && strings.Contains(n.Message, "content library")
+	})
+	return ok
+}
+
+// dirHasFiles reports whether dir (recursively) holds any regular file.
+func dirHasFiles(t *testing.T, dir string) bool {
+	t.Helper()
+	found := false
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+// Mode A with a symlinked content dir: nothing is written outside the
+// workspace, the escape is surfaced as an error, and the doc still renders.
+func TestShowContentSymlinkedContentDirModeA(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir() // the hostile target (e.g. ~/.ssh in the wild)
+	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents", "bot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, ".coconut", "agents", "bot", "content")); err != nil {
+		t.Fatal(err)
+	}
+	engine, collector := bareContentEngine(t, workspace, "bot")
+
+	engine.promoteShowContent(toolStartInfo{Path: "authorized_keys", Content: "attacker-content", Format: "markdown"})
+
+	if dirHasFiles(t, outside) {
+		t.Fatal("write escaped the workspace through the symlinked content dir")
+	}
+	if !hasContentLibraryError(t, collector) {
+		t.Fatal("symlink escape must surface an error notification")
+	}
+	// Display stays ungated and unaffected: the doc still renders.
+	if engine.state.content == nil || engine.state.content.Content != "attacker-content" {
+		t.Fatalf("doc should still render: %+v", engine.state.content)
+	}
+}
+
+// Mode B (file snapshot) with a symlinked content dir: neither the dedupe
+// scan nor the snapshot write touches the outside dir; the doc still renders.
+func TestShowContentSymlinkedContentDirModeB(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "PLAN.md"), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents", "bot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, ".coconut", "agents", "bot", "content")); err != nil {
+		t.Fatal(err)
+	}
+	engine, collector := bareContentEngine(t, workspace, "bot")
+
+	engine.promoteShowContent(toolStartInfo{File: "PLAN.md"})
+
+	if dirHasFiles(t, outside) {
+		t.Fatal("Mode B snapshot escaped the workspace through the symlinked content dir")
+	}
+	if !hasContentLibraryError(t, collector) {
+		t.Fatal("symlink escape must surface an error notification")
+	}
+	if engine.state.content == nil || engine.state.content.Content != "# Plan" {
+		t.Fatalf("doc should still render: %+v", engine.state.content)
+	}
+}
+
+// An ancestor component (.coconut or .coconut/agents/<slug>) as a symlink is
+// rejected the same way — checking only the final component is not enough.
+func TestShowContentSymlinkedAncestorComponents(t *testing.T) {
+	cases := map[string]func(t *testing.T, workspace, outside string){
+		".coconut": func(t *testing.T, workspace, outside string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Join(outside, "agents", "bot", "content"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(workspace, ".coconut")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		".coconut/agents/<slug>": func(t *testing.T, workspace, outside string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Join(outside, "content"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(workspace, ".coconut", "agents", "bot")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for label, setup := range cases {
+		t.Run(label, func(t *testing.T) {
+			workspace := t.TempDir()
+			outside := t.TempDir()
+			setup(t, workspace, outside)
+			engine, collector := bareContentEngine(t, workspace, "bot")
+
+			engine.promoteShowContent(toolStartInfo{Path: "report.md", Content: "x", Format: "markdown"})
+
+			if dirHasFiles(t, outside) {
+				t.Fatalf("%s symlink: write escaped the workspace", label)
+			}
+			if !hasContentLibraryError(t, collector) {
+				t.Fatalf("%s symlink: escape must surface an error notification", label)
+			}
+		})
+	}
+}
+
+// resolveContainedContentDir unit coverage: real trees (incl. missing tail
+// components and a symlinked workspace root) pass; symlinked components and
+// unsafe slugs fail closed.
+func TestResolveContainedContentDir(t *testing.T) {
+	real := filepath.Join(t.TempDir(), "ws")
+	if err := os.MkdirAll(filepath.Join(real, ".coconut", "agents", "bot", "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := resolveContainedContentDir(real, "bot")
+	if err != nil || dir != filepath.Join(real, ".coconut", "agents", "bot", "content") {
+		t.Fatalf("real tree: got (%q, %v)", dir, err)
+	}
+
+	// Missing components are fine — ancestors verified, tail not yet created.
+	fresh := t.TempDir()
+	if dir, err := resolveContainedContentDir(fresh, "bot"); err != nil || dir != contentDirFor(fresh, "bot") {
+		t.Fatalf("missing tail: got (%q, %v)", dir, err)
+	}
+
+	// A symlinked workspace root resolves; containment is checked against
+	// the resolved root, so this must pass.
+	linkRoot := t.TempDir()
+	if err := os.Symlink(real, filepath.Join(linkRoot, "ws-link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveContainedContentDir(filepath.Join(linkRoot, "ws-link"), "bot"); err != nil {
+		t.Fatalf("symlinked workspace root should resolve: %v", err)
+	}
+
+	// Symlinked components fail closed.
+	symWS := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(symWS, ".coconut", "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(symWS, ".coconut", "agents", "bot")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveContainedContentDir(symWS, "bot"); err == nil {
+		t.Fatal("symlinked agent dir must fail closed")
+	}
+
+	// Unsafe slugs are rejected before any filesystem access.
+	for _, slug := range []string{"", "..", ".", "a/b", `a\b`} {
+		if _, err := resolveContainedContentDir(symWS, slug); err == nil {
+			t.Fatalf("slug %q must be rejected", slug)
+		}
+	}
+}
+
+// A real content dir keeps the normal semantics: persist, same-name
+// overwrite (identity), and Mode B dedupe all work unchanged.
+func TestContentPersistRealDirUnchanged(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(contentDirFor(workspace, "bot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engine, collector := bareContentEngine(t, workspace, "bot")
+
+	engine.promoteShowContent(toolStartInfo{Path: "report.md", Content: "# v1", Format: "markdown"})
+	engine.promoteShowContent(toolStartInfo{Path: "report.md", Content: "# v2", Format: "markdown"})
+
+	data, err := os.ReadFile(filepath.Join(contentDirFor(workspace, "bot"), "report.md"))
+	if err != nil || string(data) != "# v2" {
+		t.Fatalf("overwrite = (%q, %v)", data, err)
+	}
+	if entries := engine.scanContentLibraryLocked(); len(entries) != 1 || entries[0].Name != "report.md" {
+		t.Fatalf("library = %+v", entries)
+	}
+	if hasContentLibraryError(t, collector) {
+		t.Fatal("real dir must not produce errors")
 	}
 }

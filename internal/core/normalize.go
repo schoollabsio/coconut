@@ -591,8 +591,19 @@ func (e *Engine) promoteShowContent(info toolStartInfo) {
 			e.notify("error", "show_content: "+info.File+" is too large to display")
 			return
 		}
-		name := dedupeContentName(contentDirFor(e.state.workspacePath, e.state.agentSlug), contentEntryName(info.File, format), data)
-		e.persistContentLocked(name, string(data))
+		// Containment guard first (issue #148): the dedupe scan and the
+		// snapshot write both touch the library path, so both go through
+		// the guard. On escape: notify, persist nothing — but still display
+		// the in-memory doc (display stays ungated and unaffected).
+		name := contentEntryName(info.File, format)
+		if dir, err := resolveContainedContentDir(e.state.workspacePath, e.state.agentSlug); err != nil {
+			e.notify("error", "content library: "+err.Error())
+		} else {
+			name = dedupeContentName(dir, name, data)
+			if err := writeLibraryEntry(e.state.workspacePath, e.state.agentSlug, name, data); err != nil {
+				e.notify("error", "content library: "+err.Error())
+			}
+		}
 		e.rescanContentLibraryLocked()
 		e.state.content = &protocol.ContentDoc{Path: name, Content: string(data), Format: contentFormatForName(name), SourcePath: info.File, UpdatedAt: nowMs()}
 		e.emitEvent(protocol.EvContentUpdated, e.state.content, "")
