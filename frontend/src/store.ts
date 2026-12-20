@@ -16,6 +16,7 @@ import type {
   BackendMessage,
   SnapshotMessage,
   StreamMessage,
+  UpdateCheckResult,
 } from './protocol'
 import type { EventCtx } from './store-events'
 import { EVENT_HANDLERS } from './store-events'
@@ -35,6 +36,7 @@ import {
 } from './store-clocks'
 import * as settingsDrafts from './store-draft'
 import * as authActions from './store-auth'
+import * as updateActions from './store-update'
 
 // The state shape lives in storeState.ts; re-exported so existing call sites
 // keep importing these types from './store'.
@@ -113,6 +115,11 @@ export class UIStore implements EventCtx {
   setSettingsOpen(open: boolean) {
     this.set({ settingsOpen: open })
   }
+
+  /** Update slice (issue #103): the single wholesale-replace helper, shared
+   *  by the update.available event handler and the bootstrap hook (logic
+   *  lives in store-update.ts, the store-draft/store-auth pattern). */
+  applyUpdateResult(result: UpdateCheckResult) { updateActions.applyUpdateResult(this, result) }
 
   /** Open / close the content modal (document icon, show_content, Compacted rail). */
   setContentModalOpen(open: boolean) {

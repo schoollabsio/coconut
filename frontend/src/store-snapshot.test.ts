@@ -77,4 +77,39 @@ describe('snapshotPatch', () => {
     const patch = snapshotPatch(prev, snap())
     expect(patch.diffPin).toEqual(pin)
   })
+
+  // Update slice (issue #103): carried wholesale, never re-derived.
+  it('carries the update slice wholesale from the snapshot', () => {
+    const update = {
+      available: true,
+      currentVersion: 'v1.0.0',
+      latestVersion: 'v1.1.0',
+      releaseUrl: 'https://example.test/release',
+      notes: 'release notes',
+      error: '',
+    }
+    const patch = snapshotPatch(initialState, snap({ update }))
+    expect(patch.update).toEqual(update)
+  })
+
+  it('defaults the update slice when the snapshot arrives without it (old backends)', () => {
+    const patch = snapshotPatch(initialState, snap())
+    expect(patch.update).toEqual({
+      available: false,
+      currentVersion: 'dev',
+      latestVersion: '',
+      releaseUrl: '',
+      notes: '',
+      error: '',
+    })
+  })
+
+  it('keeps an update slice with an empty releaseUrl verbatim (no client-side completion)', () => {
+    // The slice is backend truth: a snapshot that reports update without a
+    // releaseUrl is adopted as-is — nothing is filled in or re-derived.
+    const update = { available: true, currentVersion: 'v1.0.0', latestVersion: 'v1.1.0' }
+    const patch = snapshotPatch(initialState, snap({ update }))
+    expect(patch.update).toEqual(update)
+    expect(patch.update?.releaseUrl).toBeUndefined()
+  })
 })

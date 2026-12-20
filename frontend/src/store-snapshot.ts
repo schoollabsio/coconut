@@ -6,7 +6,7 @@
  * resyncing) would otherwise block auto-focus of new approvals forever.
  */
 import type { SnapshotMessage, SnapshotState } from './protocol'
-import type { UIState } from './store-state'
+import { defaultUpdateState, type UIState } from './store-state'
 
 export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIState> {
   const s = snap.state
@@ -36,6 +36,10 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     focusedToolCallId: reconcileToolFocus(focusedApprovalId, prev, s),
     settingsYaml: s.settingsYaml,
     thinkingLevel: s.thinkingLevel ?? '',
+    // Update slice (issue #103): carried wholesale, verbatim — including an
+    // empty releaseUrl (the slice is backend truth, never re-derived).
+    // Old backends that predate the carry get the quiet-state default.
+    update: s.update ?? defaultUpdateState(),
   }
 }
 

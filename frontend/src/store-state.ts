@@ -15,9 +15,11 @@ import type {
   ContentDoc,
   ContentEntry,
   ToolCall,
+  UpdateCheckResult,
   WorkspaceInfo,
 } from './protocol'
 import type { Deadline } from './auto-approve'
+import { loadDismissedUpdateKey } from './store-update'
 
 /** A pinned diff view in the content modal. Local UI state — set by the user
  *  via a "view diff ⤢" link, copied at pin time (survives resync), cleared
@@ -90,6 +92,19 @@ export interface UIState {
   agentSlug: string
   workspace: WorkspaceInfo | null
   needsWorkspace: boolean
+  /** Stamped binary version (Cmd.AppVersion; ldflags -X main.version, see
+   *  docs/plans/update-feature-plan.md §2). Manager-level like `workspace` —
+   *  fetched once at boot, NOT part of the backend snapshot. */
+  version: string
+  /** Update-feature slice (issue #103): backend truth (snapshot carry +
+   *  update.available event, wholesale-replaced; the client never computes
+   *  availability). Dismissal of the chip is local UI state next to it. */
+  update: UpdateCheckResult
+  /** Version-scoped local dismissal of the update chip (localStorage-backed):
+   *  the latestVersion the user dismissed. A strictly newer latestVersion
+   *  (i.e. any different key) re-shows the chip. NOT cleared by a
+   *  workspace/session reset. */
+  dismissedUpdateKey: string | null
   /** macOS fullscreen: traffic lights hidden, so the Header can drop its left padding. */
   isFullscreen: boolean
   agent: {
@@ -144,6 +159,9 @@ export const initialState: UIState = {
   agentSlug: '',
   workspace: null,
   needsWorkspace: false,
+  version: 'dev',
+  update: defaultUpdateState(),
+  dismissedUpdateKey: loadDismissedUpdateKey(),
   isFullscreen: false,
   agent: { status: 'idle', messages: [], toolCalls: [] },
   content: null,
@@ -169,4 +187,11 @@ export const initialState: UIState = {
   compaction: null,
   expandedGroups: new Set<string>(),
   autoApprove: { on: false, deadlines: {} },
+}
+
+/** The quiet-state update slice. Used by initialState AND by the snapshot
+ *  patch when a snapshot arrives without `update` (old backends). Returns a
+ *  fresh object so no two state instances ever share it. */
+export function defaultUpdateState(): UpdateCheckResult {
+  return { available: false, currentVersion: 'dev', latestVersion: '', releaseUrl: '', notes: '', error: '' }
 }

@@ -3,15 +3,17 @@ import { BackendClient } from '../backend'
 import { store, useUIState } from '../store'
 import { AdvancedPanel } from './advanced-panel'
 import { ProviderPanel } from './provider/provider-panel'
+import { SettingsUpdatesPanel } from './settings-updates'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faXmark } from '@fortawesome/free-solid-svg-icons'
 
-type Panel = 'provider' | 'advanced'
+type Panel = 'provider' | 'advanced' | 'updates'
 
 /**
  * Settings modal: sidebar layout (not tabs).
  *   Provider — structured provider/model/auth UI (default)
  *   Advanced — the raw settings.yaml editor with live validation
+ *   Updates  — stamped version + update check/install/open-release (issue #103)
  */
 export function SettingsModal({ client }: { client: BackendClient }) {
   const open = useUIState((s) => s.settingsOpen)
@@ -61,6 +63,7 @@ export function SettingsModal({ client }: { client: BackendClient }) {
           <div className="px-2 py-1.5 text-xs font-mono uppercase tracking-wider text-faint">settings</div>
           {navBtn('provider', 'Provider')}
           {navBtn('advanced', 'Advanced')}
+          {navBtn('updates', 'Updates')}
           <div className="mt-auto px-2 py-1.5 text-xs leading-relaxed text-faint">
             credentials live in pi's credential store, not this app
           </div>
@@ -76,8 +79,10 @@ export function SettingsModal({ client }: { client: BackendClient }) {
           <div className="flex-1 min-h-0">
             {panel === 'provider' ? (
               <ProviderPanel client={client} />
-            ) : (
+            ) : panel === 'advanced' ? (
               <AdvancedPanel client={client} />
+            ) : (
+              <SettingsUpdatesPanel client={client} />
             )}
           </div>
         </div>

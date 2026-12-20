@@ -5,6 +5,7 @@ import { Events } from '@wailsio/runtime'
 import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
+import { useUpdate } from './use-update'
 import { Chat } from './components/chat'
 import { ContentModal } from './components/content-modal'
 import { Header } from './components/header'
@@ -13,6 +14,9 @@ import { AgentPicker } from './components/agent-picker'
 
 export default function App() {
   const client = useMemo(() => new BackendClient(), [])
+  // Update-feature bootstrap (issue #103): app.version once + a single
+  // fire-and-forget update.check after the snapshot lands.
+  useUpdate(client)
   const needsWorkspace = useUIState((s) => s.needsWorkspace)
   const notifications = useUIState((s) => s.notifications)
   const connected = useUIState((s) => s.connected)
