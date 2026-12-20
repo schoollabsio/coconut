@@ -55,6 +55,12 @@ function isDiscoverable(info: CustomProviderInfoResult | null, api: string | und
   return !!info && info.discoverableApis.includes(api ?? '')
 }
 
+/** The single mutation lock for provider mutations (finding 6): a form
+ *  submit is in flight, or a model discovery is running. */
+function isMutating(busy: boolean, refreshingId: string | null): boolean {
+  return busy || refreshingId !== null
+}
+
 /** When the panel asks to edit a specific provider (its card's Edit button),
  *  open the edit form for it; fires once per editRequest. */
 function useEditFormRequest(
@@ -118,6 +124,11 @@ export function CustomProviders({
   // territory, not listed here.
   const entries = info ? parsed.entries.filter((e) => !info.builtinProviders.includes(e.id)) : parsed.entries
 
+  // Single mutation lock: Add/Edit/Remove/submit stay locked while a
+  // discovery is in flight, so a finishing refresh cannot upsert a stale
+  // entry over a concurrent remove/edit.
+  const mutating = isMutating(busy, refreshingId)
+
   const openForm = (mode: 'add' | 'edit', entry?: CustomProviderDraft) => {
     setForm({
       mode,
@@ -131,7 +142,7 @@ export function CustomProviders({
   useEditFormRequest(editRequest, parsed.entries, onEditHandled, (entry) => openForm('edit', entry))
 
   const submit = async () => {
-    if (!info || busy) return
+    if (!info || mutating) return
     setBusy(true)
     setFormError(null)
     try {
@@ -145,7 +156,7 @@ export function CustomProviders({
   }
 
   const refresh = async (entry: CustomProviderDraft) => {
-    if (!info || refreshingId) return
+    if (!info || mutating) return
     setRefreshingId(entry.id)
     try {
       await refreshCustomProviderModels(client, entry, info.discoverableApis)
@@ -155,6 +166,7 @@ export function CustomProviders({
   }
 
   const remove = async (id: string) => {
+    if (mutating) return
     const saveErr = await removeCustomProvider(client, id)
     setConfirmRemoveId(null)
     if (saveErr) store.pushNotification('error', saveErr)
@@ -167,7 +179,7 @@ export function CustomProviders({
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <Label>Custom providers</Label>
-        <button onClick={() => openForm('add')} disabled={!info || busy || form.mode !== 'closed'} className={addBtn}>
+        <button onClick={() => openForm('add')} disabled={!info || mutating || form.mode !== 'closed'} className={addBtn}>
           + Add
         </button>
       </div>
@@ -180,7 +192,7 @@ export function CustomProviders({
         <CustomProviderRow
           key={entry.id}
           entry={entry}
-          busy={busy}
+          busy={mutating}
           refreshing={refreshingId === entry.id}
           confirmRemove={confirmRemoveId === entry.id}
           discoverable={isDiscoverable(info, entry.api)}

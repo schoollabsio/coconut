@@ -79,8 +79,8 @@ func customProviderModels(p ProviderSettings, id string) []protocol.AuthModel {
 		}
 		reasoning, _ := m["reasoning"].(bool)
 		am := protocol.AuthModel{ID: mid, Name: name, Provider: id, Reasoning: reasoning}
-		if f, ok := m["contextWindow"].(float64); ok {
-			am.ContextWindow = int(f)
+		if cw, ok := numericInt(m["contextWindow"]); ok {
+			am.ContextWindow = cw
 		}
 		out = append(out, am)
 	}
@@ -88,18 +88,25 @@ func customProviderModels(p ProviderSettings, id string) []protocol.AuthModel {
 }
 
 // appendCustomProviders appends settings.yaml custom providers (non built-in
-// ids under providers:) to an auth.status provider list. Custom providers are
-// always "configured": the endpoint is defined in settings.yaml and the
+// ids under providers:) to an auth.status provider list. The login helper
+// enumerates the same custom entries from models.json, so ids the helper
+// already reported are skipped — auth.status must list each provider exactly
+// once (the helper's richer entry wins when it is present). Custom providers
+// are always "configured": the endpoint is defined in settings.yaml and the
 // apiKey — when present — lives in its providers: entry, not the credential
 // store.
 func appendCustomProviders(providers []protocol.AuthProviderStatus, cfg Settings) []protocol.AuthProviderStatus {
+	seen := make(map[string]bool, len(providers))
+	for _, p := range providers {
+		seen[p.ID] = true
+	}
 	ids := make([]string, 0, len(cfg.Providers))
 	for id := range cfg.Providers {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if isKnownProvider(id) {
+		if isKnownProvider(id) || seen[id] {
 			continue
 		}
 		p := cfg.Providers[id]
@@ -120,6 +127,24 @@ func appendCustomProviders(providers []protocol.AuthProviderStatus, cfg Settings
 		providers = append(providers, st)
 	}
 	return providers
+}
+
+// numericInt reads the integer value a model field can carry after settings
+// parsing: yaml.v3 decodes a bare integer (contextWindow: 200000) as int
+// (uint64 for values past int range), JSON-shaped payloads as float64.
+// Anything else is not an integer.
+func numericInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case uint64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
 }
 
 // ---------------------------------------------------------------------------

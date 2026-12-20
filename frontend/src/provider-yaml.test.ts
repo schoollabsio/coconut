@@ -166,6 +166,27 @@ describe('removeProvider', () => {
     expect(readProviders(next)).toEqual([])
   })
 
+  it('keeps block comments when the last entry with comments goes', () => {
+    const yaml = [
+      'provider: x',
+      'providers:',
+      '  # why this endpoint exists',
+      '  myproxy:',
+      '    baseUrl: https://proxy.example.com/v1',
+      '    api: openai-completions',
+      '    models:',
+      '      - id: model-a',
+      '        reasoning: false',
+      '  # kept for the next entry',
+      'bashWhitelist: [ls]',
+    ].join('\n')
+    const next = removeProvider(yaml, 'myproxy')
+    expect(next).not.toContain('myproxy')
+    expect(next).toContain('# why this endpoint exists')
+    expect(next).toContain('# kept for the next entry')
+    expect(readProviders(next)).toEqual([])
+  })
+
   it('is a no-op for unknown ids', () => {
     const yaml = 'provider: x\n'
     expect(removeProvider(yaml, 'ghost')).toBe(yaml)
@@ -179,6 +200,105 @@ describe('yamlScalar', () => {
     expect(yamlScalar('has space')).toBe('"has space"')
     expect(yamlScalar('a: b')).toBe('"a: b"')
     expect(yamlScalar('')).toBe('""')
+  })
+
+  it('quotes strings YAML would resolve to another type', () => {
+    // A manual model id "123" must round-trip as a string — bare 123 is a
+    // numeric YAML scalar the backend's string model-id check rejects.
+    expect(yamlScalar('123')).toBe('"123"')
+    expect(yamlScalar('true')).toBe('"true"')
+    expect(yamlScalar('false')).toBe('"false"')
+    expect(yamlScalar('null')).toBe('"null"')
+    expect(yamlScalar('1.5')).toBe('"1.5"')
+    expect(yamlScalar('-3')).toBe('"-3"')
+    expect(yamlScalar('.inf')).toBe('".inf"')
+    expect(yamlScalar('~')).toBe('"~"')
+    // Strings that merely look numeric stay bare.
+    expect(yamlScalar('123abc')).toBe('123abc')
+    expect(yamlScalar('sk-123')).toBe('sk-123')
+  })
+})
+
+describe('YAML scalar round trips (lossless reader/writer)', () => {
+  it('decodes single-quoted scalars without the literal apostrophes', () => {
+    const yaml = [
+      'provider: myproxy',
+      'providers:',
+      '  myproxy:',
+      "    apiKey: 'sk-secret'",
+      "    baseUrl: https://proxy.example.com/v1",
+      "    api: 'openai-completions'",
+      'bashWhitelist: [ls]',
+    ].join('\n')
+    const parsed = readProviders(yaml)
+    expect(parsed[0].apiKey).toBe('sk-secret')
+    expect(parsed[0].api).toBe('openai-completions')
+    // Re-serializing the parsed draft must not write literal apostrophes.
+    const next = upsertProvider(yaml, parsed[0])
+    expect(next).not.toContain("'sk-secret'")
+    expect(readProviders(next)[0].apiKey).toBe('sk-secret')
+    expect(readProviders(next)[0].api).toBe('openai-completions')
+  })
+
+  it('un-doubles single-quote escapes', () => {
+    const yaml = "provider: x\nproviders:\n  myproxy:\n    apiKey: 'it''s fine'\n"
+    expect(readProviders(yaml)[0].apiKey).toBe("it's fine")
+  })
+
+  it('round-trips numeric and reserved-string model ids as strings', () => {
+    const numeric: CustomProviderDraft = { id: 'myproxy', models: [{ id: '123', reasoning: false }] }
+    const yaml = upsertProvider('provider: x\n', numeric)
+    expect(yaml).toContain('- id: "123"')
+    const parsed = readProviders(yaml)
+    expect(parsed[0].models[0].id).toBe('123')
+    for (const reserved of ['true', 'null', 'yes', '1.5']) {
+      const next = upsertProvider('provider: x\n', { id: 'myproxy', models: [{ id: reserved }] })
+      expect(readProviders(next)[0].models[0].id).toBe(reserved)
+    }
+  })
+})
+
+describe('per-model field preservation', () => {
+  it('keeps contextWindow and other model fields through read → edit → write', () => {
+    const yaml = [
+      'provider: myproxy',
+      'providers:',
+      '  myproxy:',
+      '    baseUrl: https://proxy.example.com/v1',
+      '    api: openai-completions',
+      '    models:',
+      '      - id: model-a',
+      '        reasoning: true',
+      '        contextWindow: 200000',
+      '        name: Model A',
+      '        modelOverrides:',
+      '          temperature: 0.5',
+      '      - id: model-b',
+      '        reasoning: false',
+      'bashWhitelist: [ls]',
+    ].join('\n')
+    const parsed = readProviders(yaml)
+    expect(parsed[0].models[0].id).toBe('model-a')
+    expect(parsed[0].models[0].reasoning).toBe(true)
+    // The panel-managed id/reasoning are parsed out; the rest is preserved.
+    expect(parsed[0].models[0].extraLines).toEqual([
+      '        contextWindow: 200000',
+      '        name: Model A',
+      '        modelOverrides:',
+      '          temperature: 0.5',
+    ])
+    // Edit an unrelated field (apiKey) — the model fields must survive.
+    const edited: CustomProviderDraft = { ...parsed[0], apiKey: 'sk-rotated' }
+    const next = upsertProvider(yaml, edited)
+    expect(next).toContain('contextWindow: 200000')
+    expect(next).toContain('name: Model A')
+    expect(next).toContain('modelOverrides:')
+    expect(next).toContain('temperature: 0.5')
+    const reparsed = readProviders(next)
+    expect(reparsed[0].apiKey).toBe('sk-rotated')
+    expect(reparsed[0].models[0]).toMatchObject({ id: 'model-a', reasoning: true })
+    expect(reparsed[0].models[0].extraLines).toContain('        contextWindow: 200000')
+    expect(reparsed[0].models[1]).toEqual({ id: 'model-b', reasoning: false })
   })
 })
 

@@ -53,6 +53,16 @@ describe('mergeModels', () => {
       { id: 'b', reasoning: true },
     ])
   })
+
+  it('preserves unmanaged per-model fields of a surviving id', () => {
+    const merged = mergeModels(['b', 'c'], [
+      { id: 'b', reasoning: true, extraLines: ['        contextWindow: 200000'] },
+    ])
+    expect(merged).toEqual([
+      { id: 'b', reasoning: true, extraLines: ['        contextWindow: 200000'] },
+      { id: 'c', reasoning: false },
+    ])
+  })
 })
 
 describe('draftFromForm', () => {

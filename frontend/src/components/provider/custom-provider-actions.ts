@@ -17,6 +17,7 @@ import {
 } from '../../protocol'
 import { store } from '../../store'
 import {
+  readProviders,
   removeProvider,
   upsertProvider,
   type CustomProviderDraft,
@@ -48,29 +49,41 @@ export async function discoverModelIds(
 }
 
 /** Read the freshest YAML, guard a dirty Advanced-pane draft, patch the
- *  providers: block and save. Resolves to null on success or the message to
- *  notify with. */
-async function patchAndSave(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
+ *  providers: block and save. A patch returning null skips the save (the
+ *  write is no longer warranted). Resolves to null on success (or skip) or
+ *  the message to notify with. */
+async function patchAndSave(client: BackendClient, patch: (yaml: string) => string | null): Promise<string | null> {
   const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
   if (!cur.ok || !cur.payload) return cur.error?.message ?? 'failed to read settings'
   const pendingDraft = store.state.settingsDraft
   if (pendingDraft != null && pendingDraft !== cur.payload.yaml) {
     return 'Save or discard your unsaved changes in Settings → Advanced first'
   }
-  let next: string
+  let next: string | null
   try {
     next = patch(cur.payload.yaml)
   } catch (err) {
     return String(err)
   }
+  if (next == null) return null
   const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: next })
   if (resp.ok) return null
   return saveFailureMessage(resp)
 }
 
-/** Upsert a custom-provider entry into the live settings.yaml and save. */
-export function saveCustomProvider(client: BackendClient, entry: CustomProviderDraft): Promise<string | null> {
-  return patchAndSave(client, (yaml) => upsertProvider(yaml, entry))
+/** Upsert a custom-provider entry into the live settings.yaml and save.
+ *  `onlyIfPresent` re-checks the entry against the freshest YAML just before
+ *  writing: when the id is gone (removed/renamed mid-flight) the stale entry
+ *  is not resurrected. */
+export function saveCustomProvider(
+  client: BackendClient,
+  entry: CustomProviderDraft,
+  onlyIfPresent?: string,
+): Promise<string | null> {
+  return patchAndSave(client, (yaml) => {
+    if (onlyIfPresent != null && !readProviders(yaml).some((p) => p.id === onlyIfPresent)) return null
+    return upsertProvider(yaml, entry)
+  })
 }
 
 /** Remove a custom provider from the live YAML and save (same guards). */
@@ -141,7 +154,10 @@ export async function submitCustomProviderForm(
 }
 
 /** The list's "Refresh models" action: re-discover and save. No-op (and
- *  never offered by the UI) for formats without automatic discovery. */
+ *  never offered by the UI) for formats without automatic discovery. Before
+ *  saving, the entry is re-checked against the freshest YAML: if it was
+ *  removed (or renamed) while discovery was in flight, the stale entry is
+ *  dropped instead of resurrecting it over the removal. */
 export async function refreshCustomProviderModels(
   client: BackendClient,
   entry: CustomProviderDraft,
@@ -158,6 +174,6 @@ export async function refreshCustomProviderModels(
     store.pushNotification('error', `Model discovery failed for ${entry.id}: ${outcome.error}`)
     return
   }
-  const saveErr = await saveCustomProvider(client, { ...entry, models: mergeModels(outcome.ids, entry.models) })
+  const saveErr = await saveCustomProvider(client, { ...entry, models: mergeModels(outcome.ids, entry.models) }, entry.id)
   if (saveErr) store.pushNotification('error', saveErr)
 }

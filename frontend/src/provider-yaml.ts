@@ -13,10 +13,15 @@
 
 /** One model entry of a custom provider. Discovered/manual models persist as
  *  bare `{ id, reasoning: false }` (issue #105 decision 6); a pre-existing
- *  `reasoning: true` is preserved when the id survives an edit. */
+ *  `reasoning: true` is preserved when the id survives an edit. Per-model
+ *  fields the panel does not manage (contextWindow, name, modelOverrides, …)
+ *  are preserved verbatim in extraLines so edits never drop them. */
 export interface CustomProviderModel {
   id: string
   reasoning?: boolean
+  /** Raw lines of the entry's unmanaged per-model fields (canonical indent),
+   *  re-emitted verbatim after id/reasoning. */
+  extraLines?: string[]
 }
 
 /** A parsed (or to-be-written) custom-provider entry. */
@@ -103,8 +108,10 @@ function stripInlineComment(v: string): string {
   return (hash >= 0 ? trimmed.slice(0, hash) : trimmed).trim()
 }
 
-/** Parse a scalar value: JSON-quoted strings decode, everything else is
- *  taken as a plain scalar with any inline comment stripped. */
+/** Parse a scalar value: double- and single-quoted YAML scalars decode to
+ *  their string content (single quotes un-double themselves: '' → '),
+ *  everything else is taken as a plain scalar with any inline comment
+ *  stripped. */
 export function parseScalar(raw: string): string {
   const v = raw.trim()
   if (v.startsWith('"')) {
@@ -116,6 +123,10 @@ export function parseScalar(raw: string): string {
         /* fall through to plain */
       }
     }
+  }
+  if (v.startsWith("'")) {
+    const m = /^'((?:[^']|'')*)'/.exec(v)
+    if (m) return m[1].replace(/''/g, "'")
   }
   return stripInlineComment(v)
 }
@@ -130,28 +141,56 @@ function parseHeadersBlock(block: string[]): Record<string, string> {
   return out
 }
 
-/** `models:` block lines → model entries (list items at any indent ≥ 4). */
+/** `models:` block lines → model entries (list items at any indent ≥ 4).
+ *  id and reasoning are managed (parsed into the entry, re-emitted from
+ *  those values); every other per-model line — contextWindow, name,
+ *  modelOverrides, comments — is kept verbatim in extraLines (re-anchored to
+ *  the canonical indent) so panel edits never drop Advanced-pane fields. */
 function parseModelsBlock(block: string[]): CustomProviderModel[] {
   const out: CustomProviderModel[] = []
   let cur: CustomProviderModel | null = null
+  let extras: string[] = []
+  let fieldIndent = -1
   const flush = () => {
-    if (cur && cur.id.trim()) out.push(cur)
+    if (cur && cur.id.trim()) {
+      if (extras.length > 0) cur.extraLines = extras
+      out.push(cur)
+    }
     cur = null
+    extras = []
+    fieldIndent = -1
   }
   for (const l of block) {
-    const item = /^\s*- (.*)$/.exec(l)
-    if (item) {
+    const dash = /^(\s*)- /.exec(l)
+    if (dash) {
       flush()
       cur = { id: '' }
-      const kv = /^id:\s*(.*)$/.exec(item[1].trim())
+      fieldIndent = dash[1].length + 2
+      const kv = /^id:\s*(.*)$/.exec(l.trimStart().slice(2))
       if (kv) cur.id = parseScalar(kv[1])
-    } else if (cur) {
-      const fm = /^\s+([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/.exec(l)
-      if (fm && fm[1] === 'reasoning') cur.reasoning = parseScalar(fm[2]) === 'true'
+      continue
     }
+    if (!cur) continue
+    const key = /^(\s*)([A-Za-z][A-Za-z0-9_-]*):/.exec(l)
+    if (key && key[1].length === fieldIndent && (key[2] === 'id' || key[2] === 'reasoning')) {
+      // Managed field: re-emitted from the parsed value, not the raw line.
+      if (key[2] === 'reasoning') cur.reasoning = parseScalar(l.slice(key[1].length + key[2].length + 1)) === 'true'
+      continue
+    }
+    extras.push(reanchor(l, fieldIndent, 8))
   }
   flush()
   return out
+}
+
+/** Shift a line's indent so fields stored at `from` land at `to` (deeper
+ *  nested lines shift with it, keeping their relative structure). */
+function reanchor(l: string, from: number, to: number): string {
+  const delta = to - from
+  if (delta === 0) return l
+  const lead = l.length - l.trimStart().length
+  if (delta > 0) return ' '.repeat(delta) + l
+  return ' '.repeat(Math.max(0, lead + delta)) + l.slice(lead)
 }
 
 /** One entry's parse accumulation: the draft plus raw passthrough lines. */

@@ -178,6 +178,63 @@ func TestCustomProviderModels(t *testing.T) {
 	}
 }
 
+// TestCustomProviderModelsContextWindowThroughParseSettings is the
+// regression test for the integer-contextWindow drop: yaml.v3 decodes the
+// normal `contextWindow: 200000` as an int, not a float64, so the old
+// float64-only type assertion left AuthModel.ContextWindow at zero.
+func TestCustomProviderModelsContextWindowThroughParseSettings(t *testing.T) {
+	text := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    models:
+      - id: big
+        contextWindow: 200000
+      - id: jsonish
+        contextWindow: 128000.0
+`
+	cfg, _ := parseSettingsYAML(text)
+	models := customProviderModels(cfg.Providers["myproxy"], "myproxy")
+	if len(models) != 2 {
+		t.Fatalf("models = %+v", models)
+	}
+	if models[0].ContextWindow != 200000 {
+		t.Fatalf("yaml int contextWindow dropped: models[0] = %+v", models[0])
+	}
+	if models[1].ContextWindow != 128000 {
+		t.Fatalf("float contextWindow dropped: models[1] = %+v", models[1])
+	}
+}
+
+// TestAppendCustomProvidersSkipsHelperListedIDs pins the auth.status dedup:
+// the login helper already enumerates settings.yaml custom providers from
+// models.json, so appendCustomProviders must not list the same id twice.
+func TestAppendCustomProvidersSkipsHelperListedIDs(t *testing.T) {
+	cfg := Settings{Providers: map[string]ProviderSettings{
+		"myproxy": {BaseURL: "https://proxy.example.com/v1", APIKey: "sk-x"},
+		"named":   {Name: "My Named Endpoint", BaseURL: "https://named.example.com/v1"},
+	}}
+	// The helper reported myproxy already (models.json enumeration).
+	existing := []protocol.AuthProviderStatus{{ID: "myproxy", Name: "helper myproxy", Configured: true}}
+	out := appendCustomProviders(existing, cfg)
+	count := 0
+	for _, p := range out {
+		if p.ID == "myproxy" {
+			count++
+			if p.Name != "helper myproxy" {
+				t.Fatalf("helper entry should win, got %+v", p)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("myproxy listed %d times, want 1: %+v", count, out)
+	}
+	if len(out) != 2 {
+		t.Fatalf("expected helper entry + named, got %+v", out)
+	}
+}
+
 // newCustomProviderEngine boots an Engine over a settings.yaml that defines a
 // custom provider (no sidecar, no login helper involved).
 func newCustomProviderEngine(t *testing.T) *Engine {
@@ -266,6 +323,63 @@ func TestCustomProviderDiscoverCommandRejectsBadPayload(t *testing.T) {
 	}
 	if resp.Error == nil || resp.Error.Code != "bad_payload" {
 		t.Fatalf("error = %+v", resp.Error)
+	}
+}
+
+// writeFakeLoginHelper installs a script standing in for coconut-login: it
+// answers the engine's first helper request with a status_result carrying
+// the given providers list, then idles until the engine closes stdin. This
+// drives the real helper path (process, JSONL protocol) that the
+// no-helper engine tests cannot cover.
+func writeFakeLoginHelper(t *testing.T, providersJSON string) {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), "fake-login.sh")
+	body := "#!/bin/sh\n" +
+		"line=$(head -n 1)\n" +
+		`id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')` + "\n" +
+		`printf '{"type":"status_result","id":"%s","providers":`+providersJSON+`,"credentials":[]}\n' "$id"` + "\n" +
+		"while read -r _; do :; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COCONUT_LOGIN_HELPER", script)
+}
+
+// TestAuthStatusDeduplicatesCustomProviders is the regression test for the
+// double-listing bug: the login helper enumerates settings.yaml custom
+// providers from models.json, and cmdAuthStatus used to append the same
+// settings entries on top — auth.status listed myproxy twice. The helper's
+// entry must win; each id appears exactly once.
+func TestAuthStatusDeduplicatesCustomProviders(t *testing.T) {
+	providers := `[{"id":"myproxy","name":"helper myproxy","auth":{"apiKey":true},"status":{"configured":true,"source":"models.json","type":"api_key"}},{"id":"anthropic","auth":{"oauth":true},"status":{"configured":false}}]`
+	writeFakeLoginHelper(t, providers)
+
+	e := newCustomProviderEngine(t) // settings.yaml defines the myproxy custom provider
+	resp := sendCommand(t, e, protocol.CmdAuthStatus, nil)
+	if !resp.OK || resp.Payload == nil {
+		t.Fatalf("auth.status failed: %+v", resp)
+	}
+	var body struct {
+		Providers []protocol.AuthProviderStatus `json:"providers"`
+	}
+	b, _ := json.Marshal(resp.Payload)
+	if err := json.Unmarshal(b, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Providers) != 2 {
+		t.Fatalf("providers = %+v, want exactly 2 entries", body.Providers)
+	}
+	count := 0
+	for _, p := range body.Providers {
+		if p.ID == "myproxy" {
+			count++
+			if p.Source != "models.json" {
+				t.Fatalf("helper entry should win over the settings append, got %+v", p)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("myproxy listed %d times, want 1: %+v", count, body.Providers)
 	}
 }
 

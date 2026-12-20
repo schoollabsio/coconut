@@ -59,16 +59,18 @@ export function parseModelIdsText(text: string): string[] {
 }
 
 /**
- * Ids → model entries, preserving a pre-existing `reasoning: true` when the
- * id survives the edit. Fresh entries are bare `{ id, reasoning: false }`
- * (issue #105 decision 6), which satisfies the ≥1-models validation and
- * keeps thinking limited to off.
+ * Ids → model entries, preserving the pre-existing entry's `reasoning: true`
+ * AND its preserved unmanaged fields (extraLines: contextWindow, name,
+ * modelOverrides, …) when the id survives the edit. Fresh entries are bare
+ * `{ id, reasoning: false }` (issue #105 decision 6), which satisfies the
+ * ≥1-models validation and keeps thinking limited to off.
  */
 export function mergeModels(ids: string[], previous: CustomProviderModel[]): CustomProviderModel[] {
   const out: CustomProviderModel[] = []
   for (const id of ids) {
+    const prev = previous.find((m) => m.id === id)
     if (out.some((m) => m.id === id)) continue
-    out.push({ id, reasoning: previous.find((m) => m.id === id)?.reasoning ?? false })
+    out.push({ id, reasoning: prev?.reasoning ?? false, extraLines: prev?.extraLines })
   }
   return out
 }
