@@ -103,6 +103,144 @@ func TestCanonicalWorkspacePath(t *testing.T) {
 	}
 }
 
+// Dangling symlink regression (review of #151): a symlink inside the
+// workspace whose target does not exist yet must canonicalize to the OUTSIDE
+// target a write through it would CREATE, and must classify outside. The old
+// walk-up-to-the-nearest-existing-ancestor kept the benign in-workspace
+// spelling (EvalSymlinks fails on the link, the walk-up realpaths the parent),
+// so containment said "inside" and the write escaped the workspace.
+func TestCanonicalWorkspacePathDanglingSymlink(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "project")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws = evalLink(t, ws)
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside = evalLink(t, outside)
+
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = ws
+
+	// Dangling link: the target file does not exist yet. A write through the
+	// link CREATES outside/newfile.txt, so that is the canonical path.
+	dangle := filepath.Join(outside, "newfile.txt")
+	if err := os.Symlink(dangle, filepath.Join(ws, "innocent.txt")); err != nil {
+		t.Fatal(err)
+	}
+	got := engine.canonicalWorkspacePath("innocent.txt")
+	if got != dangle {
+		t.Fatalf("dangling symlink: got %q, want %q", got, dangle)
+	}
+	if engine.isInsideWorkspace(got) {
+		t.Fatal("dangling symlink target must classify OUTSIDE the workspace")
+	}
+	// Pin the premise: writing through the canonical path really creates the
+	// outside file — the escape this regression guards against.
+	if err := os.WriteFile(got, []byte("created"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, rerr := os.ReadFile(dangle)
+	if rerr != nil || string(data) != "created" {
+		t.Fatalf("write through canonical path did not create the outside target: %v", rerr)
+	}
+
+	// Dangling chain: link -> link -> outside target (the last one dangling).
+	chain := filepath.Join(outside, "deep", "target.txt")
+	if err := os.Symlink(chain, filepath.Join(ws, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(ws, "b.txt"), filepath.Join(ws, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.canonicalWorkspacePath("a.txt"); got != chain {
+		t.Fatalf("dangling chain: got %q, want %q", got, chain)
+	}
+
+	// Missing tail under a dangling symlink: the tail survives on the
+	// (nonexistent) outside target.
+	if err := os.Symlink("/nonexistent-coconut-dir", filepath.Join(ws, "ghost")); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.canonicalWorkspacePath("ghost/new/file.txt"); got != "/nonexistent-coconut-dir/new/file.txt" {
+		t.Fatalf("dangling link + missing tail: got %q, want %q", got, "/nonexistent-coconut-dir/new/file.txt")
+	}
+
+	// Symlink loop: canonicalization must TERMINATE on the lexical path
+	// (unclassifiable); the write is refused by the host's ELOOP guard, so no
+	// file can be created through it anywhere.
+	if err := os.Symlink(filepath.Join(ws, "loopB"), filepath.Join(ws, "loopA")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(ws, "loopA"), filepath.Join(ws, "loopB")); err != nil {
+		t.Fatal(err)
+	}
+	loopPath := filepath.Join(ws, "loopA")
+	if got := engine.canonicalWorkspacePath("loopA"); got != loopPath {
+		t.Fatalf("symlink loop: got %q, want lexical %q", got, loopPath)
+	}
+	if werr := os.WriteFile(loopPath, []byte("x"), 0o644); werr == nil {
+		t.Fatal("write through a symlink loop must fail, not create a file")
+	}
+}
+
+// The dangling-symlink escape must be visible on the approval surface: the
+// card carries the real outside target, and the out-of-workspace warning
+// fires (the frontend auto-approve clock keys off the same classification).
+func TestProposeEditApprovalDanglingSymlink(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "project")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws = evalLink(t, ws)
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside = evalLink(t, outside)
+
+	dangle := filepath.Join(outside, "newfile.txt")
+	if err := os.Symlink(dangle, filepath.Join(ws, "innocent.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = ws
+
+	feedProposeEditConfirm(t, engine, "ui-1", "tc-1", "innocent.txt")
+	if len(engine.state.approvals) != 1 {
+		t.Fatalf("approval not registered: %+v", engine.state.approvals)
+	}
+	ap := latestApproval(engine)
+	if ap.Path != dangle {
+		t.Fatalf("ApprovalRequest.Path = %q, want the real outside target %q", ap.Path, dangle)
+	}
+	if ap.Title != "Edit "+dangle {
+		t.Fatalf("Title = %q, want the full outside path", ap.Title)
+	}
+	if _, _, ok := collector.find(t, func(envType, name string, raw json.RawMessage) bool {
+		if envType != "event" || name != protocol.EvNotification {
+			return false
+		}
+		var n protocol.NotificationPayload
+		_ = json.Unmarshal(raw, &n)
+		return n.Level == "warning" && strings.Contains(n.Message, dangle)
+	}); !ok {
+		t.Fatal("no out-of-workspace warning notification for the dangling-symlink target")
+	}
+}
+
 func TestIsInsideWorkspace(t *testing.T) {
 	base := t.TempDir()
 	ws := filepath.Join(base, "project")

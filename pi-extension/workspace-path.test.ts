@@ -8,7 +8,7 @@
  * must classify the result against the workspace.
  */
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -99,6 +99,58 @@ describe("canonicalizeTarget", () => {
 		const link = join(base, "link-ws");
 		symlinkSync(real, link);
 		expect(canonicalizeTarget(link, "file.txt")).toBe(join(real, "file.txt"));
+	});
+
+	test("dangling symlink inside the workspace canonicalizes to the outside target it would create", () => {
+		const ws = tempDir();
+		const outside = tempDir();
+		const target = join(outside, "newfile.txt");
+		// The link's target does not exist YET — but a write through the link
+		// creates it (pinned below). Canonicalization must follow the dangling
+		// link instead of keeping the benign in-workspace spelling, or the
+		// write escapes the workspace while containment says "inside".
+		symlinkSync(target, join(ws, "innocent.txt"));
+		const canonical = canonicalizeTarget(ws, "innocent.txt");
+		expect(canonical).toBe(target);
+		expect(isInsideWorkspace(canonical, ws)).toBe(false);
+		// Pin the premise: writing through the canonical path really creates
+		// the outside file — the escape this regression guards against.
+		writeFileSync(canonical, "created");
+		expect(readFileSync(target, "utf8")).toBe("created");
+	});
+
+	test("dangling symlink chain resolves through every link to the outside target", () => {
+		const ws = tempDir();
+		const outside = tempDir();
+		const target = join(outside, "deep", "target.txt");
+		// a.txt -> b.txt (exists, itself dangling) -> outside/deep/target.txt.
+		symlinkSync(target, join(ws, "b.txt"));
+		symlinkSync(join(ws, "b.txt"), join(ws, "a.txt"));
+		const canonical = canonicalizeTarget(ws, "a.txt");
+		expect(canonical).toBe(target);
+		expect(isInsideWorkspace(canonical, ws)).toBe(false);
+	});
+
+	test("missing tail under a dangling symlink survives on the outside target", () => {
+		const ws = tempDir();
+		// Dangling link to a directory that does not exist anywhere.
+		symlinkSync("/nonexistent-coconut-dir", join(ws, "ghost"));
+		const canonical = canonicalizeTarget(ws, "ghost/new/file.txt");
+		expect(canonical).toBe(join("/nonexistent-coconut-dir", "new/file.txt"));
+		expect(isInsideWorkspace(canonical, ws)).toBe(false);
+	});
+
+	test("symlink loop terminates on the lexical path; the write fails, creating nothing", () => {
+		const ws = tempDir();
+		symlinkSync(join(ws, "loopB"), join(ws, "loopA"));
+		symlinkSync(join(ws, "loopA"), join(ws, "loopB"));
+		// Unresolvable: canonicalization bails out to the lexical path rather
+		// than spinning. The write is then refused by the host's own ELOOP
+		// guard, so no file can be created through it anywhere.
+		const canonical = canonicalizeTarget(ws, "loopA");
+		expect(canonical).toBe(join(ws, "loopA"));
+		expect(() => writeFileSync(canonical, "x")).toThrow();
+		expect(existsSync(join(ws, "loopB"))).toBe(false);
 	});
 });
 

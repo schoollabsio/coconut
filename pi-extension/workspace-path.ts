@@ -7,37 +7,74 @@
  * approval wire, so the user approves the file that will actually be written,
  * not a look-alike spelling of it.
  *
- * Canonicalization: resolve against the workspace, then realpath the nearest
- * existing ancestor (so a symlinked file or a symlinked parent dir resolves
- * to where it really points) and append the un-existing tail verbatim. Kept
- * dependency-free (node:fs / node:path only) so `bun test` can exercise it
- * without the pi host.
+ * Canonicalization: resolve against the workspace, then follow EVERY symlink
+ * component to its target — including DANGLING links whose target does not
+ * exist yet — and append the un-existing tail, so the canonical result is the
+ * path a write would really create. Kept dependency-free (node:fs / node:path
+ * only) so `bun test` can exercise it without the pi host.
  */
 
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+
+/** Generous cap on symlink hops while canonicalizing. Real link chains are
+ *  shallow; the cap exists only to terminate pathological inputs. A write
+ *  through such a path fails on the host's own ELOOP guard anyway, so no file
+ *  can be created through it — the lexical fallback is safe there. */
+const MAX_SYMLINK_HOPS = 255;
 
 /**
  * Canonicalize a propose_edit target against the workspace root.
  *
  * Relative paths resolve against `cwd`; absolute paths are used as given.
  * The result is absolute, with every symlink component resolved: walk up from
- * the target to the nearest ancestor that exists, realpath it, and re-append
- * the un-existing tail (a create target may not exist yet, and its missing
- * suffix must survive verbatim). An ancestor that cannot be realpath'd (a
- * non-directory component, a broken link chain) keeps the lexically resolved
- * path — the write itself will fail on it, but containment still sees the
- * un-abbreviated spelling.
+ * the target collecting the un-existing tail; at each level, if realpath fails
+ * but the entry itself is a symlink, FOLLOW the link to its target even when
+ * that target is dangling (a write through a dangling symlink CREATES the
+ * target file whenever its parent exists, so the canonical path must reflect
+ * it, not keep the benign in-workspace spelling), then re-append the tail.
+ *
+ * If a component cannot be resolved at all (symlink loop, broken readlink,
+ * a race that removes an entry mid-walk), the lexical resolution is kept:
+ * the write is then attempted on that path and fails on the host exactly as
+ * canonicalization could not — it cannot silently create a file somewhere
+ * else, because the write follows the same unresolvable component.
  */
 export function canonicalizeTarget(cwd: string, p: string): string {
 	const abs = isAbsolute(p) ? p : resolve(cwd, p);
 	const tail: string[] = [];
 	let cur = abs;
+	let hops = 0;
 	for (;;) {
 		try {
 			const real = realpathSync(cur);
 			return tail.length > 0 ? join(real, ...tail) : real;
 		} catch {
+			// realpath failed: either `cur` (or an ancestor) does not exist, or
+			// it is a symlink whose resolution failed (dangling target, loop).
+			let isLink = false;
+			try {
+				isLink = lstatSync(cur).isSymbolicLink();
+			} catch {
+				// `cur` itself does not exist as an entry: not a link here —
+				// keep walking up; a dangling link will surface at its own level.
+			}
+			if (isLink && hops < MAX_SYMLINK_HOPS) {
+				try {
+					hops++;
+					const tgt = readlinkSync(cur);
+					cur = isAbsolute(tgt) ? tgt : resolve(dirname(cur), tgt);
+					continue;
+				} catch {
+					// The link vanished between lstat and readlink (a race):
+					// fall through to the walk-up, same as an unresolvable entry.
+				}
+			} else if (isLink) {
+				// Pathological chain (a link loop): stop and keep the original
+				// lexical spelling. The write fails on the host's own ELOOP
+				// guard, so nothing can be created through it.
+				return abs;
+			}
 			const parent = dirname(cur);
 			if (parent === cur) {
 				// Reached the filesystem root without a resolvable ancestor

@@ -84,6 +84,12 @@ export function spendClock(ctx: ClockCtx, timers: ClockTimers, approvalId: strin
  *  resolved (a click, another window, the backend), and the switch may have been
  *  flipped off in the meantime. */
 export function fireClock(ctx: ClockCtx, timers: ClockTimers, approvalId: string): void {
+  // Mode off ⇒ nothing to fire, and nothing to SETTLE either: with the switch
+  // off there are no clocks by definition (disableClocks/syncClocks clear the
+  // map), so a timer callback racing the OFF flip must not mutate deadline
+  // state — marking it `fired` would claim a countdown ran out that never
+  // armed, and the pending set is re-derived from scratch when the switch
+  // comes back on anyway. The early return before `settle(...)` is deliberate.
   if (!ctx.state.autoApprove.on) return
   const approval = ctx.state.pendingApprovals.find((a) => a.id === approvalId)
   if (!approval) return
