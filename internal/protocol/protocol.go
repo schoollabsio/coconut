@@ -99,7 +99,7 @@ const (
 	CmdSettingsGet      = "settings.get"
 	CmdSettingsSave     = "settings.save"
 	CmdSettingsValidate = "settings.validate"
-	CmdWindowNew        = "window.new"      // open an agent in a NEW window
+	CmdWindowNew        = "window.new"  // open an agent in a NEW window
 	CmdAppVersion       = "app.version" // stamped binary version (manager-level; no engine)
 
 	// Auth (provider credentials via the coconut-login helper).
@@ -112,8 +112,19 @@ const (
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
 
 	// Custom providers (settings.yaml providers: entries — issue #105).
-	CmdCustomProviderInfo     = "custom_provider.info"             // known APIs, discoverable formats, built-in ids
-	CmdCustomProviderDiscover = "custom_provider.discover_models"  // GET {baseUrl}/models for OpenAI-style endpoints
+	CmdCustomProviderInfo     = "custom_provider.info"            // known APIs, discoverable formats, built-in ids
+	CmdCustomProviderDiscover = "custom_provider.discover_models" // GET {baseUrl}/models for OpenAI-style endpoints
+
+	// Update (issue #102). Engine-level: intercepted off-actor in
+	// Engine.HandleCommand (the workspace.pick pattern) BEFORE the inbox.
+	// The engine injects the dependencies (stamped main.version,
+	// ConfigDir, os.Executable target resolution, quit hook) into
+	// internal/update. update.check forwards its result to the actor,
+	// which sets domainState.update and emits update.available with the
+	// window's real seq — only for a fresh strictly-newer verdict.
+	CmdUpdateCheck       = "update.check"        // check releases/latest (24h cache; bypassCache refetches)
+	CmdUpdateInstall     = "update.install"      // download + verify + stage + swap the running .app
+	CmdUpdateOpenRelease = "update.open_release" // open the cached release page in the browser
 )
 
 // ---------------------------------------------------------------------------
@@ -152,6 +163,15 @@ const (
 	EvAuthLoginCompleted = "auth.login.completed"
 	EvAuthLoginCancelled = "auth.login.cancelled"
 	EvAuthLoginFailed    = "auth.login.failed"
+
+	// EvUpdateAvailable is an ENGINE-emitted backend event (issue #102):
+	// emitted by the engine's update.check intercept via emitEvent, so it
+	// carries the window's real seq and flows through the frontend's
+	// dedupe/gap-resync pipeline like every other backend event. Only a
+	// FRESH strictly-newer check emits it (a cache-served check emits no
+	// event — the snapshot slice already carries the state); the payload
+	// is byte-identical to the update.check response.
+	EvUpdateAvailable = "update.available"
 )
 
 // Stream (unsequenced) names.
@@ -257,6 +277,46 @@ type WindowNewPayload struct {
 type AppVersionPayload struct {
 	Version string `json:"version"`
 }
+
+// ---------------------------------------------------------------------------
+// Update payloads (issue #102 — keep frontend/src/protocol.ts in sync)
+// ---------------------------------------------------------------------------
+
+// UpdateCheckPayload is the update.check payload. BypassCache forces a
+// fresh fetch of releases/latest, ignoring the 24h cache
+// (<configDir>/update-cache.json). Absent/false → cache-first.
+type UpdateCheckPayload struct {
+	BypassCache bool `json:"bypassCache,omitempty"`
+}
+
+// UpdateCheckResult is the single schema shared by the update.check
+// response, the update.available event payload, and the snapshot's
+// update slice (byte-identical by construction: all marshal this struct).
+// Only a strictly greater, strictly-semver release tag yields
+// available: true; a dev/unparseable currentVersion is "not a release"
+// (available: false); failures are silent (available: false + Error code,
+// no event, no cache write).
+type UpdateCheckResult struct {
+	Available      bool   `json:"available"`
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion,omitempty"` // verbatim release tag_name
+	ReleaseURL     string `json:"releaseUrl,omitempty"`    // release html_url
+	Notes          string `json:"notes,omitempty"`         // release body
+	Error          string `json:"error,omitempty"`         // stable failure code ("" on success)
+}
+
+// UpdateInstallResult is the update.install payload. Started=true means
+// the detached helper was spawned and the app is about to quit; every
+// failure is an in-envelope error, never a payload.
+type UpdateInstallResult struct {
+	Started bool   `json:"started"`
+	Tag     string `json:"tag,omitempty"`
+}
+
+// update.open_release is pinned with NO payload ("Cmd.UpdateOpenRelease
+// — {}"): the engine always opens the CACHED release URL, and a
+// missing/corrupt cache responds with an in-envelope error (page never
+// opened). There is deliberately no request type for it.
 
 type AgentStartPayload struct {
 	Prompt string `json:"prompt"`
@@ -561,6 +621,11 @@ type SnapshotState struct {
 	PendingApprovals []ApprovalRequest `json:"pendingApprovals"`
 	SettingsYAML     string            `json:"settingsYaml"`
 	ThinkingLevel    string            `json:"thinkingLevel,omitempty"`
+	// Update is the update-feature slice (issue #102): ALWAYS present
+	// (no omitempty) — defaults to {available:false, currentVersion:<stamped>}
+	// until a check runs. Seeded at NewEngine from the shared cache-read
+	// path; carried wholesale by snapshot(); NOT reset by resetAgent.
+	Update UpdateCheckResult `json:"update"`
 }
 
 // ---------------------------------------------------------------------------

@@ -29,6 +29,11 @@ type domainState struct {
 	contentLibrary []protocol.ContentEntry
 	approvals      []protocol.ApprovalRequest
 
+	// update is the update-feature slice (issue #102): the last check
+	// verdict (or the boot-time cache seed). Actor-only, carried
+	// wholesale by snapshot(), NOT reset by resetAgent.
+	update protocol.UpdateCheckResult
+
 	// streaming assistant message assembly
 	streamMsgID string
 	streamText  string
@@ -160,6 +165,7 @@ func (s *domainState) snapshot() protocol.SnapshotState {
 		PendingApprovals: appr,
 		SettingsYAML:     s.settingsRaw,
 		ThinkingLevel:    s.thinkingLevel,
+		Update:           s.update,
 	}
 }
 
