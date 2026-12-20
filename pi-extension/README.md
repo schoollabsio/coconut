@@ -2,11 +2,12 @@
 
 The Coconut desktop app runs the real [`pi` coding agent](https://github.com/earendil-works/pi-mono)
 as an RPC sidecar. `coconut.ts` is the agent-side enforcement + tooling layer
-loaded into that pi process. It is a single TypeScript file — pi loads it via
+loaded into that pi process. It is a single TypeScript entry point — pi loads it via
 [jiti](https://github.com/unjs/jiti), so there is no build step and no
-`node_modules/` in this directory. Runtime imports are limited to `node:fs`,
-`node:path`, `typebox`, and `@earendil-works/pi-coding-agent` (all provided by
-the host pi installation).
+`node_modules/` in this directory. External runtime imports are limited to
+`node:fs`, `node:path`, `typebox`, and `@earendil-works/pi-coding-agent` (all
+provided by the host pi installation), plus local modules (`hashline.ts`,
+`bash-gating.ts`) that pi's loader resolves relative to this file.
 
 ## How the app launches pi
 
@@ -121,7 +122,9 @@ in a second one.
 
 Fully whitelisted commands run silently; anything else asks the user, and a
 decline blocks the call with `The user dismissed this command without
-approving it...`.
+approving it...`. This is covered by tests (`bash-gating.test.ts`,
+`run-gate.test.ts`, `coconut-run.test.ts`); the payloads there are
+classified/blocked, never executed.
 
 Limitations (documented in code too): this is an approval heuristic, not a
 sandbox — the splitter does not understand shell quoting, and some allowlisted
@@ -203,4 +206,10 @@ Syntax-check after editing (no typecheck/build step required by pi):
 
 ```bash
 bun build pi-extension/coconut.ts --no-bundle --outfile /dev/null
+```
+
+Run the test suite (CI runs this in `pi-extension/`):
+
+```bash
+bun test
 ```

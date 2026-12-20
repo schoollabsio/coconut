@@ -25,6 +25,16 @@ const BYPASS_PAYLOADS = [
 	"ls << EOF",
 	"ls > /tmp/coconut-gate-file",
 	"echo hi > /tmp/coconut-gate-file",
+	// Additional payloads from the merged main-branch suite (PR #153).
+	"ls & ls",
+	"cat x & rm -rf ~",
+	"ls 2>/dev/null", // stderr redirect on an otherwise read-only command
+	"ls\nrm -rf ~", // newline smuggling a second command
+	'echo "$(touch /tmp/pwned)"', // substitution hidden inside quotes
+	"ls && echo $(whoami)", // substitution in the second segment
+	"echo x | cat $(id)", // substitution behind a pipe
+	"rm -rf ~", // pre-existing dangerous segment
+	"ls && rm -rf ~", // pre-existing compound with a dangerous segment
 ];
 
 describe("metacharacter gate (#149 fail closed)", () => {
