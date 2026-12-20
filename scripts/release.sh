@@ -40,11 +40,19 @@
 #     minisign -G -p ~/.config/minisign/coconut.key
 #   or `scripts/release.sh <tag> --generate-key` (same effect, opt-in).
 #   After generation the script prints the public key from <key>.pub; the
-#   maintainer pastes it into internal/update/public_key.go as
-#   `const PublicKey = "..."` (a maintainer step — this script never creates
-#   or modifies that file) and then re-runs the release. The script stops
-#   right after generation, so a first release can never ship without the
-#   public-key paste-in. See issues #101 and #102.
+#   maintainer pastes it into internal/update/publickey.go as an entry of
+#   the accepted-key list (a maintainer step — this script never creates or
+#   modifies that file):
+#     var PublicKeys = []string{
+#       "<pub-key-1>",
+#       "<pub-key-2>",
+#     }
+#   That list is what enables signing-key rotation without a runtime key
+#   fetch: ship a release embedding [key1, key2] signed with key1, then sign
+#   with key2 only, then drop key1 once step-2 versions are out of the field
+#   (issue #154's rotation playbook). The script stops right after
+#   generation, so a first release can never ship without the public-key
+#   paste-in. See issues #101, #102 and #154.
 #
 # Flow:
 #   1. validate args, tag shape, clean tree, release-able branch
@@ -196,10 +204,13 @@ if [ ! -f "$KEY_PATH" ]; then
     cat "$KEY_PATH.pub"
     echo "---"
     echo
-    echo "One-time maintainer step: paste the public key above into a new"
-    echo "internal/update/public_key.go as an embedded Go constant:"
-    echo "  const PublicKey = \"...\"   # paste the contents of $KEY_PATH.pub"
-    echo "(This script intentionally does NOT create or modify that file.)"
+    echo "One-time maintainer step: paste the public key above into"
+    echo "internal/update/publickey.go as an entry of the accepted-key list:"
+    echo "  var PublicKeys = []string{ \"<pub-key-1>\", \"<pub-key-2>\" }"
+    echo "  # paste the contents of $KEY_PATH.pub as one entry"
+    echo "(This script intentionally does NOT create or modify that file."
+    echo "The list shape is for key rotation — see the rotation playbook in"
+    echo "docs/plans/update-feature-plan.md §3 and issue #154.)"
     echo
     echo "Stopping here without releasing: complete the paste-in step above,"
     echo "then re-run this command to publish the release."

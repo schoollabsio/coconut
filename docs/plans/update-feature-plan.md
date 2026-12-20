@@ -65,16 +65,40 @@ version, derived from the tag.
 
 ## 3. Minisign embedding approach (Phase B → C)
 
-- The minisign **keypair is generated once, at release time** (#101); the
+- The minisign **keypair is generated at release time** (#101); the
   private key lives outside the repo and is used only to sign release archives.
-- The **public key is pasted into `internal/update/` as an embedded Go
-  constant** (compiled into the binary — no runtime key fetch, no key file to
-  lose).
+- The **accepted public keys are pasted into `internal/update/publickey.go`
+  as an embedded Go list** (compiled into the binary — no runtime key fetch,
+  no key file to lose):
+
+  ```go
+  var PublicKeys = []string{
+      "<pub-key-1>",
+      "<pub-key-2>",
+  }
+  ```
+
+  A list (not a single constant) so the signing key can be rotated
+  (#154): ship a release embedding `[key1, key2]` signed with key1, then
+  sign subsequent releases with key2 only, and drop key1 once the
+  step-2 versions are out of the field. See the rotation playbook below.
 - The backend updater (#102) verifies each downloaded artifact's signature
-  against that embedded key using `github.com/jedisct1/go-minisign`.
+  against that list using `github.com/jedisct1/go-minisign`: any decoded key
+  that verifies → success; the check fails closed on an empty list, an
+  empty/whitespace entry, or an undecodable entry (a bad entry is never
+  skipped and the rest verified against).
+- **Key rotation playbook** (#154):
+  1. Generate keypair #2 (keep keypair #1).
+  2. Ship a release embedding `[key1, key2]`, signed with key1 — every
+     auto-updating client accepts it and lands on the new key set.
+  3. Subsequent releases are signed with key2 only.
+  4. Once step-2 versions are no longer in the field, drop key1 from the
+     list.
 - **Fallback:** if verification cannot be performed (or the update flow fails
   for any reason), the universal fallback is `OpenReleasePage` — open the
   GitHub release page in the user's browser and let them install manually.
+  Embedded keys can never be revoked at runtime; clients that cannot verify
+  a release always fall back to this path.
 
 ## 4. Shared surfaces
 
