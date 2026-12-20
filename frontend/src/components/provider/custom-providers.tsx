@@ -42,6 +42,12 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
   const [error, setError] = useState<string | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
 
+  // The single mutation lock (review finding): while a settings round trip —
+  // add/edit/remove — or a model discovery is in flight, every other provider
+  // mutation stays locked, so no two settings.get → settings.save cycles can
+  // interleave and a stale base can never resurrect a removed provider.
+  const mutating = busy || refreshingId !== null
+
   const refresh = useCallback(() => {
     void client
       .command<CustomProviderListResult>(Cmd.CustomProviderList, {})
@@ -61,7 +67,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
   }, [refresh])
 
   const save = async () => {
-    if (!form || busy) return
+    if (!form || mutating) return
     const invalid = validateForm(form, meta?.builtinIds ?? [])
     if (invalid) {
       setError(invalid)
@@ -100,7 +106,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
   }
 
   const remove = async (id: string) => {
-    if (busy) return
+    if (mutating) return
     setBusy(true)
     setError(null)
     try {
@@ -117,7 +123,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
 
   /** "Refresh models": re-run discovery for one existing provider. */
   const refreshModels = async (p: CustomProviderInfo) => {
-    if (busy || refreshingId) return
+    if (mutating) return
     setRefreshingId(p.id)
     try {
       const headers = parseHeaders(headersToText(p.headers)) as Record<string, string>
@@ -156,7 +162,8 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
               setError(null)
               setForm({ ...EMPTY_FORM })
             }}
-            className="rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors"
+            disabled={mutating}
+            className="rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50"
           >
             Add provider
           </button>
@@ -173,7 +180,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
         <ProviderRow
           key={p.id}
           provider={p}
-          busy={busy || refreshingId !== null}
+          busy={mutating}
           discovering={refreshingId === p.id}
           onEdit={() => {
             setError(null)
@@ -188,7 +195,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
         <ProviderForm
           form={form}
           apis={meta?.apis ?? []}
-          busy={busy}
+          busy={mutating}
           error={error}
           onChange={(patch) => setForm((f) => (f ? { ...f, ...patch } : f))}
           onCancel={() => {

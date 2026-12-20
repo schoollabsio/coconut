@@ -389,3 +389,67 @@ func TestValidateCustomProviderZeroModelsStillErrorsWithoutBaseURL(t *testing.T)
 		t.Fatalf("expected the models error for an incomplete entry, got %v", msgs)
 	}
 }
+
+// TestCmdCustomProviderListNonCanonicalModelKeys is the regression guard for
+// the review finding that a model entry whose managed `id:` key is not on the
+// dash line was silently dropped (the frontend's former minimal YAML parser
+// only read `id` from `- id: …`). Parsing now belongs to the backend's real
+// YAML parser (yaml.v3), which accepts any key order and a space before the
+// colon — such entries must be listed, not lost to the next panel edit.
+func TestCmdCustomProviderListNonCanonicalModelKeys(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    models:
+      - reasoning: true
+        id: my-model
+      - id : spaced-colon
+        reasoning: false
+bashWhitelist: [ls]
+`
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload, _ := json.Marshal(struct{}{})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderList(protocol.Command{Name: protocol.CmdCustomProviderList, Payload: payload}, respCh)
+	var resp protocol.CommandResponse
+	if err := json.Unmarshal(<-respCh, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK {
+		t.Fatalf("list failed: %+v", resp.Error)
+	}
+	var result protocol.CustomProviderListResult
+	pb, _ := json.Marshal(resp.Payload)
+	if err := json.Unmarshal(pb, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Providers) != 1 {
+		t.Fatalf("providers = %+v", result.Providers)
+	}
+	models := result.Providers[0].Models
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want both entries (no silent drop)", models)
+	}
+	if models[0].ID != "my-model" || !models[0].Reasoning {
+		t.Errorf("model 0 = %+v, want id my-model with reasoning", models[0])
+	}
+	if models[1].ID != "spaced-colon" {
+		t.Errorf("model 1 = %+v, want id spaced-colon (space before colon)", models[1])
+	}
+	// The raw model maps round-trip so a panel edit re-emits the entries
+	// instead of deleting them.
+	raw := result.Providers[0].RawModels
+	if len(raw) != 2 || raw[0]["id"] != "my-model" || raw[1]["id"] != "spaced-colon" {
+		t.Errorf("rawModels = %+v", raw)
+	}
+}
