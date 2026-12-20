@@ -375,12 +375,7 @@ export interface AuthModel {
 // Types live in ./custom-provider-protocol (max-lines ratchet); re-exported
 // here so consumers keep importing them from '../../protocol'.
 // ---------------------------------------------------------------------------
-export type {
-  CustomProviderDiscoverPayload,
-  CustomProviderDiscoverResult,
-  CustomProviderInfo,
-  CustomProviderListResult,
-} from './custom-provider-protocol'
+export * from './custom-provider-protocol'
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
 export interface AuthEvent {
   type: 'info' | 'auth_url' | 'device_code' | 'progress'
@@ -437,15 +432,11 @@ export interface WindowNewPayload {
   fresh?: boolean
 }
 
-/** app.version response payload: the stamped binary version
- *  (ldflags -X main.version; see docs/plans/update-feature-plan.md). */
-export interface AppVersionPayload {
-  version: string
-}
-
 // ---------------------------------------------------------------------------
 // Update payloads (issue #102 — mirror of internal/protocol/protocol.go)
 // moved to ./update-protocol.ts (max-lines budget) and re-exported below.
+// (AppVersionPayload moved there too during the #139 merge: type-only move,
+// re-exported via `export *` so all existing imports keep working.)
 // ---------------------------------------------------------------------------
 
 import type { UpdateCheckResult } from './update-protocol'

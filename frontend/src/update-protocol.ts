@@ -30,6 +30,14 @@ export interface UpdateCheckResult {
  *  error, never a payload. */
 export interface UpdateInstallResult { started: boolean; tag?: string }
 
+/** app.version response payload: the stamped binary version
+ *  (ldflags -X main.version; see docs/plans/update-feature-plan.md).
+ *  Moved here from src/protocol.ts (max-lines ratchet); re-exported from
+ *  protocol.ts via `export *` so existing imports keep working. */
+export interface AppVersionPayload {
+  version: string
+}
+
 // update.open_release is pinned with NO payload ("Cmd.UpdateOpenRelease
 // — {}") and no response data payload: the engine always opens the
 // cached release URL, and a missing/corrupt cache responds with an
