@@ -1,7 +1,6 @@
 import type { CustomProviderInfo } from '../../protocol'
 import { DISCOVERABLE_APIS } from './custom-provider-utils'
 
-
 /** One listed custom provider: endpoint summary + Edit / Remove / Refresh. */
 export function ProviderRow({
   provider,

@@ -5,17 +5,18 @@ import { store } from '../../store'
 import { removeProvider } from '../../yaml-patch'
 import { Label } from './pieces'
 import {
-  DISCOVERABLE_APIS,
   EMPTY_FORM,
   buildDraft,
   discover,
   discoverPayload,
   draftWithModels,
+  editedProvider,
   formFromProvider,
   headersToText,
   parseHeaders,
   persist,
   persistUpsert,
+  shouldDiscover,
   validateForm,
   type DraftForm,
 } from './custom-provider-utils'
@@ -52,8 +53,9 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
       })
   }, [client])
 
-  // Load on mount and whenever settings change (a save anywhere else may
-  // have added or removed entries).
+  // Load on mount; refresh() re-reads after each add/edit/remove below.
+  // (A save made elsewhere — e.g. the Advanced pane — is picked up on the
+  // next remount.)
   useEffect(() => {
     refresh()
   }, [refresh])
@@ -71,11 +73,13 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
     setError(null)
     try {
       let models = form.models
-      // Automatic discovery for OpenAI-compatible formats: on add, or when
-      // the endpoint/API changed on edit. Failures surface as a notification
-      // (never a silent empty list) and the save proceeds without models —
-      // validation only warns until models exist.
-      if (DISCOVERABLE_APIS.has(form.api)) {
+      // Automatic discovery for OpenAI-compatible formats only when adding,
+      // or when the endpoint/API actually changed on edit — otherwise the
+      // hand-added models and their reasoning flags persist as-is.
+      // Failures surface as a notification (never a silent empty list) and
+      // the save proceeds without fresh models — validation only warns
+      // until models exist.
+      if (shouldDiscover(form, editedProvider(meta, form.editingId))) {
         const discovered = await discover(client, discoverPayload(form, headers))
         if (discovered.ok) {
           models = discovered.models.map((m) => ({ id: m.id, reasoning: m.reasoning }))

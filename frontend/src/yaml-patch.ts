@@ -78,23 +78,26 @@ export interface CustomProviderDraft {
   models?: { id: string; reasoning?: boolean }[]
 }
 
-/** Serialize one draft into the YAML lines of a providers: entry. */
-export function serializeProviderEntry(entry: CustomProviderDraft): string[] {
-  const lines = [`  ${yamlKey(entry.id)}:`]
-  if (entry.name) lines.push(`    name: ${yamlString(entry.name)}`)
-  lines.push(`    baseUrl: ${yamlString(entry.baseUrl)}`)
-  lines.push(`    api: ${yamlString(entry.api)}`)
-  if (entry.apiKey) lines.push(`    apiKey: ${yamlString(entry.apiKey)}`)
+/** Serialize one draft into the YAML lines of a providers: entry. `indent`
+ *  is the entry-key indent of the live providers: block (so an upsert into a
+ *  hand-edited 4-space block stays valid YAML); fields sit two deeper. */
+export function serializeProviderEntry(entry: CustomProviderDraft, indent: string): string[] {
+  const field = indent + '  ' // one level under the entry key
+  const lines = [`${indent}${yamlKey(entry.id)}:`]
+  if (entry.name) lines.push(`${field}name: ${yamlString(entry.name)}`)
+  lines.push(`${field}baseUrl: ${yamlString(entry.baseUrl)}`)
+  lines.push(`${field}api: ${yamlString(entry.api)}`)
+  if (entry.apiKey) lines.push(`${field}apiKey: ${yamlString(entry.apiKey)}`)
   const headers = Object.entries(entry.headers ?? {}).filter(([k]) => k.trim() !== '')
   if (headers.length > 0) {
-    lines.push('    headers:')
-    for (const [k, v] of headers) lines.push(`      ${yamlKey(k)}: ${yamlString(v)}`)
+    lines.push(`${field}headers:`)
+    for (const [k, v] of headers) lines.push(`${field}  ${yamlKey(k)}: ${yamlString(v)}`)
   }
   if (entry.models && entry.models.length > 0) {
-    lines.push('    models:')
+    lines.push(`${field}models:`)
     for (const m of entry.models) {
-      lines.push(`      - id: ${yamlString(m.id)}`)
-      if (m.reasoning) lines.push('        reasoning: true')
+      lines.push(`${field}  - id: ${yamlString(m.id)}`)
+      if (m.reasoning) lines.push(`${field}    reasoning: true`)
     }
   }
   return lines
@@ -110,23 +113,25 @@ export function serializeProviderEntry(entry: CustomProviderDraft): string[] {
 export function upsertProvider(yaml: string, entry: CustomProviderDraft): string {
   const lines = yaml.split('\n')
   const block = findProvidersBlock(lines)
-  const entryLines = serializeProviderEntry(entry)
 
   if (block === null) {
     // No live providers: block — append one. Ensure a clean boundary.
     const out = lines.slice()
     while (out.length > 0 && out[out.length - 1].trim() === '') out.pop()
     if (out.length > 0) out.push('')
-    out.push('providers:', ...entryLines, '')
+    out.push('providers:', ...serializeProviderEntry(entry, '  '), '')
     return out.join('\n')
   }
 
   const entryRange = findEntryRange(lines, block, entry.id)
+  // Serialize at the block's own entry indent so the result stays one
+  // consistent mapping level (hand-edited files may use 4 spaces).
+  const serialized = serializeProviderEntry(entry, block.indent)
   if (entryRange !== null) {
-    lines.splice(entryRange.start, entryRange.end - entryRange.start, ...entryLines)
+    lines.splice(entryRange.start, entryRange.end - entryRange.start, ...serialized)
   } else {
     // New entry: append at the end of the providers: block.
-    lines.splice(block.end, 0, ...entryLines)
+    lines.splice(block.end, 0, ...serialized)
   }
   return lines.join('\n')
 }
@@ -163,6 +168,11 @@ interface BlockRange {
   start: number
   /** Index one past the last line of the block (exclusive end). */
   end: number
+  /** Whitespace prefix of the block's entry keys (defaults to two spaces).
+   *  Hand-edited files may indent entries differently; matching and
+   *  serializing must follow the block's own indent or an upsert would
+   *  append a duplicate key at the wrong level. */
+  indent: string
 }
 
 /** Locate the live top-level `providers:` mapping (comments don't count). */
@@ -175,10 +185,11 @@ function findProvidersBlock(lines: string[]): BlockRange | null {
     }
   }
   if (start === -1) return null
+  const indent = detectEntryIndent(lines, start + 1)
   let end = lines.length
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i]
-    if (line.trim() === '') continue // blanks are tolerated inside
+    if (line.trim() === '' || isCommentLine(line)) continue // tolerated inside
     if (!/^\s/.test(line)) {
       end = i
       break
@@ -186,12 +197,33 @@ function findProvidersBlock(lines: string[]): BlockRange | null {
   }
   // Trim trailing blank lines out of the block.
   while (end > start + 1 && lines[end - 1].trim() === '') end--
-  return { start, end }
+  return { start, end, indent }
 }
 
-/** The line range of the `  <id>:` entry inside the block (start..end, exclusive). */
+/** Whitespace prefix of the block's first live entry key — the entry indent.
+ *  Hand-edited files may indent entries differently (4 spaces, tab); a
+ *  block with no live entries falls back to the conventional two spaces.
+ *  `from` is the line after `providers:`. */
+function detectEntryIndent(lines: string[], from: number): string {
+  for (let i = from; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.trim() === '' || isCommentLine(line)) continue
+    if (!/^\s/.test(line)) return '  ' // no live entries
+    const m = /^([ \t]+)/.exec(line)
+    return m ? m[1] : '  '
+  }
+  return '  '
+}
+
+/** Does this line start an entry key at the block's indent level? */
+function startsEntry(line: string, indent: string): boolean {
+  return line.startsWith(indent) && /^\S/.test(line.slice(indent.length))
+}
+
+/** The line range of the `<indent><id>:` entry inside the block (start..end,
+ *  exclusive). */
 function findEntryRange(lines: string[], block: BlockRange, id: string): { start: number; end: number } | null {
-  const keyRe = new RegExp(`^  ${escapeRegExp(yamlKey(id))}:($|\\s)`)
+  const keyRe = new RegExp(`^${escapeRegExp(block.indent)}${escapeRegExp(yamlKey(id))}:($|\\s)`)
   let start = -1
   for (let i = block.start + 1; i < block.end; i++) {
     if (keyRe.test(lines[i])) {
@@ -202,10 +234,7 @@ function findEntryRange(lines: string[], block: BlockRange, id: string): { start
   if (start === -1) return null
   let end = block.end
   for (let i = start + 1; i < block.end; i++) {
-    const line = lines[i]
-    // A new entry starts at exactly two spaces; anything else indented
-    // deeper (or blank) belongs to the current entry.
-    if (/^ {2}\S/.test(line) || (/^\S/.test(line) && line.trim() !== '')) {
+    if (endsEntry(lines[i], lines, i, block)) {
       end = i
       break
     }
@@ -214,25 +243,65 @@ function findEntryRange(lines: string[], block: BlockRange, id: string): { start
   return { start, end }
 }
 
+/** Does the line at `i` end the current entry? A new entry key at the
+ *  block's indent does — and so does a comment, but ONLY when a new entry
+ *  key follows: YAML ignores comments, so a comment otherwise belongs to
+ *  the current entry, and cutting there would orphan the entry's tail into
+ *  the next entry (duplicate mapping keys on save). */
+function endsEntry(line: string, lines: string[], i: number, block: BlockRange): boolean {
+  if (isCommentLine(line)) return nextEntryKey(lines, i + 1, block) !== -1
+  return startsEntry(line, block.indent) || (/^\S/.test(line) && line.trim() !== '')
+}
+
+/** Index of the next live entry-key line at the block indent after `from`,
+ *  or -1 when none follows (before the block ends). */
+function nextEntryKey(lines: string[], from: number, block: BlockRange): number {
+  for (let i = from; i < block.end; i++) {
+    const line = lines[i]
+    if (line.trim() === '' || isCommentLine(line)) continue
+    if (startsEntry(line, block.indent)) return i
+    return -1
+  }
+  return -1
+}
+
+function isCommentLine(line: string): boolean {
+  return /^\s*#/.test(line)
+}
+
 /** Count entry keys in the block (used to detect an emptied mapping). */
 function countEntries(lines: string[], block: BlockRange): number {
   let n = 0
   for (let i = block.start + 1; i < block.end; i++) {
-    if (/^ {2}\S/.test(lines[i]) && !lines[i].trim().startsWith('#')) n++
+    if (startsEntry(lines[i], block.indent) && !isCommentLine(lines[i])) n++
   }
   return n
 }
 
+/** Shapes a bare YAML scalar would resolve to a NON-string (yaml.v3 parses
+ *  `- id: 123` as an int, and the backend then rejects the save). Values
+ *  matching these are always quoted. */
+function yamlNonString(v: string): boolean {
+  return (
+    /^[-+]?(0x[0-9a-fA-F]+|0o[0-7]+)$/.test(v) || // hex / octal ints
+    /^[-+]?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9_]+)?$/.test(v) || // decimal int/float
+    /^[-+]?\.[0-9_]+([eE][-+]?[0-9_]+)?$/.test(v) || // .5-style floats
+    /^[-+]?\.(inf|nan)$/i.test(v) // float specials
+  )
+}
+
 /** Quote a YAML scalar only when it is not safely bare. A bare scalar may
- *  not contain `: ` (mapping indicator) or end with `:`; everything else
- *  outside the plain-safe charset gets JSON-quoted (valid YAML double
- *  quotes). */
+ *  not contain `: ` (mapping indicator) or end with `:`; values matching a
+ *  YAML int/float/bool shape get JSON-quoted (valid YAML double quotes) so
+ *  they re-parse as strings — a numeric model id like "123" must not become
+ *  an int. Everything else outside the plain-safe charset gets quoted too. */
 function yamlString(v: string): string {
   const bare =
     /^[A-Za-z0-9_][A-Za-z0-9_ ./:+@=-]*$/.test(v) &&
     !v.includes(': ') &&
     !v.endsWith(':') &&
-    !/^(true|false|null|yes|no|on|off|~)$/i.test(v)
+    !/^(true|false|null|yes|no|on|off|~)$/i.test(v) &&
+    !yamlNonString(v)
   return bare ? v : JSON.stringify(v)
 }
 

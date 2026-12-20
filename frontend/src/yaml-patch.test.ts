@@ -195,4 +195,80 @@ describe('upsertProvider / removeProvider', () => {
     const twice = upsertProvider(once, entry)
     expect(twice).toBe(once) // idempotent replace
   })
+
+  it('quotes model ids that YAML would resolve as numbers', () => {
+    // Regression: `- id: 123` re-parses as an int (yaml.v3) and the backend
+    // rejects the save with "missing model id".
+    const out = upsertProvider('providers:\n', {
+      id: 'p',
+      baseUrl: 'https://x.test/v1',
+      api: 'openai-completions',
+      models: [{ id: '123' }, { id: '1.5' }, { id: '007' }, { id: 'gpt-4' }],
+    })
+    expect(out).toContain('      - id: "123"')
+    expect(out).toContain('      - id: "1.5"')
+    expect(out).toContain('      - id: "007"')
+    expect(out).toContain('      - id: gpt-4') // still bare
+  })
+
+  it('upsert absorbs a stray comment inside an entry (no duplicate keys)', () => {
+    // Regression: the end-of-entry scan treated a 2-space comment as an
+    // entry boundary, orphaning the entry tail and duplicating `api`.
+    const yaml = [
+      'providers:',
+      '  myproxy:',
+      '    baseUrl: https://x.test',
+      '  # stray comment (YAML ignores comments, so this is inside the entry)',
+      '    api: openai-completions',
+    ].join('\n')
+    const out = upsertProvider(yaml, { id: 'myproxy', baseUrl: 'https://y.test', api: 'openai-completions' })
+    const apiCount = out.split('api:').length - 1
+    expect(apiCount).toBe(1)
+    expect(out).toContain('    baseUrl: https://y.test')
+  })
+
+  it('keeps a comment that precedes the next entry', () => {
+    const yaml = [
+      'providers:',
+      '  a:',
+      '    baseUrl: https://a.test',
+      '  # note for b',
+      '  b:',
+      '    baseUrl: https://b.test',
+    ].join('\n')
+    const out = upsertProvider(yaml, { id: 'a', baseUrl: 'https://a2.test', api: 'openai-completions' })
+    expect(out).toContain('  # note for b')
+    expect(out).toContain('  b:')
+  })
+
+  it('replaces entries in a 4-space-indented block without duplicating keys', () => {
+    // Regression: the scanner assumed exactly 2-space entry indentation.
+    const yaml = [
+      'providers:',
+      '    other:',
+      '        baseUrl: https://o.test',
+      '    mine:',
+      '        baseUrl: https://m.test',
+      'bashWhitelist: [ls]',
+    ].join('\n')
+    const out = upsertProvider(yaml, { id: 'mine', baseUrl: 'https://m2.test', api: 'openai-completions' })
+    expect(out.match(/^ {4}mine:/gm)).toHaveLength(1)
+    expect(out).toContain('      baseUrl: https://m2.test') // entry indent + one level
+    expect(out).toContain('      api: openai-completions')
+    expect(out).toContain('    other:')
+    expect(out.match(/^bashWhitelist/m)).toBeTruthy()
+  })
+
+  it('removeProvider works on a 4-space-indented block', () => {
+    const yaml = [
+      'providers:',
+      '    other:',
+      '        baseUrl: https://o.test',
+      '    mine:',
+      '        baseUrl: https://m.test',
+    ].join('\n')
+    const out = removeProvider(yaml, 'mine')
+    expect(out).not.toMatch(/^ {4}mine:/m)
+    expect(out).toContain('    other:')
+  })
 })

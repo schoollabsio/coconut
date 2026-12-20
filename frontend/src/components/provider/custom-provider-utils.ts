@@ -10,6 +10,7 @@ import {
   type CustomProviderDiscoverPayload,
   type CustomProviderDiscoverResult,
   type CustomProviderInfo,
+  type CustomProviderListResult,
   type SettingsValidateResult,
 } from '../../protocol'
 import { store } from '../../store'
@@ -127,6 +128,24 @@ export function discoverPayload(form: DraftForm, headers: Record<string, string>
     apiKey: form.apiKey.trim() || undefined,
     headers: headersOrUndefined(headers),
   }
+}
+
+/** The provider being edited, if it is still in the listed set. */
+export function editedProvider(
+  meta: CustomProviderListResult | null | undefined,
+  editingId: string | null,
+): CustomProviderInfo | undefined {
+  return editingId === null ? undefined : (meta?.providers ?? []).find((p) => p.id === editingId)
+}
+
+/** Auto-discovery runs on add, or when the endpoint/API actually changed on
+ *  edit — otherwise the hand-added models and their reasoning flags persist
+ *  as-is instead of being replaced wholesale. Only the two OpenAI-compatible
+ *  formats are discoverable. */
+export function shouldDiscover(form: DraftForm, original: CustomProviderInfo | undefined): boolean {
+  if (!DISCOVERABLE_APIS.has(form.api)) return false
+  if (original === undefined) return true // adding, or the edited id is stale
+  return (original.baseUrl || '') !== form.baseUrl.trim() || original.api !== form.api
 }
 
 // ---------------------------------------------------------------------------

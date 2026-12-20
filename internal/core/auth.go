@@ -254,12 +254,11 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 			})
 		}
 		// Custom providers (providers: entries in settings.yaml) join the
-		// list so pickers show them alongside signed-in built-ins (issue #105).
-		// The login helper knows only built-ins; the entries come from the
-		// parsed settings the engine already holds.
-		for _, info := range customProviderStatuses(e.state.settings) {
-			providers = append(providers, info)
-		}
+		// list so pickers show them alongside signed-in built-ins (issue
+		// #105); ids the helper already listed are skipped (the helper's
+		// models.json enumerates custom providers itself — see
+		// mergeCustomProviders).
+		providers = mergeCustomProviders(providers, e.state.settings)
 		respond <- respondOK(cmd, protocol.AuthStatusResult{
 			Providers:      providers,
 			Credentials:    hr.Credentials,

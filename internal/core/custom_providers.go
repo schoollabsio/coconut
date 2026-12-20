@@ -109,6 +109,26 @@ func customProviderStatuses(s Settings) []protocol.AuthProviderStatus {
 	return out
 }
 
+// mergeCustomProviders appends the settings.yaml custom-provider rows to
+// the login helper's provider list, skipping ids the helper already
+// reported. The helper's ModelRuntime runs over models.json — materialized
+// from these very providers: entries — so it enumerates custom providers
+// itself; appending blindly double-listed them (duplicate <option> keys in
+// the provider pickers).
+func mergeCustomProviders(providers []protocol.AuthProviderStatus, s Settings) []protocol.AuthProviderStatus {
+	seen := make(map[string]bool, len(providers))
+	for _, p := range providers {
+		seen[p.ID] = true
+	}
+	for _, info := range customProviderStatuses(s) {
+		if seen[info.ID] {
+			continue
+		}
+		providers = append(providers, info)
+	}
+	return providers
+}
+
 // providerEntryModels translates a providers: models: array (raw YAML maps)
 // into the AuthModel view for the settings UI.
 func providerEntryModels(providerID string, entries []map[string]any) []protocol.AuthModel {

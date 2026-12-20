@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   EMPTY_FORM,
   buildDraft,
+  editedProvider,
   formFromProvider,
   headersToText,
   parseHeaders,
+  shouldDiscover,
   validateForm,
   type DraftForm,
 } from './custom-provider-utils'
-import type { CustomProviderInfo } from '../../protocol'
+import type { CustomProviderInfo, CustomProviderListResult } from '../../protocol'
 
 const BUILTINS = ['anthropic', 'openai', 'github-copilot']
 
@@ -111,6 +113,46 @@ describe('formFromProvider', () => {
     expect(f.baseUrl).toBe('')
     expect(f.api).toBe('openai-completions')
     expect(f.models).toEqual([])
+  })
+})
+
+describe('shouldDiscover / editedProvider', () => {
+  const existing: CustomProviderInfo = {
+    id: 'myproxy',
+    baseUrl: 'https://proxy.example.com/v1',
+    api: 'openai-completions',
+  }
+  const listResult = (providers: CustomProviderInfo[]): CustomProviderListResult => ({
+    providers,
+    apis: [],
+    builtinIds: [],
+  })
+
+  it('discovers on add', () => {
+    expect(shouldDiscover(form({ editingId: null }), editedProvider(undefined, null))).toBe(true)
+  })
+
+  it('skips discovery when only non-endpoint fields changed on edit', () => {
+    // Regression: a display-name-only edit must not replace hand-added
+    // models (and their reasoning flags) wholesale.
+    const f = form({ editingId: 'myproxy', name: 'Renamed' })
+    expect(shouldDiscover(f, editedProvider(listResult([existing]), 'myproxy'))).toBe(false)
+  })
+
+  it('discovers when baseUrl or api changed on edit', () => {
+    const meta = listResult([existing])
+    expect(shouldDiscover(form({ editingId: 'myproxy', baseUrl: 'https://other.test/v1' }), editedProvider(meta, 'myproxy'))).toBe(true)
+    expect(shouldDiscover(form({ editingId: 'myproxy', api: 'openai-responses' }), editedProvider(meta, 'myproxy'))).toBe(true)
+  })
+
+  it('never discovers for non-discoverable API formats', () => {
+    expect(shouldDiscover(form({ editingId: null, api: 'anthropic-messages' }), undefined)).toBe(false)
+  })
+
+  it('editedProvider finds the listed provider, else undefined (stale id)', () => {
+    expect(editedProvider(listResult([existing]), 'myproxy')?.id).toBe('myproxy')
+    expect(editedProvider(listResult([existing]), 'gone')).toBeUndefined()
+    expect(editedProvider(null, 'myproxy')).toBeUndefined()
   })
 })
 // ---------------------------------------------------------------------------

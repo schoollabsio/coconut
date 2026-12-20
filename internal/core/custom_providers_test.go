@@ -220,6 +220,46 @@ providers:
 	}
 }
 
+func TestMergeCustomProvidersDedupsHelperList(t *testing.T) {
+	cfg, _ := parseSettingsYAML(`provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://x.test/v1
+    api: openai-completions
+`)
+	// The login helper's list ALREADY includes the custom provider (its
+	// ModelRuntime reads models.json, which materializes providers: entries):
+	// auth.status must not list it twice.
+	helper := []protocol.AuthProviderStatus{
+		{ID: "anthropic", Type: "built-in"},
+		{ID: "myproxy", Type: "custom", Source: "models.json"},
+	}
+	got := mergeCustomProviders(helper, cfg)
+	if len(got) != 2 {
+		t.Fatalf("providers = %+v (want 2, duplicate id appended)", got)
+	}
+	if got[1].ID != "myproxy" || got[1].Source != "models.json" {
+		t.Errorf("helper entry must be kept as-is: %+v", got[1])
+	}
+	// The helper's slice is not modified in place beyond the append.
+	if len(helper) != 2 {
+		t.Errorf("input slice mutated: %+v", helper)
+	}
+}
+
+func TestMergeCustomProvidersAppendsWhenHelperOmits(t *testing.T) {
+	cfg, _ := parseSettingsYAML(`provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://x.test/v1
+    api: openai-completions
+`)
+	got := mergeCustomProviders([]protocol.AuthProviderStatus{{ID: "anthropic"}}, cfg)
+	if len(got) != 2 || got[1].ID != "myproxy" || got[1].Type != "custom" || got[1].Source != "settings.yaml" {
+		t.Fatalf("providers = %+v (custom provider must be appended once)", got)
+	}
+}
+
 func TestCmdAuthModelsCustomProvider(t *testing.T) {
 	dir := t.TempDir()
 	yamlText := `provider: myproxy
