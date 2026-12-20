@@ -23,10 +23,12 @@ import (
 //     legitimately symlinked workspace path (e.g. macOS /tmp → /private/tmp,
 //     or a user-chosen symlink to their project) anchors at its real
 //     directory. That resolved directory is the trust anchor.
-//   - Every component below it is then opened with os.Root, which resolves
-//     path components with openat + O_NOFOLLOW semantics: a symlinked
-//     component — including the final one — is an error, never followed
-//     (not even when the link points back inside the workspace).
+//   - Every component below it is then opened with os.Root. os.Root alone
+//     only refuses symlinks that ESCAPE the root; a symlink whose target
+//     stays within the root is followed. So each component is first checked
+//     with Lstat (which never follows symlinks) and any symlink — pointing
+//     inside the workspace or outside it, at any depth including the final
+//     one — is refused with an error before the open is even attempted.
 //   - The returned *os.Root is bound to a directory file descriptor. All
 //     subsequent operations through it (OpenFile, Rename, Mkdir, …) are
 //     resolved relative to that descriptor, so swapping the on-disk path
@@ -37,6 +39,12 @@ import (
 // parent's descriptor — also symlink-safe). Any symlink component,
 // non-directory component, or unresolved workspace fails closed with an
 // error; callers must not fall back to plain path-based access.
+//
+// Residual race: an attacker could swap a real component for a symlink
+// between the Lstat check and the OpenRoot call. That window cannot escape
+// the workspace — os.Root still refuses any link escaping the root at open
+// time — and a purely internal redirect is caught by the Lstat guard
+// whenever it exists before the open.
 //
 // This helper is deliberately generic so the other workspace-derived write
 // paths (ensureAgentDir, writeSystemPrompt, migrateLegacyLayout — tracked by
@@ -77,12 +85,23 @@ func openContainedSubdir(workspace string, parts ...string) (*os.Root, error) {
 // openContainedChild opens one real-directory child of dir, refusing
 // symlinks, or creates it as a real directory when it does not exist yet.
 func openContainedChild(dir *os.Root, part string) (*os.Root, error) {
-	child, err := dir.OpenRoot(part)
-	if err == nil {
+	// Fail-closed symlink guard: os.Root only refuses symlinks that escape
+	// the root and follows ones that point inside it, which would let a
+	// malicious workspace redirect writes to any directory within itself
+	// (e.g. a relative ".coconut -> ." chain landing writes at the
+	// workspace root). Lstat never follows symlinks, so refuse every link
+	// component here, before the open. (See the race note above openContainedSubdir.)
+	if fi, err := dir.Lstat(part); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is a symlink; refusing (fail closed)", part)
+		}
+		child, err := dir.OpenRoot(part)
+		if err != nil {
+			// Non-directory (or raced symlink escaping the root): fail closed.
+			return nil, err
+		}
 		return child, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		// Symlink component, non-directory, or any other refusal: fail closed.
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	if err := dir.Mkdir(part, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {

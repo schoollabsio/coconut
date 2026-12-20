@@ -605,6 +605,9 @@ func (e *Engine) promoteShowContent(info toolStartInfo) {
 		name := contentEntryName(info.File, format)
 		if err != nil {
 			e.notify("error", "content library: "+err.Error())
+			// Rescan too, for consistency with the write-error path below:
+			// the panel list should reflect disk state on either failure.
+			e.rescanContentLibraryLocked()
 			e.renderShowContentDoc(name, string(data), contentFormatForName(name), info.File)
 			return
 		}

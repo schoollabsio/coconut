@@ -186,6 +186,14 @@ func writeContentEntryLocked(root *os.Root, name, content string) error {
 // The scan reads through the verified content-dir descriptor (#148), so a
 // symlinked library path can never make the dedupe read land outside the
 // workspace. Name-selection semantics are unchanged.
+//
+// Note: the loop terminates as soon as a candidate is absent (ErrNotExist)
+// or holds identical bytes. If every candidate persistently returned some
+// other error (e.g. a name occupied by a directory → EISDIR on ReadAll is
+// tolerated here, but OpenFile itself erroring would not), the loop would
+// keep incrementing; this mirrors the structure of the pre-existing
+// os.ReadFile-based path and is acceptable because candidates are distinct
+// generated names inside a verified descriptor.
 func dedupeContentName(root *os.Root, name string, data []byte) string {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)

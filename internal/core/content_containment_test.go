@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,8 +23,10 @@ import (
 // error, and the in-memory content doc still renders — display stays
 // ungated and best-effort.
 //
-// These tests only *create* symlinks pointing at test-owned temp dirs and
-// assert nothing lands there; no destructive payload is exercised.
+// These tests *create* symlinks pointing at test-owned temp dirs or at
+// other paths inside the workspace, and assert nothing lands outside the
+// guard; existing workspace files are only asserted unchanged, never
+// destroyed.
 // ---------------------------------------------------------------------------
 
 // symlinkOrSkip creates old → new… (target, link) or skips on platforms
@@ -275,5 +278,69 @@ func TestOpenContainedSubdirRefusesNonDirectory(t *testing.T) {
 	}
 	if _, err := openContainedSubdir(workspace, ".coconut", "agents", "bot", "content"); err == nil {
 		t.Fatal("expected an error for a file component")
+	}
+}
+
+// Relative symlinks pointing INSIDE the workspace are refused too: os.Root
+// alone only refuses links that escape the root and follows ones that stay
+// within it. Without an explicit Lstat guard, a malicious workspace could
+// redirect the content dir back into itself (e.g. ".coconut -> .") and
+// overwrite arbitrary existing workspace files — the within-workspace
+// regression reported against #148.
+func TestShowContentInternalSymlinkChainCannotOverwrite(t *testing.T) {
+	workspace := t.TempDir()
+	const sentinel = "ORIGINAL"
+	if err := os.WriteFile(filepath.Join(workspace, "package.json"), []byte(sentinel), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Chain of relative symlinks, all pointing inside the workspace:
+	// .coconut -> ., agents -> ., bot -> ., content -> . Each link lands as
+	// a sibling of the chain at the workspace root (e.g. ".coconut/agents"
+	// resolves through ".coconut -> ." to "<workspace>/agents"), so if any
+	// link were followed the content dir would resolve to the workspace
+	// root and the write would clobber package.json.
+	for _, spec := range []struct{ rel, target string }{
+		{".coconut", "."},
+		{".coconut/agents", "."},
+		{".coconut/agents/bot", "."},
+		{".coconut/agents/bot/content", "."},
+	} {
+		symlinkOrSkip(t, spec.target, filepath.Join(workspace, spec.rel))
+	}
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{Path: "report.md", Content: "# Hi"})
+
+	requireContentError(t, collector)
+	data, err := os.ReadFile(filepath.Join(workspace, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != sentinel {
+		t.Fatalf("workspace file overwritten through an internal symlink: %q", data)
+	}
+	// Nothing may be written at the resolved target (the workspace root)
+	// nor left behind as a tmp file.
+	if _, err := os.Lstat(filepath.Join(workspace, "report.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("report.md exists at the workspace root: %v", err)
+	}
+	assertNoTmpFiles(t, workspace)
+	// Display stays ungated: the doc still renders.
+	if engine.state.content == nil || engine.state.content.Content != "# Hi" {
+		t.Fatalf("content doc = %+v", engine.state.content)
+	}
+}
+
+// openContainedSubdir directly: a relative symlink to the workspace root
+// itself is refused before any component below it is touched.
+func TestOpenContainedSubdirRefusesInternalSymlink(t *testing.T) {
+	workspace := t.TempDir()
+	symlinkOrSkip(t, ".", filepath.Join(workspace, ".coconut"))
+	if _, err := openContainedSubdir(workspace, ".coconut", "agents", "bot", "content"); err == nil {
+		t.Fatal("expected an error for an internal relative symlink")
+	}
+	// The guard fires at the first component: nothing below it is created.
+	if _, err := os.Lstat(filepath.Join(workspace, "agents")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("traversal continued past the symlinked component: %v", err)
 	}
 }
