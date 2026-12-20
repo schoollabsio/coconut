@@ -575,6 +575,12 @@ func capToolOutput(out string) string {
 // contents never pass through the model's context; a snapshot copy lands in
 // the library (deduped by name). Relative paths resolve against the
 // workspace (pi's session cwd).
+//
+// Display is ungated by design and stays best-effort: even when the library
+// write is refused (#148 containment guard), the document still renders.
+// The guard is what the write is NOT allowed to lose: with a symlinked
+// content dir (or any ancestor component) nothing is written or read
+// outside the workspace, and the refusal is surfaced as an error.
 func (e *Engine) promoteShowContent(info toolStartInfo) {
 	format := contentFormat(info.Format)
 	if info.File != "" {
@@ -591,20 +597,45 @@ func (e *Engine) promoteShowContent(info toolStartInfo) {
 			e.notify("error", "show_content: "+info.File+" is too large to display")
 			return
 		}
-		name := dedupeContentName(contentDirFor(e.state.workspacePath, e.state.agentSlug), contentEntryName(info.File, format), data)
-		e.persistContentLocked(name, string(data))
+		// Containment guard (#148) BEFORE any library filesystem access:
+		// the dedupe scan reads and the snapshot write persist both go
+		// through the verified content-dir descriptor, so neither can
+		// touch a symlink target outside the workspace.
+		root, err := e.openContentLibraryRootLocked()
+		name := contentEntryName(info.File, format)
+		if err != nil {
+			e.notify("error", "content library: "+err.Error())
+			e.renderShowContentDoc(name, string(data), contentFormatForName(name), info.File)
+			return
+		}
+		name = dedupeContentName(root, name, data)
+		if err := writeContentEntryLocked(root, name, string(data)); err != nil {
+			e.notify("error", "content library: "+err.Error())
+		}
+		root.Close()
 		e.rescanContentLibraryLocked()
-		e.state.content = &protocol.ContentDoc{Path: name, Content: string(data), Format: contentFormatForName(name), SourcePath: info.File, UpdatedAt: nowMs()}
-		e.emitEvent(protocol.EvContentUpdated, e.state.content, "")
+		e.renderShowContentDoc(name, string(data), contentFormatForName(name), info.File)
 		return
 	}
 	if info.Path != "" {
 		name := contentEntryName(info.Path, format)
 		e.persistContentLocked(name, info.Content)
 		e.rescanContentLibraryLocked()
-		e.state.content = &protocol.ContentDoc{Path: name, Content: info.Content, Format: format, UpdatedAt: nowMs()}
-		e.emitEvent(protocol.EvContentUpdated, e.state.content, "")
+		e.renderShowContentDoc(name, info.Content, format, "")
 	}
+}
+
+// renderShowContentDoc stores the in-memory content doc and emits
+// content.updated. Best-effort display tail of promoteShowContent: runs
+// whether or not the library write succeeded (the write is best-effort by
+// design; the display is the channel's whole point). Actor-only.
+func (e *Engine) renderShowContentDoc(name, content, format, sourcePath string) {
+	doc := &protocol.ContentDoc{Path: name, Content: content, Format: format, UpdatedAt: nowMs()}
+	if sourcePath != "" {
+		doc.SourcePath = sourcePath
+	}
+	e.state.content = doc
+	e.emitEvent(protocol.EvContentUpdated, doc, "")
 }
 
 // contentFormat returns the display format, defaulting to "markdown"
