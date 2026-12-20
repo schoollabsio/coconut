@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type AuthLoginStartPayload, type AuthStatusResult } from '../../protocol'
+import { Cmd, type AuthLoginStartPayload, type AuthProviderStatus, type AuthStatusResult } from '../../protocol'
 import { store, useUIState, type AuthLoginFlow } from '../../store'
 import { ApplyFooter } from './apply-footer'
 import { readyToApply, saveProviderModel } from './apply-provider-model'
 import { CredentialCard } from './credential-card'
-import { SelectedProviderCards } from './custom-provider-card'
-import { CustomProviders, useCustomProviderInfo } from './custom-providers'
-import { isCustomProvider, readProvidersSafe } from './custom-provider-fields'
+import { CustomProvidersSection } from './custom-providers'
 import { LoginFlowCard } from './login-flow-card'
 import { ModelSelect } from './model-select'
 import { ProviderSelect } from './provider-select'
@@ -27,15 +25,9 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
   const [applyBusy, setApplyBusy] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [loginError, setLoginError] = useState<string | null>(null)
-  const [editRequest, setEditRequest] = useState<string | null>(null)
-  const customInfo = useCustomProviderInfo(client)
 
   const { providers, activeId } = statusSlice(auth.status)
   const selected = providers.find((p) => p.id === provider)
-  // Custom providers (settings.yaml providers: entries, issue #105) have no
-  // credential-store flow: their card shows the endpoint and links to the
-  // Custom providers editor below instead of sign-in/sign-out.
-  const selectedCustom = isCustomProvider(customInfo, settingsYaml ?? '', provider)
   // The flow belonging to the selected provider. A settled flow still counts as
   // present — its banner offers retry/refresh, and while it is on screen the
   // card must not offer a competing sign out. Only an in-flight one blocks
@@ -100,31 +92,26 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
           statusError={statusError}
           onPick={pickProvider}
         />
-        {selected && (
-          <SelectedProviderCards
-            selected={selected}
-            custom={selectedCustom}
-            entry={readProvidersSafe(settingsYaml ?? '').find((p) => p.id === selected.id)}
-            onEditCustom={() => setEditRequest(selected.id)}
-            builtIn={
-              <>
-                <CredentialCard
-                  key={selected.id}
-                  client={client}
-                  selected={selected}
-                  flowPresent={flowPresent}
-                  flowActive={flowActive}
-                  loginError={loginError}
-                  onStartLogin={startLogin}
-                  onStatusChanged={fetchStatus}
-                />
-                {flow && <LoginFlowCard client={client} flow={flow} onDone={fetchStatus} onRetry={startLogin} onDismiss={() => store.clearAuthLogin()} />}
-              </>
-            }
+        <SelectedCredentialBlock
+          client={client}
+          selected={selected}
+          flowPresent={flowPresent}
+          flowActive={flowActive}
+          loginError={loginError}
+          onStartLogin={startLogin}
+          onStatusChanged={fetchStatus}
+        />
+        {flow && (
+          <LoginFlowCard
+            client={client}
+            flow={flow}
+            onDone={fetchStatus}
+            onRetry={startLogin}
+            onDismiss={() => store.clearAuthLogin()}
           />
         )}
         <ModelSelect models={models} value={model} configured={!!selected?.configured} onPick={setModel} />
-        <CustomProviders client={client} info={customInfo} editRequest={editRequest} onEditHandled={() => setEditRequest(null)} />
+        <CustomProvidersSection client={client} />
       </div>
       <ApplyFooter disabled={!applyEnabled} busy={applyBusy} error={applyError} onApply={() => void apply()} />
     </div>
@@ -134,6 +121,52 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
 /** Providers + active id out of the auth.status result (empty until it lands). */
 function statusSlice(status: AuthStatusResult | null): { providers: AuthStatusResult['providers']; activeId: string | undefined } {
   return { providers: status?.providers ?? [], activeId: status?.activeProvider }
+}
+
+/**
+ * The credential area for the selected provider: the sign-in card for
+ * built-ins; a one-line note for custom providers, whose endpoint and token
+ * live in their providers: entry, edited in the custom-providers section
+ * below (issue #105).
+ */
+function SelectedCredentialBlock({
+  client,
+  selected,
+  flowPresent,
+  flowActive,
+  loginError,
+  onStartLogin,
+  onStatusChanged,
+}: {
+  client: BackendClient
+  selected: AuthProviderStatus | undefined
+  flowPresent: boolean
+  flowActive: boolean
+  loginError: string | null
+  onStartLogin: () => void
+  onStatusChanged: () => void
+}) {
+  if (!selected) return null
+  if (selected.type === 'custom') {
+    return (
+      <p className="text-xs text-faint">
+        {selected.name || selected.id} is a custom provider — its endpoint and token are managed in the custom
+        providers section below.
+      </p>
+    )
+  }
+  return (
+    <CredentialCard
+      key={selected.id}
+      client={client}
+      selected={selected}
+      flowPresent={flowPresent}
+      flowActive={flowActive}
+      loginError={loginError}
+      onStartLogin={onStartLogin}
+      onStatusChanged={onStatusChanged}
+    />
+  )
 }
 
 /** The login flow on screen for the selected provider, if it is that provider's. */

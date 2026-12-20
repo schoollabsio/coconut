@@ -261,8 +261,7 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthLogout: 'auth.logout',
       AuthSetApiKey: 'auth.set_api_key',
       AuthModels: 'auth.models',
-      // Custom providers (issue #105)
-      CustomProviderInfo: 'custom_provider.info',
+      CustomProviderList: 'custom_provider.list',
       CustomProviderDiscover: 'custom_provider.discover_models',
       UpdateCheck: 'update.check',
       UpdateInstall: 'update.install',

@@ -1,68 +1,61 @@
-import type { CustomProviderDraft } from '../../yaml-patch'
-import { customProviderRowText } from './custom-provider-fields'
+import type { CustomProviderInfo } from '../../protocol'
+import { DISCOVERABLE_APIS } from './custom-provider-utils'
 
-const smallBtn = 'px-2 py-1 rounded-md text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50'
-
-/** One row of the Custom providers list: identity, endpoint summary, and the
- *  Edit / Refresh models / Remove actions. "Remove" arms an inline confirm —
- *  removal is a settings.save, so it must be deliberate. */
-export function CustomProviderRow({
-  entry,
+/** One listed custom provider: endpoint summary + Edit / Remove / Refresh. */
+export function ProviderRow({
+  provider,
   busy,
-  refreshing,
-  confirmRemove,
-  discoverable,
+  discovering,
   onEdit,
-  onRefresh,
-  onRemoveAsk,
-  onRemoveCancel,
   onRemove,
+  onRefreshModels,
 }: {
-  entry: CustomProviderDraft
+  provider: CustomProviderInfo
   busy: boolean
-  refreshing: boolean
-  confirmRemove: boolean
-  discoverable: boolean
+  discovering: boolean
   onEdit: () => void
-  onRefresh: () => void
-  onRemoveAsk: () => void
-  onRemoveCancel: () => void
   onRemove: () => void
+  onRefreshModels: () => void
 }) {
-  const { title, summary, warn } = customProviderRowText(entry, discoverable)
+  const buttonClass =
+    'rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50'
   return (
-    <div className="rounded-lg border border-line bg-base/40 px-3 py-2">
+    <div className="rounded-xl border border-line bg-base/60 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-xs text-ink truncate">{title}</div>
-          <div className="text-xs text-faint font-mono truncate">{summary}</div>
+          <div className="text-xs font-medium text-ink truncate">{provider.name || provider.id}</div>
+          <div className="text-xs text-faint font-mono truncate">
+            {provider.baseUrl || 'no base URL'} · {provider.api || 'no api'}
+          </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button onClick={onEdit} disabled={busy} className={smallBtn}>
-            Edit
-          </button>
-          {discoverable && (
-            <button onClick={onRefresh} disabled={busy || refreshing} className={smallBtn}>
-              {refreshing ? 'Discovering…' : 'Refresh models'}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {provider.baseUrl && provider.api && DISCOVERABLE_APIS.has(provider.api) && (
+            <button
+              onClick={onRefreshModels}
+              disabled={busy}
+              title="Re-run model discovery"
+              className={buttonClass}
+            >
+              {discovering ? 'discovering…' : 'Refresh models'}
             </button>
           )}
-          <button onClick={onRemoveAsk} disabled={busy} className={smallBtn}>
+          <button onClick={onEdit} disabled={busy} className={buttonClass}>
+            Edit
+          </button>
+          <button
+            onClick={onRemove}
+            disabled={busy}
+            className="rounded-lg border border-line px-2 py-1 text-xs text-danger hover:bg-surface2 transition-colors disabled:opacity-50"
+          >
             Remove
           </button>
         </div>
       </div>
-      {warn && <div className="mt-1 text-xs text-warn">{warn}</div>}
-      {confirmRemove && (
-        <div className="mt-1.5 flex items-center gap-2 text-xs">
-          <span className="text-mute">Remove {entry.id}?</span>
-          <button onClick={onRemove} className="text-danger hover:underline">
-            Remove
-          </button>
-          <button onClick={onRemoveCancel} className={smallBtn}>
-            Cancel
-          </button>
-        </div>
-      )}
+      <div className="text-xs text-faint">
+        {provider.models?.length
+          ? `${provider.models.length} models`
+          : 'no models yet — run discovery or add them in Advanced'}
+      </div>
     </div>
   )
 }

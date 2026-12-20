@@ -59,21 +59,14 @@ with a short definition over omitting it.
 - **provider** — the AI model provider a user signs in with (e.g. GitHub
   Copilot, using a GitHub Copilot device-code OAuth flow). The header dot shows
   the current provider's credential status at a glance.
-- **custom provider** — an endpoint defined under settings.yaml's `providers:`
-  map whose id is *not* one of pi's built-in provider ids (a built-in id under
-  `providers:` is an endpoint **override**, not a custom provider). Custom
-  providers are managed from the Provider panel (Custom providers section):
-  base URL, API format, optional token/headers, and model discovery — and they
-  appear in the provider pickers alongside signed-in built-ins. Their API key
-  deliberately stays in the `providers:` entry (written to pi's models.json),
-  not in the credential store.
-- **model discovery** — the Go backend probe behind
-  `custom_provider.discover_models`: `GET {baseUrl}/models` with the bearer
-  token for the OpenAI-style formats (`openai-completions`,
-  `openai-responses`). Discovered models persist as bare `{ id, reasoning:
-  false }` entries; every other API format is manual entry only. The form's
-  option sets come from `custom_provider.info` (known APIs, discoverable
-  formats, built-in ids).
+- **custom provider** — a provider defined under `providers:` in
+  `settings.yaml` (baseUrl, api format, optional apiKey/headers, models),
+  managed from the Settings → Provider panel and listed in the provider
+  pickers alongside signed-in built-ins. Its entry is translated into pi's
+  `models.json` for the sidecar; its token (if any) stays in the entry, not in
+  the credential store. Commands: `custom_provider.list` (the entries + form
+  metadata) and `custom_provider.discover_models` (automatic model discovery —
+  `GET {baseUrl}/models` for the OpenAI-compatible formats only).
 
 ## Frontend
 

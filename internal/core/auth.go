@@ -253,8 +253,14 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 				Type:       p.Status.Type,
 			})
 		}
+		// Custom providers (providers: entries in settings.yaml) join the
+		// list so pickers show them alongside signed-in built-ins (issue
+		// #105); ids the helper already listed are skipped (the helper's
+		// models.json enumerates custom providers itself — see
+		// mergeCustomProviders).
+		providers = mergeCustomProviders(providers, e.state.settings)
 		respond <- respondOK(cmd, protocol.AuthStatusResult{
-			Providers:      appendCustomProviders(providers, e.state.settings),
+			Providers:      providers,
 			Credentials:    hr.Credentials,
 			ActiveProvider: e.state.settings.Provider,
 			ActiveModel:    e.state.settings.Model,
@@ -262,22 +268,18 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 	})
 }
 
-// cmdAuthModels lists models usable under the current credentials. Custom
-// providers (settings.yaml providers: entries with a non built-in id) never
-// reach the login helper — which only knows built-ins — their models come
-// straight from the settings entry (populated by discovery or manual entry).
+// cmdAuthModels lists models usable under the current credentials.
 func (e *Engine) cmdAuthModels(cmd protocol.Command, respond chan []byte) {
 	var p protocol.AuthModelsPayload
 	_ = json.Unmarshal(cmd.Payload, &p)
 
-	if id := p.Provider; id != "" && isCustomProviderID(e.state.settings, id) {
-		respond <- respondOK(cmd, map[string]any{"models": customProviderModels(e.state.settings.Providers[id], id)})
-		return
-	}
-	if p.Provider == "" && isCustomProviderID(e.state.settings, e.state.settings.Provider) {
-		id := e.state.settings.Provider
-		respond <- respondOK(cmd, map[string]any{"models": customProviderModels(e.state.settings.Providers[id], id)})
-		return
+	// A custom provider's models live in its settings.yaml entry — the
+	// login helper has no concept of a custom endpoint (issue #105).
+	if p.Provider != "" {
+		if entry, custom := e.state.settings.Providers[p.Provider]; custom && !isKnownProvider(p.Provider) {
+			respond <- respondOK(cmd, map[string]any{"models": providerEntryModels(p.Provider, entry.Models)})
+			return
+		}
 	}
 
 	if err := e.startLoginHelperLocked(); err != nil {

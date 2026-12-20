@@ -104,7 +104,7 @@ export const Cmd = {
   AuthModels: 'auth.models',
 
   // Custom providers (settings.yaml providers: entries — issue #105)
-  CustomProviderInfo: 'custom_provider.info',
+  CustomProviderList: 'custom_provider.list',
   CustomProviderDiscover: 'custom_provider.discover_models',
 
   // Update (issue #102) — engine-level commands, intercepted off-actor in
@@ -338,11 +338,6 @@ export interface AuthModelsPayload {
   provider?: string
 }
 
-// Custom-provider wire shapes (providers: entries in settings.yaml — issue
-// #105) live in ./custom-provider-protocol (max-lines ratchet, #126);
-// re-exported here so consumers keep importing them from '../../protocol'.
-export * from './custom-provider-protocol'
-
 /** One provider in auth.status results. */
 export interface AuthProviderStatus {
   id: string
@@ -351,7 +346,7 @@ export interface AuthProviderStatus {
   apiKey: boolean
   configured: boolean
   source?: string
-  type?: 'oauth' | 'api_key'
+  type?: 'oauth' | 'api_key' | 'custom'
 }
 
 export interface CredentialInfo {
@@ -375,6 +370,12 @@ export interface AuthModel {
   reasoning?: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Custom providers (providers: entries in settings.yaml — issue #105)
+// Types live in ./custom-provider-protocol (max-lines ratchet); re-exported
+// here so consumers keep importing them from '../../protocol'.
+// ---------------------------------------------------------------------------
+export * from './custom-provider-protocol'
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
 export interface AuthEvent {
   type: 'info' | 'auth_url' | 'device_code' | 'progress'

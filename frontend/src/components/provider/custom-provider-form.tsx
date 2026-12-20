@@ -1,151 +1,133 @@
-import { type ProviderFormFields } from './custom-provider-fields'
-import { Spinner } from './pieces'
-
 /**
- * The add/edit form for a custom provider. Presentation + field state only —
- * validation and the discovery/save round trips live in custom-provider-actions.ts and custom-provider-fields.ts
- * and the list component. `discoverable` (the chosen api auto-discovers
- * models) swaps the manual models textarea for a discovery hint.
+ * The custom-provider add/edit form (issue #105). Presentation only — all
+ * validation and persistence lives in `custom-provider-utils.ts` and the
+ * section component.
  */
-export function CustomProviderForm({
-  fields,
-  onChange,
+import { DISCOVERABLE_APIS, type DraftForm } from './custom-provider-utils'
+
+const INPUT_CLASS =
+  'w-full rounded-lg border border-line bg-base px-3 py-2 text-xs text-ink outline-none focus:border-accent/60 disabled:opacity-50'
+
+export function ProviderForm({
+  form,
   apis,
-  discoverable,
-  idLocked,
   busy,
   error,
-  onSubmit,
+  onChange,
   onCancel,
+  onSave,
 }: {
-  fields: ProviderFormFields
-  onChange: (fields: ProviderFormFields) => void
+  form: DraftForm
   apis: string[]
-  discoverable: boolean
-  /** Edit mode: the id keys the providers: entry, so it is fixed. */
-  idLocked: boolean
   busy: boolean
   error: string | null
-  onSubmit: () => void
+  onChange: (patch: Partial<DraftForm>) => void
   onCancel: () => void
+  onSave: () => void
 }) {
-  const set = (patch: Partial<ProviderFormFields>) => onChange({ ...fields, ...patch })
-  const input =
-    'w-full rounded-lg border border-line bg-base px-3 py-2 text-xs text-ink outline-none focus:border-accent/60 disabled:opacity-50'
-  const label = 'text-xs font-mono uppercase tracking-wider text-faint'
-
+  const discoverable = DISCOVERABLE_APIS.has(form.api)
   return (
-    <form
-      className="rounded-xl border border-line bg-base/60 p-4 space-y-3"
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit()
-      }}
-    >
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <div className={label}>Provider id</div>
+    <div className="rounded-xl border border-line bg-base/60 p-3 space-y-2.5">
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="space-y-1">
+          <span className="text-xs text-mute">Provider id</span>
           <input
-            className={input}
-            value={fields.id}
-            onChange={(e) => set({ id: e.target.value })}
-            placeholder="my-proxy"
-            disabled={busy || idLocked}
+            value={form.id}
+            onChange={(e) => onChange({ id: e.target.value })}
+            disabled={busy || form.editingId !== null}
+            placeholder="myproxy"
+            className={INPUT_CLASS}
           />
-        </div>
-        <div className="space-y-1">
-          <div className={label}>Display name (optional)</div>
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs text-mute">Display name (optional)</span>
           <input
-            className={input}
-            value={fields.name}
-            onChange={(e) => set({ name: e.target.value })}
-            placeholder="My Proxy"
+            value={form.name}
+            onChange={(e) => onChange({ name: e.target.value })}
             disabled={busy}
+            placeholder="My proxy"
+            className={INPUT_CLASS}
           />
-        </div>
+        </label>
       </div>
-      <div className="space-y-1">
-        <div className={label}>Base URL</div>
+      <label className="block space-y-1">
+        <span className="text-xs text-mute">Base URL</span>
         <input
-          className={input}
-          value={fields.baseUrl}
-          onChange={(e) => set({ baseUrl: e.target.value })}
-          placeholder="https://api.example.com/v1"
+          value={form.baseUrl}
+          onChange={(e) => onChange({ baseUrl: e.target.value })}
           disabled={busy}
+          placeholder="https://proxy.example.com/v1"
+          className={INPUT_CLASS}
         />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <div className={label}>API format</div>
-          <select className={input} value={fields.api} onChange={(e) => set({ api: e.target.value })} disabled={busy}>
-            <option value="">choose…</option>
-            {apis.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1">
-          <div className={label}>API token (optional)</div>
-          <input
-            className={input}
-            type="password"
-            value={fields.apiKey}
-            onChange={(e) => set({ apiKey: e.target.value })}
-            placeholder="sk-… (stored in models.json)"
-            disabled={busy}
-          />
-        </div>
-      </div>
-      <div className="space-y-1">
-        <div className={label}>Extra headers (optional, "Key: value" per line)</div>
+      </label>
+      <label className="block space-y-1">
+        <span className="text-xs text-mute">API format</span>
+        <select
+          value={form.api}
+          onChange={(e) => onChange({ api: e.target.value })}
+          disabled={busy}
+          className={INPUT_CLASS}
+        >
+          {apis.map((a) => (
+            <option key={a} value={a}>
+              {a}
+              {DISCOVERABLE_APIS.has(a) ? '  (auto-discovers models)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block space-y-1">
+        <span className="text-xs text-mute">API token (optional — some endpoints need no auth)</span>
+        <input
+          type="password"
+          value={form.apiKey}
+          onChange={(e) => onChange({ apiKey: e.target.value })}
+          disabled={busy}
+          placeholder="sk-…"
+          className={INPUT_CLASS}
+        />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-xs text-mute">Extra headers (optional, one “Key: value” per line)</span>
         <textarea
-          className={`${input} font-mono`}
-          rows={2}
-          value={fields.headersText}
-          onChange={(e) => set({ headersText: e.target.value })}
-          placeholder={'X-Tenant: blue'}
+          value={form.headersText}
+          onChange={(e) => onChange({ headersText: e.target.value })}
           disabled={busy}
+          rows={2}
+          placeholder={'X-Tenant: blue'}
+          className={INPUT_CLASS}
         />
-      </div>
-      {discoverable ? (
-        <p className="text-xs text-faint">
-          models are discovered automatically from this endpoint ({'GET {baseUrl}/models'})
-        </p>
-      ) : (
-        <div className="space-y-1">
-          <div className={label}>Models (one id per line)</div>
-          <textarea
-            className={`${input} font-mono`}
-            rows={3}
-            value={fields.modelsText}
-            onChange={(e) => set({ modelsText: e.target.value })}
-            placeholder={'my-model\nother-model'}
-            disabled={busy}
-          />
-          <p className="text-xs text-faint">this API format has no automatic discovery — list its models by hand</p>
+      </label>
+      {form.models.length > 0 && (
+        <div className="text-xs text-faint">
+          {form.models.length} models{discoverable ? ' — replaced by discovery on save' : ' — edit in Advanced'}
         </div>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
-      <div className="flex items-center gap-2">
+      {discoverable && form.models.length === 0 && (
+        <div className="text-xs text-faint">models will be discovered automatically on save</div>
+      )}
+      {!discoverable && (
+        <div className="text-xs text-faint">
+          this API format does not auto-discover — add models in the Advanced pane after saving
+        </div>
+      )}
+      {error && <div className="text-xs text-danger">{error}</div>}
+      <div className="flex justify-end gap-2">
         <button
-          type="submit"
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-accent hover:bg-accenthover text-onaccent transition-colors disabled:opacity-50"
-        >
-          {busy && <Spinner />}
-          {busy ? 'Saving…' : 'Save provider'}
-        </button>
-        <button
-          type="button"
           onClick={onCancel}
           disabled={busy}
-          className="px-3 py-1.5 rounded-lg text-xs text-mute hover:text-ink transition-colors disabled:opacity-50"
+          className="rounded-lg border border-line px-3 py-1.5 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50"
         >
           Cancel
         </button>
+        <button
+          onClick={onSave}
+          disabled={busy}
+          className="rounded-lg bg-accent px-3 py-1.5 text-xs text-onaccent hover:bg-accenthover transition-colors disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : form.editingId ? 'Save changes' : 'Add provider'}
+        </button>
       </div>
-    </form>
+    </div>
   )
 }

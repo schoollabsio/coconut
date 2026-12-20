@@ -7,6 +7,7 @@
  */
 import type { SnapshotMessage, SnapshotState } from './protocol'
 import type { UIState } from './store-state'
+import { DEFAULT_UPDATE } from './store-state'
 
 export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIState> {
   const s = snap.state
@@ -36,6 +37,11 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     focusedToolCallId: reconcileToolFocus(focusedApprovalId, prev, s),
     settingsYaml: s.settingsYaml,
     thinkingLevel: s.thinkingLevel ?? '',
+    // Backend truth, carried wholesale — including a snapshot that reports
+    // `update` with an empty releaseUrl (kept verbatim; the slice is never
+    // re-derived or validated client-side). Default when an old backend
+    // omits it: the silent "nothing known" resting state.
+    update: s.update ?? DEFAULT_UPDATE,
   }
 }
 

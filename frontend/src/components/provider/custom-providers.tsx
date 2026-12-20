@@ -1,219 +1,201 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type CustomProviderInfoResult } from '../../protocol'
-import { store, useUIState } from '../../store'
-import { readProviders, type CustomProviderDraft } from '../../yaml-patch'
-import { CustomProviderForm } from './custom-provider-form'
-import { CustomProviderRow } from './custom-provider-row'
-import { refreshCustomProviderModels, removeCustomProvider, submitCustomProviderForm } from './custom-provider-actions'
-import { emptyForm, type ProviderFormFields } from './custom-provider-fields'
+import { Cmd, type CustomProviderInfo, type CustomProviderListResult } from '../../protocol'
+import { store } from '../../store'
+import { removeProvider } from '../../yaml-patch'
 import { Label } from './pieces'
+import {
+  EMPTY_FORM,
+  buildDraft,
+  discover,
+  discoverPayload,
+  draftWithModels,
+  editedProvider,
+  formFromProvider,
+  headersToText,
+  parseHeaders,
+  persist,
+  persistUpsert,
+  shouldDiscover,
+  validateForm,
+  type DraftForm,
+} from './custom-provider-utils'
+import { ProviderRow } from './custom-provider-row'
+import { ProviderForm } from './custom-provider-form'
 
 /**
- * Settings → Provider → Custom providers (issue #105): list / add / edit /
- * remove of the settings.yaml `providers:` entries that are not built-in ids,
- * with model discovery for the OpenAI-style formats. Persistence is the
- * structured yaml-patch upsert through settings.save (see
- * custom-provider-actions.ts); discovery failures surface as notifications.
- * The Advanced pane stays the raw-YAML escape hatch for the same block.
+ * Settings → Provider pane: custom-providers section (issue #105).
+ *
+ * Lists the providers: entries defined in settings.yaml, with add/edit/
+ * remove and automatic model discovery for the OpenAI-compatible API
+ * formats. Persistence is a structured upsert against the live YAML
+ * (yaml-patch's upsertProvider/removeProvider) saved through the existing
+ * settings.save flow, so comments survive and the backend validator runs.
+ * The Advanced pane stays the escape hatch for raw fields (Extra
+ * passthrough, contextWindow, …). All pure logic lives in
+ * `custom-provider-utils.ts`.
  */
+export function CustomProvidersSection({ client }: { client: BackendClient }) {
+  const [meta, setMeta] = useState<CustomProviderListResult | null>(null)
+  const [form, setForm] = useState<DraftForm | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
 
-interface FormState {
-  mode: 'closed' | 'add' | 'edit'
-  editingId: string | null
-  fields: ProviderFormFields
-}
-
-const closedForm: FormState = { mode: 'closed', editingId: null, fields: emptyForm }
-
-function fieldsFromDraft(d: CustomProviderDraft): ProviderFormFields {
-  return {
-    id: d.id,
-    name: d.name ?? '',
-    baseUrl: d.baseUrl ?? '',
-    api: d.api ?? '',
-    apiKey: d.apiKey ?? '',
-    headersText: Object.entries(d.headers ?? {})
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('\n'),
-    modelsText: d.models.map((m) => m.id).join('\n'),
-  }
-}
-
-/** readProviders that never throws — an unparseable providers: line reads as
- *  "no providers" and the section surfaces the error instead. */
-function parseProviderEntries(yaml: string): { entries: CustomProviderDraft[]; error: string | null } {
-  try {
-    return { entries: readProviders(yaml), error: null }
-  } catch (err) {
-    return { entries: [], error: String(err) }
-  }
-}
-
-/** Whether an api format auto-discovers models (null info = not loaded yet). */
-function isDiscoverable(info: CustomProviderInfoResult | null, api: string | undefined): boolean {
-  return !!info && info.discoverableApis.includes(api ?? '')
-}
-
-/** The single mutation lock for provider mutations (finding 6): a form
- *  submit is in flight, or a model discovery is running. */
-function isMutating(busy: boolean, refreshingId: string | null): boolean {
-  return busy || refreshingId !== null
-}
-
-/** When the panel asks to edit a specific provider (its card's Edit button),
- *  open the edit form for it; fires once per editRequest. */
-function useEditFormRequest(
-  editRequest: string | null,
-  entries: CustomProviderDraft[],
-  onEditHandled: () => void,
-  openEdit: (entry: CustomProviderDraft) => void,
-): void {
-  useEffect(() => {
-    if (editRequest == null) return
-    const entry = entries.find((p) => p.id === editRequest)
-    if (entry) openEdit(entry)
-    onEditHandled()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editRequest])
-}
-
-/** The custom-provider form's option sets (custom_provider.info), fetched
- *  once; null until it lands (the add form stays disabled). */
-export function useCustomProviderInfo(client: BackendClient): CustomProviderInfoResult | null {
-  const [info, setInfo] = useState<CustomProviderInfoResult | null>(null)
-  useEffect(() => {
-    let cancelled = false
+  const refresh = useCallback(() => {
     void client
-      .command<CustomProviderInfoResult>(Cmd.CustomProviderInfo, {})
+      .command<CustomProviderListResult>(Cmd.CustomProviderList, {})
       .then((resp) => {
-        if (!cancelled && resp.ok && resp.payload) setInfo(resp.payload)
+        if (resp.ok && resp.payload) setMeta(resp.payload)
       })
       .catch(() => {
-        /* the add form stays disabled; the list still renders */
+        /* the section simply stays empty until the next refresh */
       })
-    return () => {
-      cancelled = true
-    }
   }, [client])
-  return info
-}
 
-export function CustomProviders({
-  client,
-  info,
-  editRequest,
-  onEditHandled,
-}: {
-  client: BackendClient
-  info: CustomProviderInfoResult | null
-  /** Id to open the edit form for (set from the selected provider's card). */
-  editRequest: string | null
-  onEditHandled: () => void
-}) {
-  const settingsYaml = useUIState((s) => s.settingsYaml)
-  const [form, setForm] = useState<FormState>(closedForm)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [refreshingId, setRefreshingId] = useState<string | null>(null)
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  // Load on mount; refresh() re-reads after each add/edit/remove below.
+  // (A save made elsewhere — e.g. the Advanced pane — is picked up on the
+  // next remount.)
+  useEffect(() => {
+    refresh()
+  }, [refresh])
 
-  const parsed = useMemo(() => parseProviderEntries(settingsYaml ?? ''), [settingsYaml])
+  const save = async () => {
+    if (!form || busy) return
+    const invalid = validateForm(form, meta?.builtinIds ?? [])
+    if (invalid) {
+      setError(invalid)
+      return
+    }
+    const headers = parseHeaders(form.headersText) as Record<string, string>
 
-  // Built-in ids under providers: are endpoint overrides — Advanced-pane
-  // territory, not listed here.
-  const entries = info ? parsed.entries.filter((e) => !info.builtinProviders.includes(e.id)) : parsed.entries
-
-  // Single mutation lock: Add/Edit/Remove/submit stay locked while a
-  // discovery is in flight, so a finishing refresh cannot upsert a stale
-  // entry over a concurrent remove/edit.
-  const mutating = isMutating(busy, refreshingId)
-
-  const openForm = (mode: 'add' | 'edit', entry?: CustomProviderDraft) => {
-    setForm({
-      mode,
-      editingId: mode === 'edit' && entry ? entry.id : null,
-      fields: entry ? fieldsFromDraft(entry) : closedForm.fields,
-    })
-    setFormError(null)
-  }
-
-  // "Edit" on the selected provider's card opens the form for that entry.
-  useEditFormRequest(editRequest, parsed.entries, onEditHandled, (entry) => openForm('edit', entry))
-
-  const submit = async () => {
-    if (!info || mutating) return
     setBusy(true)
-    setFormError(null)
+    setError(null)
     try {
-      const previous = parsed.entries.find((p) => p.id === form.editingId)
-      const problem = await submitCustomProviderForm(client, form.fields, previous, info, parsed.entries.map((p) => p.id))
-      if (problem) setFormError(problem)
-      else setForm(closedForm)
+      let models = form.models
+      // Automatic discovery for OpenAI-compatible formats only when adding,
+      // or when the endpoint/API actually changed on edit — otherwise the
+      // hand-added models and their reasoning flags persist as-is.
+      // Failures surface as a notification (never a silent empty list) and
+      // the save proceeds without fresh models — validation only warns
+      // until models exist.
+      if (shouldDiscover(form, editedProvider(meta, form.editingId))) {
+        const discovered = await discover(client, discoverPayload(form, headers))
+        if (discovered.ok) {
+          models = discovered.models.map((m) => ({ id: m.id, reasoning: m.reasoning }))
+        } else {
+          store.pushNotification('error', `model discovery failed: ${discovered.message}`)
+        }
+      }
+      const message = await persistUpsert(client, buildDraft(form, headers, models))
+      if (message) {
+        setError(message)
+        return
+      }
+      setForm(null)
+      refresh()
     } finally {
       setBusy(false)
     }
   }
 
-  const refresh = async (entry: CustomProviderDraft) => {
-    if (!info || mutating) return
-    setRefreshingId(entry.id)
+  const remove = async (id: string) => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
     try {
-      await refreshCustomProviderModels(client, entry, info.discoverableApis)
+      const message = await persist(client, (yaml) => removeProvider(yaml, id))
+      if (message) {
+        setError(message)
+        return
+      }
+      refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** "Refresh models": re-run discovery for one existing provider. */
+  const refreshModels = async (p: CustomProviderInfo) => {
+    if (busy || refreshingId) return
+    setRefreshingId(p.id)
+    try {
+      const headers = parseHeaders(headersToText(p.headers)) as Record<string, string>
+      const discovered = await discover(client, {
+        baseUrl: p.baseUrl ?? '',
+        api: p.api ?? '',
+        apiKey: p.apiKey || undefined,
+        authHeader: p.authHeader,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+      })
+      if (!discovered.ok) {
+        store.pushNotification('error', `model discovery failed: ${discovered.message}`)
+        return
+      }
+      const message = await persistUpsert(client, draftWithModels(p, discovered.models))
+      if (message) {
+        store.pushNotification('error', message)
+        return
+      }
+      store.pushNotification('info', `discovered ${discovered.models.length} models for ${p.id}`)
+      refresh()
     } finally {
       setRefreshingId(null)
     }
   }
 
-  const remove = async (id: string) => {
-    if (mutating) return
-    const saveErr = await removeCustomProvider(client, id)
-    setConfirmRemoveId(null)
-    if (saveErr) store.pushNotification('error', saveErr)
-  }
-
-  const formDiscoverable = isDiscoverable(info, form.fields.api.trim())
-  const addBtn = 'px-2 py-1 rounded-md text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50'
+  const providers = meta?.providers ?? []
 
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <Label>Custom providers</Label>
-        <button onClick={() => openForm('add')} disabled={!info || mutating || form.mode !== 'closed'} className={addBtn}>
-          + Add
-        </button>
+        {form === null && (
+          <button
+            onClick={() => {
+              setError(null)
+              setForm({ ...EMPTY_FORM })
+            }}
+            className="rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors"
+          >
+            Add provider
+          </button>
+        )}
       </div>
-      {!info && <p className="text-xs text-faint">loading provider formats…</p>}
-      {parsed.error && <p className="text-xs text-danger">{parsed.error}</p>}
-      {info && entries.length === 0 && (
-        <p className="text-xs text-faint">none yet — add an endpoint (OpenAI-compatible formats discover their models)</p>
+
+      {providers.length === 0 && form === null && (
+        <p className="text-xs text-faint">
+          none defined — add an endpoint (base URL + API format + token) to use it alongside built-in providers
+        </p>
       )}
-      {entries.map((entry) => (
-        <CustomProviderRow
-          key={entry.id}
-          entry={entry}
-          busy={mutating}
-          refreshing={refreshingId === entry.id}
-          confirmRemove={confirmRemoveId === entry.id}
-          discoverable={isDiscoverable(info, entry.api)}
-          onEdit={() => openForm('edit', entry)}
-          onRefresh={() => void refresh(entry)}
-          onRemoveAsk={() => setConfirmRemoveId(entry.id)}
-          onRemoveCancel={() => setConfirmRemoveId(null)}
-          onRemove={() => void remove(entry.id)}
+
+      {providers.map((p) => (
+        <ProviderRow
+          key={p.id}
+          provider={p}
+          busy={busy || refreshingId !== null}
+          discovering={refreshingId === p.id}
+          onEdit={() => {
+            setError(null)
+            setForm(formFromProvider(p))
+          }}
+          onRemove={() => void remove(p.id)}
+          onRefreshModels={() => void refreshModels(p)}
         />
       ))}
-      {form.mode !== 'closed' && info && (
-        <CustomProviderForm
-          fields={form.fields}
-          onChange={(fields) => setForm((f) => ({ ...f, fields }))}
-          apis={info.apis}
-          discoverable={formDiscoverable}
-          idLocked={form.mode === 'edit'}
+
+      {form !== null && (
+        <ProviderForm
+          form={form}
+          apis={meta?.apis ?? []}
           busy={busy}
-          error={formError}
-          onSubmit={() => void submit()}
-          onCancel={() => setForm(closedForm)}
+          error={error}
+          onChange={(patch) => setForm((f) => (f ? { ...f, ...patch } : f))}
+          onCancel={() => {
+            setForm(null)
+            setError(null)
+          }}
+          onSave={() => void save()}
         />
       )}
     </section>

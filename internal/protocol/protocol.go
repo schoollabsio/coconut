@@ -111,9 +111,9 @@ const (
 	CmdAuthSetApiKey   = "auth.set_api_key"  // store an API key credential
 	CmdAuthModels      = "auth.models"       // models usable with current credentials
 
-	// Custom providers (settings.yaml providers: entries — issue #105).
-	CmdCustomProviderInfo     = "custom_provider.info"            // known APIs, discoverable formats, built-in ids
-	CmdCustomProviderDiscover = "custom_provider.discover_models" // GET {baseUrl}/models for OpenAI-style endpoints
+	// Custom providers (settings.yaml providers: entries; issue #105).
+	CmdCustomProviderList     = "custom_provider.list"            // custom providers defined under providers:
+	CmdCustomProviderDiscover = "custom_provider.discover_models" // GET {baseUrl}/models for OpenAI-compatible APIs
 
 	// Update (issue #102). Engine-level: intercepted off-actor in
 	// Engine.HandleCommand (the workspace.pick pattern) BEFORE the inbox.
@@ -420,33 +420,6 @@ type AuthModelsPayload struct {
 	Provider string `json:"provider,omitempty"` // empty = all providers
 }
 
-// CustomProviderDiscoverPayload asks the backend to discover the model ids
-// an OpenAI-style endpoint serves (GET {baseUrl}/models with the bearer
-// token). Only openai-completions / openai-responses auto-discover; other
-// API formats are manual-entry only.
-type CustomProviderDiscoverPayload struct {
-	BaseURL string            `json:"baseUrl"`
-	API     string            `json:"api"`
-	APIKey  string            `json:"apiKey,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-}
-
-// CustomProviderDiscoverResult carries the discovered model ids. The frontend
-// persists them as bare provider model entries ({ id, reasoning: false }).
-type CustomProviderDiscoverResult struct {
-	Models []string `json:"models"`
-}
-
-// CustomProviderInfoResult describes the custom-provider form's option sets:
-// APIs are pi's known API formats, DiscoverableAPIs the subset that supports
-// automatic model discovery, and BuiltinProviders pi's built-in provider ids
-// (custom-provider ids must not collide with them).
-type CustomProviderInfoResult struct {
-	APIs             []string `json:"apis"`
-	DiscoverableAPIs []string `json:"discoverableApis"`
-	BuiltinProviders []string `json:"builtinProviders"`
-}
-
 // AuthProviderStatus is one provider in auth.status results.
 type AuthProviderStatus struct {
 	ID         string `json:"id"`
@@ -455,7 +428,52 @@ type AuthProviderStatus struct {
 	APIKey     bool   `json:"apiKey"` // offers API-key entry
 	Configured bool   `json:"configured"`
 	Source     string `json:"source,omitempty"` // e.g. "OAuth", "ANTHROPIC_API_KEY"
-	Type       string `json:"type,omitempty"`   // "oauth" | "api_key"
+	Type       string `json:"type,omitempty"`   // "oauth" | "api_key" | "custom"
+}
+
+// ---------------------------------------------------------------------------
+// Custom providers (providers: entries in settings.yaml; issue #105)
+// ---------------------------------------------------------------------------
+
+// CustomProviderInfo is one custom provider as the settings UI sees it.
+// APIKey is included on purpose: the raw settings.yaml (with the key) is
+// already readable from the frontend via settings.get / the Advanced pane.
+// AuthHeader, Extra and RawModels carry the entry fields the add/edit form
+// does not surface (authHeader, inline passthrough keys, arbitrary
+// per-model keys like name/contextWindow) so a structured save can
+// round-trip the WHOLE entry instead of silently dropping them.
+type CustomProviderInfo struct {
+	ID         string            `json:"id"`
+	Name       string            `json:"name,omitempty"`
+	BaseURL    string            `json:"baseUrl,omitempty"`
+	API        string            `json:"api,omitempty"`
+	APIKey     string            `json:"apiKey,omitempty"`
+	AuthHeader *bool             `json:"authHeader,omitempty"`
+	Extra      map[string]any    `json:"extra,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Models     []AuthModel       `json:"models,omitempty"`
+	RawModels  []map[string]any  `json:"rawModels,omitempty"`
+}
+
+type CustomProviderListResult struct {
+	Providers  []CustomProviderInfo `json:"providers"`
+	APIs       []string             `json:"apis"`       // pi's known API formats (dropdown)
+	BuiltinIDs []string             `json:"builtinIds"` // built-in provider ids a custom id may not shadow
+}
+
+type CustomProviderDiscoverPayload struct {
+	BaseURL string `json:"baseUrl"`
+	API     string `json:"api"`
+	APIKey  string `json:"apiKey,omitempty"`
+	// AuthHeader mirrors the entry's authHeader flag: discovery must not send
+	// an Authorization header when the provider deliberately disabled it
+	// (nil = default: send "Authorization: Bearer <apiKey>" when a key exists).
+	AuthHeader *bool             `json:"authHeader,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+}
+
+type CustomProviderDiscoverResult struct {
+	Models []AuthModel `json:"models"` // discovered ids, reasoning:false
 }
 
 type AuthStatusResult struct {
