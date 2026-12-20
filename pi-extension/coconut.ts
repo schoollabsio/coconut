@@ -57,9 +57,12 @@ import {
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
-// Bash gating for the run tool (issue #149): fail-closed classification of
-// which commands may run without the approval dialog. See bash-gating.ts.
-import { buildBashWhitelist, isWhitelistedCommand } from "./bash-gating.ts";
+// The `run` tool's approval whitelist. Fail-closed: whitelisted commands skip
+// the approval dialog, so anything that could smuggle in a second command
+// (bare `&`, `$(`, backticks, `<`, `>`, newlines) is never whitelisted, and
+// every whitelisted segment must match an exact-argv allowlist. See
+// bash-gating.ts for the full rationale.
+import { isWhitelistedCommand } from "./bash-gating.ts";
 import { Type, type Static } from "typebox";
 import { exec, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -339,11 +342,15 @@ You are running inside the Coconut desktop app. Its environment differs from a s
 // ---------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
-	// Extra comma-separated bash whitelist prefixes from the environment,
-	// merged with the curated defaults. Extras only widen the segment
-	// whitelist — they can never bypass the fail-closed metacharacter scan
-	// (issue #149); see bash-gating.ts.
-	const bashWhitelist = buildBashWhitelist(process.env.COCONUT_BASH_WHITELIST ?? "");
+	// Extra comma-separated bash whitelist argv prefixes from the environment
+	// (COCONUT_BASH_WHITELIST). These are merged into the exact-argv allowlist
+	// checked by isWhitelistedCommand (bash-gating.ts); the metacharacter gate
+	// there applies regardless, so extra prefixes cannot re-open a silent-run
+	// hole for commands containing `&`, `$(`, backticks, `<`, `>`, or newlines.
+	const bashWhitelist = (process.env.COCONUT_BASH_WHITELIST ?? "")
+		.split(",")
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0);
 
 	// -----------------------------------------------------------------------
 	// 1. propose_edit — approval-gated file modification
@@ -522,10 +529,8 @@ export default function (pi: ExtensionAPI) {
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const { command, what, why, steps, timeoutSeconds, background } = params;
 
-			// The whitelist is the ONLY way to skip this dialog: a command that is
-			// not fully whitelisted (fail-closed classification, see bash-gating.ts —
-			// including anything carrying `&`, `$(`, backticks, `<`, `>`, or newlines)
-			// always reaches ctx.ui.confirm here.
+			// Approval gate: only commands that pass the full fail-closed check in
+			// bash-gating.ts skip this dialog; everything else asks the user.
 			if (!isWhitelistedCommand(command, bashWhitelist)) {
 				// Wire contract with the Go backend (see file header). No timeout.
 				const approved = await ctx.ui.confirm(

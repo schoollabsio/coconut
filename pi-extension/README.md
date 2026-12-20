@@ -86,56 +86,54 @@ every session of the agent can re-open it from the panel's dropdown (newest
 first). File-mode entries are snapshot copies; the doc records its
 `sourcePath`. The tool result is intentionally tiny.
 
-### 3. Bash gating (`run` tool)
+### 3. Bash gating (`run` tool approval gate)
 
-The `run` tool classifies every command before it runs
-(`pi-extension/bash-gating.ts`). A command executes silently **only** when it
-passes the full classification; everything else opens the `coconut://run`
-approval dialog. Because a whitelisted command skips the dialog entirely,
-nothing may reach that fast path without passing every stage below.
+Every `run` command first goes through a fail-closed whitelist check
+(`bash-gating.ts`). Only commands that pass the full check run silently;
+everything else opens the `coconut://run` approval dialog. Because whitelisted
+commands skip the dialog entirely, the whitelist is deliberately conservative:
+it gates false positives and never silently runs a command that could smuggle
+in a second one.
 
-The classification is **fail closed**, in two stages:
-
-1. **Whole-command metacharacter scan.** A command containing any of `$(`,
-   backticks, `<`, `>`, a bare `&`, or a newline is never whitelisted — no
-   matter which segment carries the character, whether it sits inside quotes,
-   or which whitelist entries apply (including `COCONUT_BASH_WHITELIST`
-   extras and the `*` entry). These are the shell constructs that can hide
-   command substitution, redirection, backgrounding, or extra commands, so
-   they are rejected outright instead of parsed. The scan is a conservative
-   regex, not a shell parse: false positives (e.g. a quoted `>`) gate for
-   approval — they never silently run.
-2. **Segment whitelist.** The command is split on `&&`, `||`, `;`, `|`, and
-   newlines (a bare `&` is *not* a separator — stage 1 rejects any command
-   containing one). Every non-empty segment must match the whitelist and must
-   not start with a dangerous command word:
-
-- Default read-only prefixes: `ls`, `grep`, `find`, `cat`, `head`, `tail`,
-  `pwd`, `wc`, `file`, `stat`, `which`, `echo`, `git status`, `git diff`,
-  `git log`, `git show`, `git branch`. A segment matches when it starts with a
-  prefix followed by end-of-segment or whitespace.
+- **Metacharacter gate (fail closed):** a command containing a bare `&` (a
+  `&` outside `&&`), command substitution (`$(...)` or backticks),
+  redirection/heredocs (`<` or `>`, including `2>/dev/null` and `<<`), or a
+  newline is **never** whitelisted — in any segment, regardless of
+  `COCONUT_BASH_WHITELIST`. The scan ignores shell quoting on purpose: a
+  quoted `>` like `2>/dev/null` on an otherwise read-only command also gates —
+  a conservative false positive we accept instead of parsing shells.
+- **Exact-argv allowlist:** the command is split into segments on `&&`, `||`,
+  `;`, `|`, and newlines, each segment is tokenized, and every segment's argv
+  must match the allowlist (argv matching, not string-prefix matching, so
+  lookalike commands and extra tokens cannot slip through):
+  - read-only commands with harmless arguments: `ls`, `grep`, `find`, `cat`,
+    `head`, `tail`, `pwd`, `wc`, `file`, `stat`, `which`, `echo`;
+  - read-only git subcommands: `git status`, `git diff`, `git log`, `git show`,
+    `git branch` — flags may follow the subcommand, but no unflagged extra
+    tokens (`git status` must be argv `["git", "status"]`, so `git status HEAD`
+    gates).
+- **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
+  `COCONUT_BASH_WHITELIST="go test,make,npm run"`). An entry matches only when
+  the argv starts with those exact tokens; the metacharacter gate above still
+  applies, so extra prefixes cannot re-open the silent-run hole. The entry `*`
+  allows everything *not dangerous* — again subject to the metacharacter gate.
 - **Always gated** (never whitelisted): segments starting with `rm`, `rmdir`,
   `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`.
-- **`COCONUT_BASH_WHITELIST`**: comma-separated extra prefixes merged into the
-  whitelist (e.g. `COCONUT_BASH_WHITELIST="go test,make,npm run"`). Extra
-  prefixes only widen stage 2 — they go through the same fail-closed
-  classification, so e.g. `COCONUT_BASH_WHITELIST="cat"` does **not** make
-  `cat x $(rm -rf ~)` run silently. The `*` entry allows any command that
-  passes stage 1; it never re-enables the rejected metacharacters.
 
-So `ls`, `ls -la`, `echo hello`, `git status`, `git diff --stat`, and
-un-dangerous compounds like `ls && git status` run silently, while
-`ls & rm -rf ~`, `echo $(…)`, `` echo `…` ``, `ls < /dev/null`, `ls << EOF`,
-and any `>` redirect all require approval. This is covered by tests
-(`bash-gating.test.ts`, `coconut-run.test.ts`); the payloads there are
+Fully whitelisted commands run silently; anything else asks the user, and a
+decline blocks the call with `The user dismissed this command without
+approving it...`. This is covered by tests (`bash-gating.test.ts`,
+`run-gate.test.ts`, `coconut-run.test.ts`); the payloads there are
 classified/blocked, never executed.
 
-Fully whitelisted commands run silently; anything else asks the user via
-`ctx.ui.confirm`, and a decline blocks the call with a "do not retry" result.
-
-This is an approval heuristic, not a sandbox: it cannot stop a whitelisted
-*program* from doing side effects (e.g. `find … -exec …`, `git branch -D`) —
-tightening the curated list itself is tracked separately in issue #150.
+Limitations (documented in code too): this is an approval heuristic, not a
+sandbox — the splitter does not understand shell quoting, and some allowlisted
+commands can still write or exec via their own flags (`find -exec`,
+`git diff --output=<file>`; tracked in #150). (`git branch -D <name>` does
+not fall in this hole: the branch name is an unflagged extra token, so
+exact-argv matching gates it.) What the gate guarantees is that anything
+not exactly on the allowlist — and anything containing shell metacharacters —
+reaches the human approver; the silent-run path fails closed.
 
 ### 4. System-prompt guidance (`before_agent_start`)
 
