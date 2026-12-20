@@ -40,7 +40,13 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	}
 	ws := e.state.app.ws(e.state.workspacePath)
 	agent := ws.agent(agentSlug)
-	if effective := applyPendingRename(e.state.workspacePath, agentSlug, agent); effective != agentSlug {
+	effective, err := applyPendingRename(e.state.workspacePath, agentSlug, agent)
+	if err != nil {
+		// Containment escape or failed move: the rename is cancelled and
+		// state is untouched; surface it and keep the old slug.
+		e.notify("warning", "agent directory rename skipped: "+err.Error())
+	}
+	if effective != agentSlug {
 		// Deferred rename landed: re-key the agent under its new slug.
 		delete(ws.Agents, agentSlug)
 		ws.Agents[effective] = agent
@@ -56,7 +62,10 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 		}
 		return
 	}
-	adoptLegacySessionFile(e.state.workspacePath, agentSlug, agent)
+	if err := adoptLegacySessionFile(e.state.workspacePath, agentSlug, agent); err != nil {
+		// Containment escape or failed move: cancelled, state untouched.
+		e.notify("warning", "legacy session adoption skipped: "+err.Error())
+	}
 	ws.LastAgent = agentSlug
 	e.state.agentSlug = agentSlug
 	e.state.agentName = agent.Name
