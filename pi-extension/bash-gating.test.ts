@@ -296,14 +296,21 @@ describe("#150 option-aware gating — find", () => {
 		for (const command of [
 			'find . "-name" "*.ts"',
 			"find . '-type' f",
-			'find . "*.md" -print',
 			"find . -name $'*.ts'",
 			'find . "my dir" -maxdepth 2', // quoted space over-splits → more gating is fine, but this one is a single token after de-quoting per split token
 		]) {
 			// `my dir` over-splits into two operand tokens; both are harmless
 			// unflagged operands, so the invocation stays whitelisted.
+			// NOTE (#167 round 6): a quoted GLOB operand (`find . "*.md" -print`)
+			// deliberately moved to the gated set — de-quoting strips the quotes
+			// before the curation sees the token, so `"*.md"` and `*.md` are
+			// indistinguishable, and operand-position glob metacharacters fail
+			// closed (#167 round 6 blocking finding). The false positive costs an
+			// approval dialog; it never skips one.
 			expect(isWhitelistedCommand(command)).toBe(true);
 		}
+		// Quoted glob operands in operand position gate (round 6 conservatism).
+		expect(isWhitelistedCommand('find . "*.md" -print')).toBe(false);
 	});
 });
 
@@ -455,6 +462,79 @@ describe("#167 review round 5 — expansion in curated git arguments (finding 1)
 		]) {
 			expect(isWhitelistedCommand(command, ["*"])).toBe(true);
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// PR #167 review round 6 (blocking finding): pathname expansion re-opens the
+// find curation. Any token not starting with `-` was treated as an inert
+// operand, but glob metacharacters (`*`, `?`, `[`) are expansion syntax: `find
+// . *-exec touch /tmp/x \;` expands at exec time to whatever the shell
+// matches (verified end-to-end in bash to create the file), and the expanded
+// argv was never what the curation classified. `containsShellExpansion` does
+// not cover these metacharacters, so operand/expression positions now fail
+// closed on them. Predicate values stay permissive (`-name '*.ts'`).
+// Classification-only: nothing here is executed.
+// ---------------------------------------------------------------------------
+
+describe("#167 review round 6 — glob metacharacters in find operand position (blocking finding)", () => {
+	const GLOB_PAYLOADS = [
+		// `*-delete` expands to any matching file — and a match starting with
+		// `-` (or a pattern shaped after an option) reaches find as an option.
+		"find . *-delete",
+		// Verified end-to-end: bash expands `*-exec` and the remaining words
+		// arrive as `-exec touch <file> \;` → arbitrary command execution.
+		"find . *-exec touch /tmp/PR167_MARKER \\;",
+		"find . ?-delete",
+		"find . [a-z]-delete",
+		"find . *-ok echo pwned \\;",
+		"find . *-fprint /tmp/PR167_MARKER",
+		"find . *-execdir touch {} \\;",
+		// Glob operands after a safe flag gate too (operand position, not
+		// predicate value).
+		"find . -type f *-exec touch /tmp/PR167_MARKER \\;",
+		"find src *-delete",
+		// Quoted glob patterns in OPERAND position de-quote to glob
+		// metacharacters before the shell ever expands them — fail closed on
+		// the same token the curation sees (conservative false positive for
+		// genuinely-quoted benign patterns like `"*.md"`; over-gating only
+		// costs an approval dialog).
+		'find . "*-delete"',
+		'find . "*.md" -print',
+	];
+	// The curated find check runs before extras, so these gate with or without.
+	for (const extra of [[], ["*"]]) {
+		for (const payload of GLOB_PAYLOADS) {
+			test(`glob operand payload is NOT whitelisted with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("predicate VALUES may keep glob patterns (recommended permissive scope)", () => {
+		// `-name '*.ts'` and friends are find's own pattern slots: pathname
+		// expansion never touches the value as an option-shaped word, so the
+		// glob check deliberately does NOT apply here.
+		for (const command of [
+			"find . -name '*.ts'",
+			"find . -iname \"*.MD\"",
+			'find . "-name" "*.md"',
+			"find . -path './src/*'",
+			"find . -regex '.*/[a-z]+\\.go'",
+			"find src -name '*.go' -maxdepth 3 -type f -print0",
+		]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
+
+	test("glob metacharacters outside the curated find path keep prior behavior", () => {
+		// The fail-closed glob rule applies to the CURATED find curation only;
+		// inert commands with globs are unchanged, and git operands already
+		// gate on any non-`-` token (round 6 scope note: find-only fix).
+		for (const command of ["echo *.ts", "ls -1 *.md", "grep TODO src/*"]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+		expect(isWhitelistedCommand("git diff *-patch")).toBe(false); // glob operand gates via the non-`-`-token rule
 	});
 });
 

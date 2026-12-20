@@ -197,6 +197,27 @@ function containsGitExpansion(tok: string): boolean {
 	return /[$`{}]/.test(tok);
 }
 
+/**
+ * Glob metacharacter check for the curated FIND path (#167 review round 6,
+ * blocking finding). `*`, `?`, and `[` are pathname-expansion syntax for the
+ * shell in operand position: `find . *-delete` expands to every file matching
+ * the pattern — and if a matching word starts with `-` (or a match combines
+ * with adjacent words, e.g. `find . *-exec touch /tmp/x \;` field-shapes into
+ * `-exec ...`), the expanded argv is NOT what the curation classified. The
+ * round-4 `containsShellExpansion` gate does not cover these metacharacters,
+ * so operand/expression positions fail closed on them here.
+ *
+ * SCOPE: only tokens in operand/expression position (tokens not consumed as
+ * predicate values) are checked. Predicate VALUES may legitimately carry globs
+ * (`find . -name '*.ts'` stays whitelisted), so the value-consuming branch of
+ * `isFindAllowed` deliberately does NOT apply this check. Git's curated path
+ * needs no equivalent: any non-`-` token there gates, so a glob-carrying
+ * operand can never slip through as inert.
+ */
+function containsGlobMetacharacter(tok: string): boolean {
+	return /[*?[]/.test(tok);
+}
+
 function isFindAllowed(tokens: string[]): boolean {
 	for (let i = 0; i < tokens.length; i++) {
 		const tok = tokens[i];
@@ -204,7 +225,14 @@ function isFindAllowed(tokens: string[]): boolean {
 		// (#167 review round 4, finding 1): `$IFS-delete` and friends are not
 		// inert operands.
 		if (containsShellExpansion(tok)) return false;
-		if (!tok.startsWith("-")) continue; // paths/patterns: read-only operands
+		if (!tok.startsWith("-")) {
+			// Paths/patterns in operand position fail closed on glob
+			// metacharacters (#167 review round 6): pathname expansion can
+			// reshape the argv (`*-exec`, `?-delete`, `[a-z]-delete`) after the
+			// gate has classified it as an inert operand.
+			if (containsGlobMetacharacter(tok)) return false;
+			continue;
+		}
 		if (FIND_VALUE_PREDICATES.has(tok)) {
 			// Consume the predicate's operand. An operand starting with `-`
 			// (other than a numeric bound like `-5`) gates: it could be a
