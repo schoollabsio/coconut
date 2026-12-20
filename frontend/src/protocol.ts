@@ -357,28 +357,15 @@ export interface AuthModel {
 
 // ---------------------------------------------------------------------------
 // Custom providers (providers: entries in settings.yaml — issue #105)
+// Types live in ./custom-provider-protocol (max-lines ratchet); re-exported
+// here so consumers keep importing them from '../../protocol'.
 // ---------------------------------------------------------------------------
-
-/** One custom provider as the settings UI sees it (mirrors internal/protocol). */
-export interface CustomProviderInfo {
-  id: string; name?: string
-  baseUrl?: string; api?: string; apiKey?: string
-  headers?: Record<string, string>; models?: AuthModel[]
-}
-
-export interface CustomProviderListResult {
-  providers: CustomProviderInfo[]
-  apis: string[] // pi's known API formats (the add/edit form's dropdown)
-  builtinIds: string[] // built-in provider ids a custom id must not shadow
-}
-
-export interface CustomProviderDiscoverPayload {
-  baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>
-}
-
-export interface CustomProviderDiscoverResult {
-  models: AuthModel[] // discovered ids, reasoning:false
-}
+export type {
+  CustomProviderDiscoverPayload,
+  CustomProviderDiscoverResult,
+  CustomProviderInfo,
+  CustomProviderListResult,
+} from './custom-provider-protocol'
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
 export interface AuthEvent {
   type: 'info' | 'auth_url' | 'device_code' | 'progress'
