@@ -446,4 +446,77 @@ describe("run tool approval gate (execute level, #149)", () => {
 		expect(result.details.approved).toBe(true);
 		expect(result.details.exitCode).toBe(0);
 	});
+
+	// PR #167 review round 7 (blocking finding): an unquoted glob in a find
+	// PREDICATE-VALUE position pathname-expands into however many words the
+	// shell matches; the extras land in expression position where find parses
+	// them as actions. The review verified end-to-end that with files `!-exec`
+	// and `-exec` in cwd, `find . -name *-exec touch <marker> \;` expands to
+	// `-name !-exec -exec touch <marker> ;` and EXECUTES the smuggled command
+	// while the round-6 gate whitelisted it. The payload files are created here
+	// so a regressed gate would provably run; the payloads themselves are only
+	// ever DISMISSED, so nothing can execute — the marker/victim assertions
+	// prove the gate held.
+	test("round-7 value-position glob payloads hit the dialog and do NOT run on dismissal", async () => {
+		const marker = join(cwd, "round7-value-glob.marker");
+		const victim = join(cwd, "round7-value-glob-victim.txt");
+		// Filenames a malicious repo can perfectly well contain: with these
+		// present, `*-exec` expands to `!-exec -exec` (LC_ALL=C ordering) and
+		// `*-delete` to `!-delete -delete`, smuggling the action word into
+		// find's expression position after the value is consumed.
+		writeFileSync(join(cwd, "!-exec"), "");
+		writeFileSync(join(cwd, "-exec"), "");
+		writeFileSync(join(cwd, "!-delete"), "");
+		writeFileSync(join(cwd, "-delete"), "");
+		writeFileSync(victim, "victim\n");
+		const payloads = [
+			`find . -name *-exec touch ${marker} \\;`,
+			"find . -name *-delete",
+			`find . -path *-exec echo ${marker} \\;`,
+			"find . -name ?-delete",
+			"find . -maxdepth *-delete",
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167r7-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // smuggled find -exec never ran
+		expect(existsSync(victim)).toBe(true); // smuggled find -delete never deleted
+	});
+
+	test("quoted glob predicate values still run silently end-to-end (round-7 quote-aware scope)", async () => {
+		// The fix is raw-token quote-aware, NOT a blanket value gate: quoted
+		// `'*.md'` / `"*.MD"` patterns and the escaped `\*-exec` are literal
+		// find arguments and must never reach the approver — even with the
+		// `!-exec`/`-exec` payload files present, quoting keeps the word inert
+		// for the shell.
+		for (const [i, command] of [
+			"find . -name '*.md' -print",
+			'find . -iname "*.MD"',
+			"find . -name \\*-exec",
+		].entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167r7-ok-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+			);
+			expect(calls).toHaveLength(0);
+			expect(result.details.approved).toBe(true);
+			expect(result.details.exitCode).toBe(0);
+		}
+		expect(existsSync(join(cwd, "round7-value-glob.marker"))).toBe(false);
+	});
 });

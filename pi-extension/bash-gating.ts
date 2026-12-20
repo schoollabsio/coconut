@@ -54,7 +54,15 @@
  * `git diff --unified=$IFS--output=/tmp/x` field-splits into
  * `--output=/tmp/x` at exec time), and the segment splitter is ANSI-C-quote
  * aware so `\'` inside `$'...'` does not fake-close the quote and hide a real
- * `;` separator (`echo $'foo\''; touch /tmp/pwned`).
+ * `;` separator (`echo $'foo\''; touch /tmp/pwned`). Round 6 gated glob
+ * metacharacters (`*?[`) in find OPERAND position; round 7 extended the glob
+ * fail-closed to find PREDICATE VALUES: a value word with an unquoted glob
+ * pathname-expands into however many words the shell matches, and the extra
+ * words land in find's expression position — `find . -name *-exec touch /tmp/x
+ * \;` expands (given matching filenames like `!-exec` and `-exec`) to
+ * `-name !-exec -exec touch /tmp/x ;`, executing the smuggled `-exec`.
+ * The value gate is quote-aware on the RAW token, so legitimate quoted
+ * patterns (`-name '*.ts'`) stay silent while unquoted `*-exec` gates.
  */
 
 // Commands that are inert with any arguments (their arguments are paths,
@@ -207,40 +215,124 @@ function containsGitExpansion(tok: string): boolean {
  * round-4 `containsShellExpansion` gate does not cover these metacharacters,
  * so operand/expression positions fail closed on them here.
  *
- * SCOPE: only tokens in operand/expression position (tokens not consumed as
- * predicate values) are checked. Predicate VALUES may legitimately carry globs
- * (`find . -name '*.ts'` stays whitelisted), so the value-consuming branch of
- * `isFindAllowed` deliberately does NOT apply this check. Git's curated path
- * needs no equivalent: any non-`-` token there gates, so a glob-carrying
- * operand can never slip through as inert.
+ * SCOPE (round 7): this de-quoted check applies to tokens in
+ * operand/expression position. Predicate VALUES are additionally checked via
+ * `hasUnquotedGlobMetacharacter` on the RAW token — a de-quoted value check
+ * would false-positive every legitimate quoted pattern (`-name '*.ts'`),
+ * while the RAW check distinguishes shell-expanded `*-exec` from literal
+ * `'*.ts'`. Git's curated path needs no equivalent: any non-`-` token there
+ * gates, so a glob-carrying operand can never slip through as inert.
  */
 function containsGlobMetacharacter(tok: string): boolean {
 	return /[*?[]/.test(tok);
 }
 
-function isFindAllowed(tokens: string[]): boolean {
+/**
+ * Quote-aware glob check for the RAW (pre-de-quote) token (#167 review
+ * round 7, blocking finding). `*`, `?`, and `[` are pathname-expansion
+ * syntax ONLY when they are unquoted and unescaped: the shell leaves
+ * `'*.ts'`, `"*.ts"`, and `\*-exec` as literal words, but expands a bare
+ * `*-exec` into every matching filename — possibly MULTIPLE words, whose
+ * extras land wherever the word sat in argv. In a find predicate-VALUE slot
+ * the extras land in expression position, where find parses them as
+ * options/actions: with files `!-exec` and `-exec` present (names a
+ * malicious repo can contain), `find . -name *-exec touch /tmp/x \;`
+ * expands to `find . -name !-exec -exec touch /tmp/x ;` — verified
+ * end-to-end to execute the smuggled command while the round-6 gate
+ * whitelisted it (the value branch skipped the glob check).
+ *
+ * The scanner mirrors the shell's quoting rules — single quotes (no escapes
+ * inside), double quotes, ANSI-C `$'...'` spans, and backslash escapes
+ * outside single quotes — and fails closed on an unterminated quote (bash
+ * would refuse such a line outright, but the gate does not rely on that).
+ */
+function hasUnquotedGlobMetacharacter(rawTok: string): boolean {
+	let inSingle = false;
+	let inDouble = false;
+	let inAnsiC = false;
+	for (let i = 0; i < rawTok.length; i++) {
+		const ch = rawTok[i];
+		if (inAnsiC) {
+			// Inside $'...': backslash escapes are live (same rule as the
+			// segment splitter), so `\*` here is a literal and consumes its
+			// next character.
+			if (ch === "\\") i++;
+			else if (ch === "'") inAnsiC = false;
+			continue;
+		}
+		if (ch === "$" && !inSingle && !inDouble && rawTok[i + 1] === "'") {
+			inAnsiC = true;
+			i++;
+			continue;
+		}
+		if (ch === "\\" && !inSingle) {
+			i++; // escaped character is literal: `\*` never pathname-expands
+			continue;
+		}
+		if (ch === "'" && !inDouble) {
+			inSingle = !inSingle;
+			continue;
+		}
+		if (ch === '"' && !inSingle) {
+			inDouble = !inDouble;
+			continue;
+		}
+		if ((ch === "*" || ch === "?" || ch === "[") && !inSingle && !inDouble) {
+			return true; // unquoted glob metacharacter: the shell expands it
+		}
+	}
+	// Unterminated quote: fail closed rather than vouch for a word whose
+	// quoting the scan could not balance.
+	return inSingle || inDouble || inAnsiC;
+}
+
+/**
+ * One tokenized word, carrying BOTH forms the curation needs: `value` (the
+ * de-quoted/de-escaped word — what the shell will pass in argv) and `raw`
+ * (the word exactly as written — what the shell will EXPAND). `unquotedGlob`
+ * is true when the raw word carries `*?[` outside quotes/escapes, i.e. the
+ * shell may replace it with a different (possibly multiple) set of words
+ * before the command ever runs (#167 review round 7).
+ */
+type SegmentToken = {
+	raw: string;
+	value: string;
+	unquotedGlob: boolean;
+};
+
+function isFindAllowed(tokens: SegmentToken[]): boolean {
 	for (let i = 0; i < tokens.length; i++) {
 		const tok = tokens[i];
 		// Fail closed on expansion BEFORE any operand/flag classification
 		// (#167 review round 4, finding 1): `$IFS-delete` and friends are not
 		// inert operands.
-		if (containsShellExpansion(tok)) return false;
-		if (!tok.startsWith("-")) {
+		if (containsShellExpansion(tok.value)) return false;
+		if (!tok.value.startsWith("-")) {
 			// Paths/patterns in operand position fail closed on glob
 			// metacharacters (#167 review round 6): pathname expansion can
 			// reshape the argv (`*-exec`, `?-delete`, `[a-z]-delete`) after the
 			// gate has classified it as an inert operand.
-			if (containsGlobMetacharacter(tok)) return false;
+			if (containsGlobMetacharacter(tok.value)) return false;
 			continue;
 		}
-		if (FIND_VALUE_PREDICATES.has(tok)) {
+		if (FIND_VALUE_PREDICATES.has(tok.value)) {
 			// Consume the predicate's operand. An operand starting with `-`
 			// (other than a numeric bound like `-5`) gates: it could be a
 			// smuggled option rather than a value. An expansion-carrying value
-			// gates too (round 4, finding 1).
-			const value = tokens[++i];
+			// gates too (round 4, finding 1). An UNQUOTED glob in the value
+			// gates as well (round 7, blocking finding): pathname expansion
+			// can turn one value word into several, and the extra words land
+			// in expression position where find parses them as actions —
+			// `find . -name *-exec touch /tmp/x \;` execs the smuggled `-exec`
+			// when the shell matches `*-exec` against filenames like `!-exec`
+			// and `-exec`. The check is quote-aware on the RAW token, so
+			// legitimate quoted patterns (`-name '*.ts'`, `"*.md"`) and
+			// escaped globs (`\*-exec`) stay silent.
+			const valueTok = tokens[++i];
+			if (valueTok === undefined) return false;
+			const value = valueTok.value;
 			if (
-				value === undefined ||
+				valueTok.unquotedGlob ||
 				containsShellExpansion(value) ||
 				(value.startsWith("-") && !/^\d/.test(value.slice(1)))
 			) {
@@ -248,7 +340,7 @@ function isFindAllowed(tokens: string[]): boolean {
 			}
 			continue;
 		}
-		if (!FIND_SAFE_FLAGS.has(tok)) return false;
+		if (!FIND_SAFE_FLAGS.has(tok.value)) return false;
 	}
 	return true;
 }
@@ -679,11 +771,15 @@ function splitSegments(command: string): string[] {
 // `'"find"'`-style command names) does not start with `-` after naive
 // splitting and is misread as a harmless path operand, bypassing the
 // curated option sets entirely.
-function tokenizeSegment(seg: string): string[] {
+function tokenizeSegment(seg: string): SegmentToken[] {
 	return seg
 		.split(/\s+/)
-		.map((tok) => stripShellQuoting(tok))
-		.filter((tok) => tok.length > 0);
+		.map((raw) => ({
+			raw,
+			value: stripShellQuoting(raw),
+			unquotedGlob: hasUnquotedGlobMetacharacter(raw),
+		}))
+		.filter((tok) => tok.value.length > 0);
 }
 
 /**
@@ -714,9 +810,10 @@ export function isWhitelistedCommand(command: string, extraWhitelist: string[] =
 }
 
 /** True when the tokenized segment matches the allowlist exactly (as argv). */
-function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything: boolean): boolean {
-	if (argv.length === 0) return false;
-	const [cmd, ...rest] = argv;
+function isAllowedArgv(tokens: SegmentToken[], extraWhitelist: string[], allowEverything: boolean): boolean {
+	if (tokens.length === 0) return false;
+	const [cmdTok, ...restTokens] = tokens;
+	const cmd = cmdTok.value;
 	// Inert commands: harmless with any arguments.
 	if (INERT_COMMANDS.has(cmd)) return true;
 	// Curation and denylist checks run on the BASENAME of the leading token
@@ -728,8 +825,13 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 	// checked BEFORE extras and the `*` fast path, so a write/exec-capable
 	// invocation of a default-allowlisted command (find -exec, git diff
 	// --output, git branch -D, ...) gates regardless of COCONUT_BASH_WHITELIST.
-	if (baseCmd === "find") return isFindAllowed(rest);
+	if (baseCmd === "find") return isFindAllowed(restTokens);
 	if (baseCmd === "git") {
+		// The git path classifies de-quoted argv only (round 7 scope note: any
+		// glob-carrying git operand already gates as a non-`-` token, and a
+		// `--flag=<glob>` expansion keeps its literal `--flag=` prefix, so the
+		// raw/glob distinction is not needed there).
+		const rest = restTokens.map((t) => t.value);
 		// Skip git global options before the subcommand (#167 review round 2,
 		// finding 1) so the curated spec is resolved on the REAL subcommand:
 		// `git -C /tmp diff --output=...`, `git --no-pager diff --output=...`,
@@ -770,11 +872,12 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 	}
 	// Everything else: the `*` fast path, then exact argv-prefix extras.
 	if (allowEverything) return true;
+	const argv = tokens.map((t) => t.value);
 	return extraWhitelist.some((entry) => matchesExtraEntry(entry, argv));
 }
 
 function matchesExtraEntry(entry: string, argv: string[]): boolean {
-	const parts = tokenizeSegment(entry);
+	const parts = tokenizeSegment(entry).map((t) => t.value);
 	if (parts.length === 0 || parts.length > argv.length) return false;
 	return parts.every((part, i) => argv[i] === part);
 }

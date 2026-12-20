@@ -538,6 +538,87 @@ describe("#167 review round 6 — glob metacharacters in find operand position (
 	});
 });
 
+// ---------------------------------------------------------------------------
+// PR #167 review round 7 (blocking finding): pathname expansion in find
+// PREDICATE-VALUE position. The round-6 glob gate covered operand/expression
+// position only; a value word with an unquoted `*?[` pathname-expands into
+// however many words the shell matches, and the extras land in find's
+// expression position where find parses them as options/actions. Verified
+// end-to-end in bash (LC_ALL=C, cwd containing files `!-exec` and `-exec` —
+// names a malicious repo can contain): `find . -name *-exec touch <marker> \;`
+// expands to `-name !-exec -exec touch <marker> ;` and EXECUTED the smuggled
+// command while the round-6 gate whitelisted it. The value gate is now
+// quote-aware on the RAW token: unquoted `*-exec` gates, legitimate quoted
+// `'*.ts'` / escaped `\*-exec` values stay silent.
+// Classification-only: nothing here is executed.
+// ---------------------------------------------------------------------------
+
+describe("#167 review round 7 — unquoted globs in find predicate-VALUE position (blocking finding)", () => {
+	const VALUE_GLOB_PAYLOADS = [
+		// The review's repro: `*-exec` expands (given matching filenames) into
+		// `!-exec -exec`, so `-name`'s value is `!-exec` and the extras
+		// `-exec touch <file> ;` land in expression position — verified to
+		// execute the command end-to-end.
+		"find . -name *-exec touch /tmp/PR167_VALUE_GLOB_MARKER \\;",
+		// The -delete variant: the extras `-delete` (and any later words) run
+		// as find actions — verified to delete matching files.
+		"find . -name *-delete",
+		// Every value-taking predicate that consumes the next word has the
+		// same hole (review repro listed -path/-regex/-printf/-newer).
+		"find . -path *-exec",
+		"find . -regex *-exec",
+		"find . -printf *-printf",
+		"find . -newer *-exec",
+		"find . -maxdepth *-delete",
+		// `?` and `[` are expansion syntax too, in value position.
+		"find . -name ?-delete",
+		"find . -name [a-z]-delete",
+		// A glob anywhere in the raw value word gates, even after a prefix.
+		"find . -name x*-exec touch /tmp/PR167_VALUE_GLOB_MARKER \\;",
+		"find src -name *-delete -print",
+		// Unterminated quote in a value word: bash would refuse the line
+		// outright, but the gate fails closed rather than vouch for it.
+		"find . -name '*-exec",
+	];
+	// The curated find check runs before extras, so these gate with or without.
+	for (const extra of [[], ["*"]]) {
+		for (const payload of VALUE_GLOB_PAYLOADS) {
+			test(`value-position glob payload is NOT whitelisted with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("quoted and escaped glob VALUES stay silent (round-7 fix is quote-aware, not blanket)", () => {
+		// The review's alternative-1 (blanket value gating) would false-positive
+		// these; the raw-token quote-aware check keeps the permissive scope for
+		// forms the shell does NOT expand: single/double-quoted patterns and
+		// backslash-escaped globs reach find as literal pattern text.
+		for (const command of [
+			"find . -name '*.ts'",
+			'find . -iname "*.MD"',
+			"find . -path './src/*'",
+			"find . -regex '.*/[a-z]+\\.go'",
+			// Backslash-escaped glob: literal `*-exec` pattern, no expansion.
+			"find . -name \\*-exec",
+			// Double-quoted `*-exec` is a literal pattern too.
+			'find . -name "*-exec"',
+			// Numeric bounds and plain values are unaffected.
+			"find . -mtime -5 -type f -print0",
+		]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
+
+	test("value-position glob gating does not change operand/inert/git behavior", () => {
+		// Round-6 operand gating and the inert/git paths keep their behavior.
+		expect(isWhitelistedCommand("find . *-delete")).toBe(false); // operand position (round 6)
+		expect(isWhitelistedCommand("find . -name '*.ts' -o -name '*.go'")).toBe(true);
+		expect(isWhitelistedCommand("ls *-exec")).toBe(true); // inert command, glob argument
+		expect(isWhitelistedCommand("git diff *-patch")).toBe(false); // glob operand gates via non-`-`-token rule
+	});
+});
+
 describe("#167 review round 5 — ANSI-C quoted escaped quotes hide real separators (finding 2)", () => {
 	// In bash, `$'foo\''` is ONE quoted word containing `foo'`; the `;`
 	// after it is a REAL separator. The splitter must track `$'...'` spans as
