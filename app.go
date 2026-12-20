@@ -65,17 +65,15 @@ func (a *App) attach(w application.Window, boot *core.BootSpec) {
 		Boot:          boot,
 		// Update feature (issue #102): the stamped version feeds the
 		// check/compare; Quit drives the post-install relaunch cycle;
-		// UpdatePublicKey is #101's embedded constant — this reference
-		// is the honest landing gate on #101 (publickey.go is NOT
-		// created here, so package main does not build until #101
-		// lands; internal/* build and test clean without it).
+		// UpdatePublicKeys is #101's embedded key list (#154 made it a
+		// list for rotation); see internal/update/publickey.go.
 		CurrentVersion: version,
 		Quit: func() {
 			if a.wails != nil {
 				a.wails.Quit()
 			}
 		},
-		UpdatePublicKey: update.PublicKey,
+		UpdatePublicKeys: update.PublicKeys,
 	})
 	if err != nil {
 		log.Printf("coconut: engine init failed: %v", err)

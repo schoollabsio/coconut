@@ -474,11 +474,11 @@ func TestUpdateInstallSuccessQuitsAfterResponse(t *testing.T) {
 	exe := packagedExe(t, root, "coconut.app")
 	c := &envelopeCollector{}
 	e, err := NewEngine(EngineConfig{
-		ConfigDir:       t.TempDir(),
-		CurrentVersion:  "v0.1.0",
-		SelfPath:        exe,
-		UpdatePublicKey: pub,
-		Emit:            c.emit,
+		ConfigDir:        t.TempDir(),
+		CurrentVersion:   "v0.1.0",
+		SelfPath:         exe,
+		UpdatePublicKeys: []string{pub},
+		Emit:             c.emit,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -87,10 +87,10 @@ func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.C
 		CurrentVersion: e.cfg.CurrentVersion,
 		ConfigDir:      e.cfg.ConfigDir,
 		Executable:     e.cfg.SelfPath,
-		// PublicKey is #101's artifact (internal/update/publickey.go),
-		// injected by app.go via EngineConfig.UpdatePublicKey. Empty
-		// fails closed (verification_failed) until #101 lands.
-		PublicKey:   e.cfg.UpdatePublicKey,
+		// PublicKeys is #101's artifact (internal/update/publickey.go),
+		// injected by app.go via EngineConfig.UpdatePublicKeys. An empty
+		// or undecodable list fails closed (verification_failed).
+		PublicKeys:  e.cfg.UpdatePublicKeys,
 		APIURL:      updateAPIURLOverride(),
 		SpawnHelper: e.updateSpawn, // nil → internal/update's real spawn
 	})

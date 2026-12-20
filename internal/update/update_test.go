@@ -608,7 +608,7 @@ func TestVerifyArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := verifyArtifact(zipPath, sigPath, pub); err != nil {
+	if err := verifyArtifact(zipPath, sigPath, []string{pub}); err != nil {
 		t.Errorf("valid fixture failed verification: %v", err)
 	}
 
@@ -619,19 +619,80 @@ func TestVerifyArtifact(t *testing.T) {
 	if err := os.WriteFile(tamperPath, tampered, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyArtifact(tamperPath, sigPath, pub); ErrorCode(err) != CodeVerificationFailed {
+	if err := verifyArtifact(tamperPath, sigPath, []string{pub}); ErrorCode(err) != CodeVerificationFailed {
 		t.Errorf("tampered zip: code = %v, want %s", err, CodeVerificationFailed)
 	}
 
 	// Wrong key → verification_failed.
 	wrongPub, _ := testKey(t, "verify-other")
-	if err := verifyArtifact(zipPath, sigPath, wrongPub); ErrorCode(err) != CodeVerificationFailed {
+	if err := verifyArtifact(zipPath, sigPath, []string{wrongPub}); ErrorCode(err) != CodeVerificationFailed {
 		t.Errorf("wrong key: code = %v, want %s", err, CodeVerificationFailed)
 	}
 
 	// Garbage public key → verification_failed.
-	if err := verifyArtifact(zipPath, sigPath, "not a key"); ErrorCode(err) != CodeVerificationFailed {
+	if err := verifyArtifact(zipPath, sigPath, []string{"not a key"}); ErrorCode(err) != CodeVerificationFailed {
 		t.Errorf("garbage key: code = %v, want %s", err, CodeVerificationFailed)
+	}
+}
+
+// TestVerifyArtifactKeyList covers the multi-key (rotation, #154) shape:
+// any-match acceptance plus the fail-closed edges. All keys here are
+// minted fixture keys — never the production one.
+func TestVerifyArtifactKeyList(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "coconut.zip")
+	if err := os.WriteFile(zipPath, buildReleaseZip(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	key1, _ := testKey(t, "list-key1")
+	key2, sign2 := testKey(t, "list-key2")
+	_, sign3 := testKey(t, "list-key3")
+
+	sig2Path := filepath.Join(dir, "by-key2.minisig")
+	if err := os.WriteFile(sig2Path, sign2(zipPath), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sig3Path := filepath.Join(dir, "by-key3.minisig")
+	if err := os.WriteFile(sig3Path, sign3(zipPath), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Signed by key2 → verifies against [key1, key2] (any-match).
+	if err := verifyArtifact(zipPath, sig2Path, []string{key1, key2}); err != nil {
+		t.Errorf("second-key signature failed verification: %v", err)
+	}
+
+	// Signed by unknown key3 → verification_failed against [key1, key2].
+	if err := verifyArtifact(zipPath, sig3Path, []string{key1, key2}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("unknown-key signature: code = %v, want %s", err, CodeVerificationFailed)
+	}
+
+	// Empty list → verification_failed (never succeed without keys).
+	if err := verifyArtifact(zipPath, sig2Path, nil); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("empty list: code = %v, want %s", err, CodeVerificationFailed)
+	}
+	if err := verifyArtifact(zipPath, sig2Path, []string{}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("empty list literal: code = %v, want %s", err, CodeVerificationFailed)
+	}
+
+	// Undecodable entry mixed with a valid one → verification_failed
+	// (fail closed, NOT skip-and-verify against the rest): key3 signs,
+	// but the list must fail because "not a key" cannot be decoded.
+	if err := verifyArtifact(zipPath, sig3Path, []string{"not a key", key1}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("undecodable entry mixed in: code = %v, want %s", err, CodeVerificationFailed)
+	}
+	// ...and a valid signature must NOT rescue a list with a bad entry.
+	if err := verifyArtifact(zipPath, sig2Path, []string{"not a key", key2}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("bad entry before valid key: code = %v, want %s", err, CodeVerificationFailed)
+	}
+
+	// Empty/whitespace entry → verification_failed.
+	if err := verifyArtifact(zipPath, sig2Path, []string{"", key2}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("empty entry: code = %v, want %s", err, CodeVerificationFailed)
+	}
+	if err := verifyArtifact(zipPath, sig2Path, []string{key2, "   \t "}); ErrorCode(err) != CodeVerificationFailed {
+		t.Errorf("whitespace entry: code = %v, want %s", err, CodeVerificationFailed)
 	}
 }
 
@@ -681,7 +742,7 @@ func newInstallEnv(t *testing.T, tag string, sigExt string, mutate func(*release
 		CurrentVersion: "v0.1.0",
 		ConfigDir:      cfgDir,
 		Executable:     exe,
-		PublicKey:      pub,
+		PublicKeys:     []string{pub},
 		APIURL:         rs.apiURL(),
 		HTTPClient:     rs.server.Client(),
 		SpawnHelper: func(pid int, targetApp, stagedBundle, configDir string) error {
@@ -769,7 +830,7 @@ func TestInstallFailuresLeaveTargetUntouched(t *testing.T) {
 			env := newInstallEnv(t, "v0.2.0", tc.sigExt, tc.mutate, "coconut.app")
 			if tc.name == "wrong public key" {
 				wrongPub, _ := testKey(t, "not-the-install-key")
-				env.cfg.PublicKey = wrongPub
+				env.cfg.PublicKeys = []string{wrongPub}
 			}
 			if tc.name == "spawn failure" {
 				env.cfg.SpawnHelper = func(pid int, targetApp, stagedBundle, configDir string) error {

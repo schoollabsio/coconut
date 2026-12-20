@@ -48,15 +48,15 @@ type EngineConfig struct {
 
 	// Update feature (issue #102). CurrentVersion is the stamped
 	// main.version; Quit is wired by app.go at attach time (wails
-	// application quit). UpdatePublicKey carries the embedded minisign
-	// public key (#101's internal/update/publickey.go constant — added
-	// alongside the pinned CurrentVersion/Quit pair because that
-	// constant does not exist until #101 lands and internal/core must
-	// stay compilable without it); an empty key fails closed
-	// (verification_failed), so install can never succeed before #101.
-	CurrentVersion  string
-	Quit            func()
-	UpdatePublicKey string
+	// application quit). UpdatePublicKeys carries the embedded minisign
+	// public-key LIST (#101's internal/update/publickey.go paste-in —
+	// added alongside the pinned CurrentVersion/Quit pair; the paste-in
+	// is never pre-created here). Any matching entry verifies a release
+	// (key rotation, #154); an empty/undecodable list fails closed
+	// (verification_failed).
+	CurrentVersion   string
+	Quit             func()
+	UpdatePublicKeys []string
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
