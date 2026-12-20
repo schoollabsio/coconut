@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   EMPTY_FORM,
   buildDraft,
+  discoverPayload,
+  draftWithModels,
   editedProvider,
   formFromProvider,
   headersToText,
@@ -11,6 +13,7 @@ import {
   type DraftForm,
 } from './custom-provider-utils'
 import type { CustomProviderInfo, CustomProviderListResult } from '../../protocol'
+import { upsertProvider } from '../../yaml-patch'
 
 const BUILTINS = ['anthropic', 'openai', 'github-copilot']
 
@@ -78,7 +81,9 @@ describe('buildDraft', () => {
       baseUrl: 'https://proxy.example.com/v1',
       api: 'openai-completions',
       apiKey: undefined,
+      authHeader: undefined,
       headers: undefined,
+      extra: undefined,
       models: [{ id: 'm1' }],
     })
   })
@@ -113,6 +118,70 @@ describe('formFromProvider', () => {
     expect(f.baseUrl).toBe('')
     expect(f.api).toBe('openai-completions')
     expect(f.models).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Passthrough round trip: entry fields the form does not edit (authHeader,
+// Extra keys, per-model raw maps) must survive edits — regression for the
+// review finding that any UI save silently dropped them.
+// ---------------------------------------------------------------------------
+
+describe('passthrough round trip', () => {
+  const rawModel = { id: 'm1', name: 'Model One', contextWindow: 32000, reasoning: true }
+  const p: CustomProviderInfo = {
+    id: 'myproxy',
+    name: 'Old name',
+    baseUrl: 'https://x.test/v1',
+    api: 'openai-completions',
+    authHeader: false,
+    extra: { contextWindow: 128000 },
+    models: [{ id: 'm1', name: 'Model One', provider: 'myproxy', contextWindow: 32000, reasoning: true }],
+    rawModels: [rawModel],
+  }
+
+  it('formFromProvider carries authHeader, extra and the raw model maps', () => {
+    const f = formFromProvider(p)
+    expect(f.authHeader).toBe(false)
+    expect(f.extra).toEqual({ contextWindow: 128000 })
+    expect(f.models).toEqual([{ id: 'm1', reasoning: true, raw: rawModel }])
+  })
+
+  it('a display-name-only edit round-trips the whole entry', () => {
+    const yaml = [
+      'providers:',
+      '  myproxy:',
+      '    name: Old name',
+      '    baseUrl: https://x.test/v1',
+      '    api: openai-completions',
+      '    authHeader: false',
+      '    contextWindow: 128000',
+      '    models:',
+      '      - id: m1',
+      '        name: Model One',
+      '        contextWindow: 32000',
+      '        reasoning: true',
+      '',
+    ].join('\n')
+    const f = { ...formFromProvider(p), name: 'Renamed' }
+    const out = upsertProvider(yaml, buildDraft(f, {}, f.models))
+    expect(out).toContain('    name: Renamed')
+    expect(out).toContain('    authHeader: false')
+    expect(out).toContain('    contextWindow: 128000')
+    expect(out).toContain('        name: Model One')
+    expect(out).toContain('        reasoning: true')
+  })
+
+  it('draftWithModels preserves authHeader/extra (models still replaced wholesale)', () => {
+    const draft = draftWithModels(p, [{ id: 'fresh' }])
+    expect(draft.authHeader).toBe(false)
+    expect(draft.extra).toEqual({ contextWindow: 128000 })
+    expect(draft.models).toEqual([{ id: 'fresh' }])
+  })
+
+  it('discoverPayload threads authHeader so discovery honors it', () => {
+    expect(discoverPayload(formFromProvider(p), {}).authHeader).toBe(false)
+    expect(discoverPayload(form(), {}).authHeader).toBeUndefined()
   })
 })
 

@@ -40,6 +40,10 @@ const discoveryTimeout = 15 * time.Second
 // bare array is also accepted for compatibility with simpler servers.
 // Discovered models carry reasoning:false — thinking stays limited to off
 // until the model is hand-edited in the Advanced pane.
+// The bearer token is sent unless the payload's AuthHeader is explicitly
+// false — mirroring the sidecar, which honors authHeader:false by omitting
+// the Authorization header when materializing models.json (a provider that
+// deliberately disables the header must not get one during discovery).
 func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayload) ([]protocol.AuthModel, error) {
 	if !discoverableAPIs[p.API] {
 		return nil, fmt.Errorf("api %q does not support automatic discovery — add models manually", p.API)
@@ -53,7 +57,7 @@ func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayloa
 	if err != nil {
 		return nil, fmt.Errorf("discovery: build request: %w", err)
 	}
-	if p.APIKey != "" {
+	if p.APIKey != "" && (p.AuthHeader == nil || *p.AuthHeader) {
 		req.Header.Set("Authorization", "Bearer "+p.APIKey)
 	}
 	for k, v := range p.Headers {

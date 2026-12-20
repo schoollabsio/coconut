@@ -37,13 +37,16 @@ func (e *Engine) cmdCustomProviderList(cmd protocol.Command, respond chan []byte
 	for _, id := range ids {
 		p := e.state.settings.Providers[id]
 		info := protocol.CustomProviderInfo{
-			ID:      id,
-			Name:    p.Name,
-			BaseURL: p.BaseURL,
-			API:     p.API,
-			APIKey:  p.APIKey,
-			Headers: p.Headers,
-			Models:  providerEntryModels(id, p.Models),
+			ID:         id,
+			Name:       p.Name,
+			BaseURL:    p.BaseURL,
+			API:        p.API,
+			APIKey:     p.APIKey,
+			AuthHeader: p.AuthHeader,
+			Extra:      p.Extra,
+			Headers:    p.Headers,
+			Models:     providerEntryModels(id, p.Models),
+			RawModels:  p.Models,
 		}
 		providers = append(providers, info)
 	}

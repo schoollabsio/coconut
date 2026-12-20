@@ -271,4 +271,66 @@ describe('upsertProvider / removeProvider', () => {
     expect(out).not.toMatch(/^ {4}mine:/m)
     expect(out).toContain('    other:')
   })
+
+  it('carries authHeader, Extra keys and per-model extras through a display-name-only edit', () => {
+    // Regression: the draft used to rewrite the entry from the fixed form
+    // shape, silently dropping authHeader, provider-level Extra keys and
+    // per-model name/contextWindow on any UI save.
+    const yaml = [
+      'providers:',
+      '  myproxy:',
+      '    name: Old name',
+      '    baseUrl: https://x.test/v1',
+      '    api: openai-completions',
+      '    authHeader: false',
+      '    contextWindow: 128000',
+      '    models:',
+      '      - id: m1',
+      '        name: Model One',
+      '        contextWindow: 32000',
+      '        reasoning: true',
+      '',
+    ].join('\n')
+    const out = upsertProvider(yaml, {
+      id: 'myproxy',
+      name: 'Renamed',
+      baseUrl: 'https://x.test/v1',
+      api: 'openai-completions',
+      authHeader: false,
+      extra: { contextWindow: 128000 },
+      models: [
+        { id: 'm1', reasoning: true, raw: { id: 'm1', name: 'Model One', contextWindow: 32000, reasoning: true } },
+      ],
+    })
+    expect(out).toContain('    name: Renamed')
+    expect(out).toContain('    authHeader: false')
+    expect(out).toContain('    contextWindow: 128000')
+    expect(out).toContain('        name: Model One')
+    expect(out).toContain('        contextWindow: 32000')
+    expect(out.match(/- id: m1/g)).toHaveLength(1)
+    // reasoning comes from the explicit flag only — no duplicate key.
+    expect(out.match(/reasoning: true/g)).toHaveLength(1)
+  })
+
+  it('serializes explicit authHeader and structured Extra values', () => {
+    const out = upsertProvider('providers:\n', {
+      id: 'p',
+      baseUrl: 'https://x.test/v1',
+      api: 'openai-completions',
+      authHeader: true,
+      extra: { modelOverrides: { a: 1 }, tags: ['x'], ratio: 1.5, flag: true, note: null },
+    })
+    expect(out).toContain('    authHeader: true')
+    expect(out).toContain('    modelOverrides: {"a":1}') // JSON flow is valid YAML
+    expect(out).toContain('    tags: ["x"]')
+    expect(out).toContain('    ratio: 1.5')
+    expect(out).toContain('    flag: true')
+    expect(out).toContain('    note: null')
+  })
+
+  it('upsert with no passthrough fields emits none of them', () => {
+    const out = upsertProvider('providers:\n', { id: 'p', baseUrl: 'https://x.test/v1', api: 'openai-completions' })
+    expect(out).not.toContain('authHeader')
+    expect(out).not.toMatch(/contextWindow|reasoning/)
+  })
 })

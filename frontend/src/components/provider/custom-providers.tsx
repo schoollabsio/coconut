@@ -125,6 +125,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
         baseUrl: p.baseUrl ?? '',
         api: p.api ?? '',
         apiKey: p.apiKey || undefined,
+        authHeader: p.authHeader,
         headers: Object.keys(headers).length > 0 ? headers : undefined,
       })
       if (!discovered.ok) {

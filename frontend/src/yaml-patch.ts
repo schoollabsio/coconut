@@ -3,6 +3,12 @@
  * (no backend/React deps so it's unit-testable in Node).
  */
 
+import { serializeProviderEntry, yamlKey, type CustomProviderDraft } from './provider-entry'
+
+// Custom-provider drafts live in provider-entry.ts (max-lines ratchet);
+// re-exported so consumers keep importing them from './yaml-patch'.
+export type { CustomProviderDraft } from './provider-entry'
+
 /** Rewrite the top-level provider:/model: lines of settings.yaml.
  *
  *  Anchored to line start, so indented entries under a live `providers:`
@@ -64,44 +70,6 @@ export function readProviderModel(yaml: string): { provider: string | null; mode
 // survive — the patch only rewrites the lines of the entry being
 // upserted or removed.
 // ---------------------------------------------------------------------------
-
-/** One custom provider as the UI edits it. */
-export interface CustomProviderDraft {
-  id: string
-  name?: string
-  baseUrl: string
-  api: string
-  apiKey?: string
-  /** Extra headers; serialized one `Key: value` line each. */
-  headers?: Record<string, string>
-  /** Bare model entries: id + optional reasoning flag. */
-  models?: { id: string; reasoning?: boolean }[]
-}
-
-/** Serialize one draft into the YAML lines of a providers: entry. `indent`
- *  is the entry-key indent of the live providers: block (so an upsert into a
- *  hand-edited 4-space block stays valid YAML); fields sit two deeper. */
-export function serializeProviderEntry(entry: CustomProviderDraft, indent: string): string[] {
-  const field = indent + '  ' // one level under the entry key
-  const lines = [`${indent}${yamlKey(entry.id)}:`]
-  if (entry.name) lines.push(`${field}name: ${yamlString(entry.name)}`)
-  lines.push(`${field}baseUrl: ${yamlString(entry.baseUrl)}`)
-  lines.push(`${field}api: ${yamlString(entry.api)}`)
-  if (entry.apiKey) lines.push(`${field}apiKey: ${yamlString(entry.apiKey)}`)
-  const headers = Object.entries(entry.headers ?? {}).filter(([k]) => k.trim() !== '')
-  if (headers.length > 0) {
-    lines.push(`${field}headers:`)
-    for (const [k, v] of headers) lines.push(`${field}  ${yamlKey(k)}: ${yamlString(v)}`)
-  }
-  if (entry.models && entry.models.length > 0) {
-    lines.push(`${field}models:`)
-    for (const m of entry.models) {
-      lines.push(`${field}  - id: ${yamlString(m.id)}`)
-      if (m.reasoning) lines.push(`${field}    reasoning: true`)
-    }
-  }
-  return lines
-}
 
 /**
  * Insert or replace the `  <id>:` entry under the top-level `providers:`
@@ -276,39 +244,6 @@ function countEntries(lines: string[], block: BlockRange): number {
     if (startsEntry(lines[i], block.indent) && !isCommentLine(lines[i])) n++
   }
   return n
-}
-
-/** Shapes a bare YAML scalar would resolve to a NON-string (yaml.v3 parses
- *  `- id: 123` as an int, and the backend then rejects the save). Values
- *  matching these are always quoted. */
-function yamlNonString(v: string): boolean {
-  return (
-    /^[-+]?(0x[0-9a-fA-F]+|0o[0-7]+)$/.test(v) || // hex / octal ints
-    /^[-+]?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9_]+)?$/.test(v) || // decimal int/float
-    /^[-+]?\.[0-9_]+([eE][-+]?[0-9_]+)?$/.test(v) || // .5-style floats
-    /^[-+]?\.(inf|nan)$/i.test(v) // float specials
-  )
-}
-
-/** Quote a YAML scalar only when it is not safely bare. A bare scalar may
- *  not contain `: ` (mapping indicator) or end with `:`; values matching a
- *  YAML int/float/bool shape get JSON-quoted (valid YAML double quotes) so
- *  they re-parse as strings — a numeric model id like "123" must not become
- *  an int. Everything else outside the plain-safe charset gets quoted too. */
-function yamlString(v: string): string {
-  const bare =
-    /^[A-Za-z0-9_][A-Za-z0-9_ ./:+@=-]*$/.test(v) &&
-    !v.includes(': ') &&
-    !v.endsWith(':') &&
-    !/^(true|false|null|yes|no|on|off|~)$/i.test(v) &&
-    !yamlNonString(v)
-  return bare ? v : JSON.stringify(v)
-}
-
-/** Quote a YAML mapping key only when it is not safely bare. */
-function yamlKey(k: string): string {
-  const bare = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(k)
-  return bare ? k : JSON.stringify(k)
 }
 
 function escapeRegExp(s: string): string {

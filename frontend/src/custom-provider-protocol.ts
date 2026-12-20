@@ -8,7 +8,13 @@ import type { AuthModel } from './protocol'
 export interface CustomProviderInfo {
   id: string; name?: string
   baseUrl?: string; api?: string; apiKey?: string
+  /** Entry fields the form does not edit; carried through saves verbatim
+   *  (authHeader flag, Extra passthrough keys, raw per-model maps with
+   *  arbitrary keys like name/contextWindow) so edits never drop them. */
+  authHeader?: boolean
+  extra?: Record<string, unknown>
   headers?: Record<string, string>; models?: AuthModel[]
+  rawModels?: Record<string, unknown>[]
 }
 
 export interface CustomProviderListResult {
@@ -18,7 +24,11 @@ export interface CustomProviderListResult {
 }
 
 export interface CustomProviderDiscoverPayload {
-  baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>
+  baseUrl: string; api: string; apiKey?: string
+  /** Mirrors the entry's authHeader: discovery must not send an
+   *  Authorization header when the provider disabled it. */
+  authHeader?: boolean
+  headers?: Record<string, string>
 }
 
 export interface CustomProviderDiscoverResult {

@@ -438,14 +438,21 @@ type AuthProviderStatus struct {
 // CustomProviderInfo is one custom provider as the settings UI sees it.
 // APIKey is included on purpose: the raw settings.yaml (with the key) is
 // already readable from the frontend via settings.get / the Advanced pane.
+// AuthHeader, Extra and RawModels carry the entry fields the add/edit form
+// does not surface (authHeader, inline passthrough keys, arbitrary
+// per-model keys like name/contextWindow) so a structured save can
+// round-trip the WHOLE entry instead of silently dropping them.
 type CustomProviderInfo struct {
-	ID      string            `json:"id"`
-	Name    string            `json:"name,omitempty"`
-	BaseURL string            `json:"baseUrl,omitempty"`
-	API     string            `json:"api,omitempty"`
-	APIKey  string            `json:"apiKey,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Models  []AuthModel       `json:"models,omitempty"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name,omitempty"`
+	BaseURL    string            `json:"baseUrl,omitempty"`
+	API        string            `json:"api,omitempty"`
+	APIKey     string            `json:"apiKey,omitempty"`
+	AuthHeader *bool             `json:"authHeader,omitempty"`
+	Extra      map[string]any    `json:"extra,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Models     []AuthModel       `json:"models,omitempty"`
+	RawModels  []map[string]any  `json:"rawModels,omitempty"`
 }
 
 type CustomProviderListResult struct {
@@ -455,10 +462,14 @@ type CustomProviderListResult struct {
 }
 
 type CustomProviderDiscoverPayload struct {
-	BaseURL string            `json:"baseUrl"`
-	API     string            `json:"api"`
-	APIKey  string            `json:"apiKey,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	BaseURL string `json:"baseUrl"`
+	API     string `json:"api"`
+	APIKey  string `json:"apiKey,omitempty"`
+	// AuthHeader mirrors the entry's authHeader flag: discovery must not send
+	// an Authorization header when the provider deliberately disabled it
+	// (nil = default: send "Authorization: Bearer <apiKey>" when a key exists).
+	AuthHeader *bool             `json:"authHeader,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
 }
 
 type CustomProviderDiscoverResult struct {

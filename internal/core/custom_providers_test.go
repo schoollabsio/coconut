@@ -108,6 +108,38 @@ func TestDiscoverModelsBadBaseURL(t *testing.T) {
 	}
 }
 
+func TestDiscoverModelsAuthHeaderFlag(t *testing.T) {
+	// authHeader:false must suppress the Authorization header even when an
+	// API key is present (mirrors the sidecar honoring the flag in
+	// models.json); an explicit true (or unset = default) still sends it.
+	for _, tc := range []struct {
+		name string
+		flag *bool
+		want string
+	}{
+		{"unset sends bearer", nil, "Bearer sk-test"},
+		{"explicit true sends bearer", boolPtr(true), "Bearer sk-test"},
+		{"false suppresses bearer", boolPtr(false), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotAuth string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotAuth = r.Header.Get("Authorization")
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer srv.Close()
+			if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+				BaseURL: srv.URL, API: "openai-completions", APIKey: "sk-test", AuthHeader: tc.flag,
+			}); err == nil {
+				t.Fatal("empty listing should error, keeping the request observable")
+			}
+			if gotAuth != tc.want {
+				t.Errorf("Authorization = %q, want %q", gotAuth, tc.want)
+			}
+		})
+	}
+}
+
 func TestModelsEndpointJoining(t *testing.T) {
 	for baseURL, want := range map[string]string{
 		"https://x.test/v1":         "https://x.test/v1/models",
@@ -137,10 +169,14 @@ providers:
     baseUrl: https://proxy.example.com/v1
     api: openai-completions
     apiKey: sk-x
+    authHeader: false
+    contextWindow: 128000
     headers:
       X-Tenant: blue
     models:
       - id: m1
+        name: Model One
+        contextWindow: 32000
       - id: m2
         reasoning: true
   anthropic:
@@ -179,6 +215,27 @@ providers:
 	}
 	if len(p.Models) != 2 || !p.Models[1].Reasoning {
 		t.Errorf("models not reported: %+v", p.Models)
+	}
+	// Passthrough fields the form does not edit must be reported verbatim,
+	// so a structured save round-trips the whole entry (regression: the UI
+	// used to rewrite the entry from the fixed form shape and drop them).
+	if p.AuthHeader == nil || *p.AuthHeader {
+		t.Errorf("authHeader = %v, want false", p.AuthHeader)
+	}
+	if cw, ok := p.Extra["contextWindow"].(float64); !ok || cw != 128000 {
+		t.Errorf("extra contextWindow = %v, want 128000", p.Extra["contextWindow"])
+	}
+	if len(p.RawModels) != 2 {
+		t.Fatalf("rawModels = %+v", p.RawModels)
+	}
+	if p.RawModels[0]["name"] != "Model One" {
+		t.Errorf("raw model name = %v", p.RawModels[0]["name"])
+	}
+	if cw, ok := p.RawModels[0]["contextWindow"].(float64); !ok || cw != 32000 {
+		t.Errorf("raw model contextWindow = %v", p.RawModels[0]["contextWindow"])
+	}
+	if _, ok := p.RawModels[1]["reasoning"]; !ok {
+		t.Errorf("raw model 2 missing reasoning: %+v", p.RawModels[1])
 	}
 	// Form metadata: known APIs + built-in ids.
 	if len(result.APIs) == 0 || len(result.BuiltinIDs) == 0 {

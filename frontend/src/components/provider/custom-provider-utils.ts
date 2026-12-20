@@ -20,7 +20,8 @@ import { upsertProvider, type CustomProviderDraft } from '../../yaml-patch'
 /** API formats the backend auto-discovers (mirrors internal/core/discovery.go). */
 export const DISCOVERABLE_APIS = new Set(['openai-completions', 'openai-responses'])
 
-/** The add/edit form's state. */
+/** The add/edit form's state. `authHeader`/`extra` carry entry fields the
+ *  form does not surface, untouched, so saves round-trip the whole entry. */
 export interface DraftForm {
   /** null = adding a new provider; otherwise the id being edited. */
   editingId: string | null
@@ -31,7 +32,11 @@ export interface DraftForm {
   apiKey: string
   /** Raw header lines, one `Key: value` per line. */
   headersText: string
-  models: { id: string; reasoning?: boolean }[]
+  /** `raw` is the model entry's original map — arbitrary per-model keys
+   *  (name, contextWindow, …) travel with the draft back to the YAML. */
+  models: { id: string; reasoning?: boolean; raw?: Record<string, unknown> }[]
+  authHeader?: boolean
+  extra?: Record<string, unknown>
 }
 
 export const EMPTY_FORM: DraftForm = {
@@ -45,7 +50,8 @@ export const EMPTY_FORM: DraftForm = {
   models: [],
 }
 
-/** Pre-fill the form from an existing provider. */
+/** Pre-fill the form from an existing provider. Model rows prefer the raw
+ *  maps when present (per-model keys survive the edit round trip). */
 export function formFromProvider(p: CustomProviderInfo): DraftForm {
   return {
     editingId: p.id,
@@ -57,8 +63,21 @@ export function formFromProvider(p: CustomProviderInfo): DraftForm {
     headersText: Object.entries(p.headers ?? {})
       .map(([k, v]) => `${k}: ${v}`)
       .join('\n'),
-    models: (p.models ?? []).map((m) => ({ id: m.id, reasoning: m.reasoning })),
+    models: formModels(p),
+    authHeader: p.authHeader,
+    extra: p.extra,
   }
+}
+
+function formModels(p: CustomProviderInfo): DraftForm['models'] {
+  if (p.rawModels && p.rawModels.length > 0) {
+    return p.rawModels.map((raw) => ({
+      id: typeof raw.id === 'string' ? raw.id : '',
+      reasoning: raw.reasoning === true,
+      raw,
+    }))
+  }
+  return (p.models ?? []).map((m) => ({ id: m.id, reasoning: m.reasoning }))
 }
 
 /** Parse the headers textarea into a map; a string result is the error. */
@@ -80,6 +99,11 @@ export function validateForm(form: DraftForm, builtinIds: string[]): string | nu
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id)) {
     return 'provider id must be letters, digits, dot, dash or underscore'
   }
+  // Built-in id shadowing is deliberately enforced HERE only: overriding a
+  // built-in's endpoint via a providers: entry is documented built-in
+  // behavior (the shipped settings template ships an `anthropic:` override
+  // example for corporate proxies), so a backend validation error would
+  // break hand-edited overrides. The UI flow just must not create them.
   if (builtinIds.includes(id)) {
     return `"${id}" is a built-in provider id — custom ids must not shadow it`
   }
@@ -91,28 +115,35 @@ export function validateForm(form: DraftForm, builtinIds: string[]): string | nu
   return null
 }
 
-/** Build the YAML draft from a validated form (headers already parsed). */
-export function buildDraft(form: DraftForm, headers: Record<string, string>, models: { id: string; reasoning?: boolean }[]): CustomProviderDraft {
+/** Build the YAML draft from a validated form (headers already parsed).
+ *  authHeader/extra ride along untouched; model entries keep their raw maps. */
+export function buildDraft(form: DraftForm, headers: Record<string, string>, models: DraftForm['models']): CustomProviderDraft {
   return {
     id: form.id.trim(),
     name: form.name.trim() || undefined,
     baseUrl: form.baseUrl.trim(),
     api: form.api,
     apiKey: form.apiKey.trim() || undefined,
+    authHeader: form.authHeader,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
+    extra: form.extra,
     models,
   }
 }
 
-/** The draft for an existing provider with freshly discovered models. */
-export function draftWithModels(p: CustomProviderInfo, models: { id: string; reasoning?: boolean }[]): CustomProviderDraft {
+/** The draft for an existing provider with freshly discovered models.
+ *  Models are replaced wholesale (product decision); the entry's non-model
+ *  fields (authHeader, Extra) still round-trip. */
+export function draftWithModels(p: CustomProviderInfo, models: DraftForm['models']): CustomProviderDraft {
   return {
     id: p.id,
     name: p.name || undefined,
     baseUrl: p.baseUrl ?? '',
     api: p.api ?? '',
     apiKey: p.apiKey || undefined,
+    authHeader: p.authHeader,
     headers: headersOrUndefined(p.headers),
+    extra: p.extra,
     models,
   }
 }
@@ -126,6 +157,7 @@ export function discoverPayload(form: DraftForm, headers: Record<string, string>
     baseUrl: form.baseUrl.trim(),
     api: form.api,
     apiKey: form.apiKey.trim() || undefined,
+    authHeader: form.authHeader,
     headers: headersOrUndefined(headers),
   }
 }
