@@ -49,8 +49,8 @@ export function ToolCallView({ call }: { call: ToolCall }) {
       <div className="flex flex-col gap-3 max-w-2xl w-full mx-auto">
         <div>
           <div className="text-xs text-faint uppercase tracking-wider">{call.tool}</div>
-          <h2 className="mt-1 text-lg text-ink">{call.label}</h2>
-          {call.path && <div className="mt-1 text-xs text-dim font-mono">{call.path}</div>}
+          <h2 className="mt-1 text-lg text-ink [overflow-wrap:anywhere]">{call.label}</h2>
+          {call.path && <div className="mt-1 text-xs text-dim font-mono [overflow-wrap:anywhere]">{call.path}</div>}
         </div>
 
         {call.what && (

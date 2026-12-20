@@ -11,7 +11,7 @@ import { isTrustedHttpUrl } from '../url-validation'
  *  border-collapse and mixed colors on adjacent edges collapse unpredictably. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={`select-text [font-size:var(--text-base)] text-mute leading-body max-w-[80ch] space-y-3 [&_p]:leading-body ${className ?? ''}`}>
+    <div className={`select-text [font-size:var(--text-base)] text-mute leading-body max-w-[80ch] space-y-3 [overflow-wrap:anywhere] [&_p]:leading-body ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

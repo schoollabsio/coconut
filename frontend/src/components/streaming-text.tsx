@@ -65,7 +65,7 @@ export function FadingTail({ text, className }: { text: string; className?: stri
   }, [text])
 
   return (
-    <span className={`whitespace-pre-wrap${className ? ` ${className}` : ''}`}>
+    <span className={`whitespace-pre-wrap [overflow-wrap:anywhere]${className ? ` ${className}` : ''}`}>
       {chunks.map((c) => (
         <span key={c.id} className="token-fade">
           {c.text}

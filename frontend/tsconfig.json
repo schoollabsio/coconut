@@ -14,7 +14,11 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    // Test helpers read files with node:fs (e.g. chat-wrap.test.tsx asserts
+    // the wrap declarations in index.css); pin node types explicitly so the
+    // built-in modules resolve.
+    "types": ["node"]
   },
   "include": ["src"]
 }
