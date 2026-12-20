@@ -67,6 +67,16 @@ version, derived from the tag.
 
 - The minisign **keypair is generated once, at release time** (#101); the
   private key lives outside the repo and is used only to sign release archives.
+- **Verified key layout / invocation** (Homebrew minisign 2.0.1; pinned in
+  `scripts/release.sh` — see issue #156): bootstrap with
+  `minisign -G -s ~/.config/minisign/coconut.key -p ~/.config/minisign/coconut.key.pub -W`
+  (`-G` takes `-s` for the secret, `-p` for the public key, `-W` for no
+  password prompt), producing secret `coconut.key` (0600) and public
+  `coconut.key.pub` (0644). Signing is
+  `minisign -S -m <zip> -s <seckey> -W -x <zip>.minisig`; the explicit `-x`
+  pins the signature filename to `<zip>.minisig` (the CLI default would be
+  `<zip>.minisig2`). The updater accepts either suffix, but the script keeps
+  the contract uniform on `.minisig`.
 - The **public key is pasted into `internal/update/` as an embedded Go
   constant** (compiled into the binary — no runtime key fetch, no key file to
   lose).
