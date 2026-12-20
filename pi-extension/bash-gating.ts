@@ -1,71 +1,32 @@
 /**
- * Bash gating for Coconut's `run` tool — the classification that decides
- * whether a command runs silently or opens the `coconut://run` approval
- * dialog (issue #149).
+ * bash-gating.ts — the `run` tool's approval whitelist (#149).
  *
- * The classification is FAIL-CLOSED and runs in two stages:
+ * Fail-closed design: whitelisted commands SKIP the approval dialog entirely,
+ * so the whitelist must never be a path to arbitrary execution. Two rules
+ * enforce that:
  *
- *   1. Whole-command metacharacter scan. A command containing `$(`, a
- *      backtick, `<`, `>`, a bare `&`, or a newline is NEVER whitelisted —
- *      regardless of which segment carries the character, whether it sits
- *      inside quotes, and regardless of which whitelist entries apply
- *      (including `COCONUT_BASH_WHITELIST` extras and the `*` entry).
- *      These are the shell constructs that can hide command execution
- *      (substitution, redirection, backgrounding, extra commands on another
- *      line), so they are rejected outright instead of parsed. The scan is
- *      a conservative regex, not a shell parse: false positives (e.g. a
- *      quoted `>`) gate for approval — they never silently run.
+ *   1. Metacharacter gate: a command containing a bare `&` (i.e. a `&` that
+ *      is not part of `&&`), `$(`, a backtick, `<`, `>`, or a newline is
+ *      NEVER whitelisted — no matter which segment it appears in, and no
+ *      matter what `COCONUT_BASH_WHITELIST` adds. The scan deliberately
+ *      ignores shell quoting: false positives gate for approval, and nothing
+ *      that could smuggle in a second command ever runs silently.
+ *   2. Exact-argv allowlist: each segment is tokenized and must match the
+ *      allowlist as argv (not as a string prefix). `git status` must be the
+ *      argv ["git", "status"] with only flags after it — a prefix match
+ *      could be tricked by lookalike binaries or extra tokens.
  *
- *   2. Segment whitelist. The command is split on `&&`, `||`, `;`, `|`, and
- *      newlines. Every non-empty segment must (a) not start with a
- *      dangerous command word and (b) match a whitelist entry, or the whole
- *      command gates for approval.
- *
- * A whitelisted command skips `ctx.ui.confirm` entirely, so nothing may
- * reach that fast path without passing BOTH stages. This is an approval
- * heuristic, not a sandbox: it cannot stop a whitelisted program itself from
- * doing side effects (e.g. `find … -exec …`); tightening the curated list is
- * tracked separately in issue #150.
+ * This is an approval heuristic, not a sandbox (whitelisted commands like
+ * `find -exec` or `git diff --output=<file>` can still write/exec —
+ * tightening those is tracked in #150). But anything that is not exactly on the allowlist goes
+ * through the user via the `coconut://run` dialog, so the gate fails closed
+ * instead of silently running commands it did not fully vet.
  */
 
-// ---------------------------------------------------------------------------
-// Stage 1: fail-closed metacharacter scan
-// ---------------------------------------------------------------------------
-
-/**
- * True when the raw command contains a shell construct the whitelist must
- * never see: `$(` or a backtick (command substitution), `<` or `>`
- * (redirection / heredocs), a bare `&` (background operator), or a newline.
- *
- * Deliberately quote-blind: `echo "$(ls)"` and `echo "a > b"` gate too.
- * Parsing quotes correctly is shell-parsing territory — a false positive
- * costs an approval prompt, a false negative is a security hole, so the
- * scan errs toward gating.
- *
- * A bare `&` is rejected rather than treated as a segment separator: a
- * background operator is not a safe conjunction, and splitting on it would
- * still let payloads like `ls & anything` through the fast path. `&&` is a
- * separator (stage 2), so `command.replace(/&&/g, "")` leaves any `&` that
- * is not part of a `&&` pair.
- */
-export function containsForbiddenMetacharacters(command: string): boolean {
-	if (command.includes("$(")) return true; // command substitution
-	if (command.includes("`")) return true; // legacy command substitution
-	if (command.includes("<") || command.includes(">")) return true; // redirection / heredocs
-	if (command.includes("\n")) return true; // commands smuggled on another line
-	return command.replace(/&&/g, "").includes("&"); // bare `&` (background operator)
-}
-
-// ---------------------------------------------------------------------------
-// Stage 2: segment whitelist
-// ---------------------------------------------------------------------------
-
-// Read-only commands allowed to run without approval. A segment matches when
-// it starts with an entry followed by end-of-segment or whitespace (e.g.
-// "git status --short" matches "git status"). Note the entries themselves are
-// a curated list whose side-effect-capable corners (find -exec, git branch -D)
-// are tracked in issue #150 — this module only fixes the bypass, not the list.
-export const DEFAULT_READ_ONLY = [
+// Read-only commands that are harmless with any arguments (their arguments
+// are paths, patterns, or message text; the metacharacter gate above has
+// already rejected anything that could execute a second command).
+const READ_ONLY_COMMANDS = new Set([
 	"ls",
 	"grep",
 	"find",
@@ -78,46 +39,161 @@ export const DEFAULT_READ_ONLY = [
 	"stat",
 	"which",
 	"echo",
-	"git status",
-	"git diff",
-	"git log",
-	"git show",
-	"git branch",
-];
+]);
 
-// Leading command words that are never whitelisted.
+// Read-only `git` subcommands. Only flags may follow them — e.g.
+// `git diff --stat` matches argv ["git", "diff", "--stat"]; `git status HEAD`
+// does NOT (an unflagged extra token means "not the exact allowlisted
+// invocation"). Ref-taking forms like `git show HEAD` therefore gate for
+// approval too — a conservative false positive until #150 decides how git
+// invocations are handled.
+const GIT_READ_ONLY_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "branch"]);
+
+// Leading command words that are never whitelisted, even via
+// COCONUT_BASH_WHITELIST.
 const DANGEROUS_LEADING = /^(rm|rmdir|unlink|sudo|mv|chmod|chown|dd|mkfs)(\s|$)/;
 
 /**
- * Split a command into segments on `&&`, `||`, `;`, `|`, and newlines.
- * Naive: does NOT understand shell quoting or escaping, so a quoted
- * separator (e.g. `echo "a && b"`) can split into two segments — another
- * conservative false positive that gates for approval. Bare `&` is not a
- * separator at all: `containsForbiddenMetacharacters` rejects any command
- * containing one before this splitter is ever reached (issue #149).
+ * Conservative scan for shell constructs that can smuggle a second command
+ * into an otherwise-whitelisted invocation: a bare `&` (background operator;
+ * `&&` sequences are legitimate compound commands and are excused), command
+ * substitution (`$(...)` or backticks), redirection/heredocs (`<` or `>` —
+ * including innocuous-looking `2>/dev/null`), and newlines. Deliberately
+ * quote-agnostic: an occurrence anywhere in the command gates it.
  */
-export function splitSegments(command: string): string[] {
+export function containsGatedMetacharacters(command: string): boolean {
+	const withoutAndAnd = command.replaceAll("&&", "");
+	return (
+		withoutAndAnd.includes("&") ||
+		command.includes("$(") ||
+		command.includes("`") ||
+		command.includes("<") ||
+		command.includes(">") ||
+		command.includes("\n")
+	);
+}
+
+// Naive segment splitter: does NOT understand shell quoting or escaping —
+// e.g. `echo "a && b"` splits into two segments. That is fine: the splitter
+// only feeds the allowlist, so splitting more means more gating (never less).
+// The metacharacter gate has already removed `&`, `$(...)`, backticks, `<`,
+// `>`, and newlines from anything that can reach this point.
+function splitSegments(command: string): string[] {
 	return command.split(/&&|\|\||;|\||\n/);
 }
 
-export function isWhitelistedSegment(seg: string, whitelist: string[]): boolean {
-	for (const prefix of whitelist) {
-		if (prefix === "*") return true; // "*" allows everything that passed stage 1
-		if (!seg.startsWith(prefix)) continue;
-		// Prefix must be followed by end-of-segment or whitespace.
-		if (seg.length === prefix.length || seg[prefix.length] === " " || seg[prefix.length] === "\t") {
-			return true;
-		}
-	}
-	return false;
+function tokenizeSegment(seg: string): string[] {
+	return seg.split(/\s+/).filter((tok) => tok.length > 0);
 }
 
-export function isDangerousSegment(seg: string): boolean {
+/**
+ * Decide whether a command may run WITHOUT the `coconut://run` approval
+ * dialog. `extraWhitelist` holds the COCONUT_BASH_WHITELIST entries (argv
+ * prefixes, plus the special `*` meaning "everything not dangerous").
+ *
+ * Returns true only when the command contains no gated metacharacters and
+ * every segment matches the exact-argv allowlist. Everything else is false
+ * and must go through the approval dialog.
+ */
+export function isWhitelistedCommand(command: string, extraWhitelist: string[] = []): boolean {
+	// Fail closed, first and unconditionally: no metacharacter-carrying
+	// command is ever whitelisted, regardless of segment or extra whitelist.
+	if (containsGatedMetacharacters(command)) return false;
+	const allowEverything = extraWhitelist.includes("*"); // "*" allows everything not dangerous
+	for (const rawSegment of splitSegments(command)) {
+		const seg = rawSegment.trim();
+		if (seg === "") continue;
+		if (isDangerousSegment(seg)) return false;
+		if (!allowEverything && !isAllowedArgv(tokenizeSegment(seg), extraWhitelist)) return false;
+	}
+	return true;
+}
+
+/** True when the tokenized segment matches the allowlist exactly (as argv). */
+function isAllowedArgv(argv: string[], extraWhitelist: string[]): boolean {
+	if (argv.length === 0) return false;
+	const [cmd, ...rest] = argv;
+	if (READ_ONLY_COMMANDS.has(cmd)) return true;
+	if (cmd === "git" && GIT_READ_ONLY_SUBCOMMANDS.has(rest[0] ?? "")) {
+		// `git <read-only-sub>` followed by flags only — no unflagged extras.
+		return rest.slice(1).every((tok) => tok.startsWith("-"));
+	}
+	// COCONUT_BASH_WHITELIST entries match the argv prefix exactly (an entry
+	// like "go test" needs argv ["go", "test", ...]); anything after the
+	// entry's tokens is allowed, as the env var is an explicit operator opt-in.
+	return extraWhitelist.some((entry) => matchesExtraEntry(entry, argv));
+}
+
+function matchesExtraEntry(entry: string, argv: string[]): boolean {
+	const parts = tokenizeSegment(entry);
+	if (parts.length === 0 || parts.length > argv.length) return false;
+	return parts.every((part, i) => argv[i] === part);
+}
+
+/**
+ * Decode the ANSI-C numeric escape sequences bash expands inside `$'...'`
+ * (review finding on PR #152): octal `\NNN` (up to three digits), hex
+ * `\xHH`, and Unicode `\uHHHH`/`\UHHHHHHHH`. Without this, `$'r\155'` or
+ * `$'r\x6d'` de-quote to `r155`/`r6d` — innocuous-looking — while bash
+ * executes `rm`. Decoding first means the dangerous-name check below sees
+ * the same bytes the shell would run.
+ */
+function decodeAnsiCEscapes(word: string): string {
+	// A decoded code point is never allowed to throw (an oversized `\U`
+	// would otherwise crash the gate); invalid escapes fall back to the
+	// unicode replacement character, which is not dangerous.
+	const codePoint = (hex: string) => {
+		const cp = parseInt(hex, 16);
+		return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "\uFFFD";
+	};
+	// Only inside `$'...'` spans; double quotes and bare words take no
+	// ANSI-C escapes, so they are left untouched.
+	return word.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_m, body: string) => {
+		return (
+			body
+				.replace(/\\([0-7]{1,3})/g, (_, oct: string) => String.fromCharCode(parseInt(oct, 8)))
+				.replace(/\\x([0-9a-fA-F]{1,2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+				.replace(/\\u([0-9a-fA-F]{1,4})/g, (_, hex: string) => codePoint(hex))
+				.replace(/\\U([0-9a-fA-F]{1,8})/g, (_, hex: string) => codePoint(hex))
+		);
+	});
+}
+
+/**
+ * Conservative de-quoting/de-escaping of a single command word: first decode
+ * the ANSI-C numeric escapes inside `$'...'` spans (so `$'r\155'` becomes
+ * `$'rm'` rather than `r155`), then remove a `$` sitting directly in front
+ * of a quote character (bash's ANSI-C quoting `$'rm'` and locale translation
+ * `$"sudo"` execute `rm`/`sudo`, not `$rm`), then every quote character and
+ * backslash, whether or not a real shell would preserve some of them (e.g. a
+ * backslash inside single quotes). That over-removal is intentional: it can
+ * only make more words look dangerous, and extra gating costs an approval
+ * dialog — it never skips one. This strip removes at least the characters the
+ * shell removes for every quoting form that can reach here, so any dangerous
+ * effective name (`rm`, `sudo`, ...) survives as the same dangerous name.
+ * `$(` is excluded by the metacharacter gate before this runs; `$VAR`-style
+ * variable indirection is a residual `*`-mode limitation tracked in #150,
+ * not a quoting form this function claims to cover.
+ */
+function stripShellQuoting(word: string): string {
+	return decodeAnsiCEscapes(word)
+		.replace(/\$(?=['"])/g, "")
+		.replace(/[\\'"]/g, "");
+}
+
+function isDangerousSegment(seg: string): boolean {
 	if (DANGEROUS_LEADING.test(seg)) return true;
-	// Defense in depth behind the stage-1 scan (which already rejects any
-	// `>`): keep the per-segment redirection check as well. Any `>` outside
-	// quotes gates the segment — a conservative false positive (`2>/dev/null`
-	// on an otherwise read-only command) we accept rather than parsing shells.
+	// The shell strips quotes and backslash escapes before executing, so
+	// `'rm' -rf /`, `"r\m" -rf /`, `s\udo ls` and `$'rm' -rf /` run rm/mv/sudo
+	// just like their raw forms. The dangerous check must therefore also run
+	// on the de-quoted/de-escaped leading word, not just the raw segment
+	// (review findings on PR #152): otherwise the `*` fast path would
+	// whitelist them.
+	const firstWord = seg.split(/\s+/)[0] ?? "";
+	if (DANGEROUS_LEADING.test(stripShellQuoting(firstWord))) return true;
+	// Defense in depth: the metacharacter gate already rejects every `>`,
+	// quoted or not; this quote-aware check is kept so the segment-level rule
+	// stays correct if the gate is ever loosened.
 	let inSingle = false;
 	let inDouble = false;
 	for (const ch of seg) {
@@ -126,41 +202,4 @@ export function isDangerousSegment(seg: string): boolean {
 		else if (ch === ">" && !inSingle && !inDouble) return true;
 	}
 	return false;
-}
-
-// ---------------------------------------------------------------------------
-// The gate
-// ---------------------------------------------------------------------------
-
-/**
- * True when a command may run WITHOUT the approval dialog. Every caller must
- * route everything else through `ctx.ui.confirm` — nothing may skip the
- * dialog without passing the full check.
- */
-export function isWhitelistedCommand(command: string, bashWhitelist: string[]): boolean {
-	// Stage 1 runs first, on the raw command: forbidden metacharacters gate
-	// the whole command regardless of segment, quotes, or whitelist entries.
-	if (containsForbiddenMetacharacters(command)) return false;
-	// Stage 2: every segment must be non-dangerous and whitelisted.
-	for (const rawSegment of splitSegments(command)) {
-		const seg = rawSegment.trim();
-		if (seg === "") continue;
-		if (isDangerousSegment(seg) || !isWhitelistedSegment(seg, bashWhitelist)) {
-			return false;
-		}
-	}
-	return true;
-}
-
-/**
- * Merge the curated defaults with the comma-separated `COCONUT_BASH_WHITELIST`
- * extras. Extras only widen stage 2; they can never bypass the stage-1
- * metacharacter rejection (issue #149).
- */
-export function buildBashWhitelist(envValue: string): string[] {
-	const extra = envValue
-		.split(",")
-		.map((s) => s.trim())
-		.filter((s) => s.length > 0);
-	return [...DEFAULT_READ_ONLY, ...extra];
 }
