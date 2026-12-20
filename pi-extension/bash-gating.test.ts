@@ -171,6 +171,10 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 			"'chmod' 777 /",
 			"ls && 'rm' -rf /",
 			"echo ok && s\\udo reboot",
+			"$'rm' -rf /",
+			'$"rm" -rf /',
+			'$"sudo" ls',
+			"echo ok && $'sudo' reboot",
 		]) {
 			expect(isWhitelistedCommand(cmd, extra)).toBe(false);
 		}
@@ -181,6 +185,7 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 		expect(isWhitelistedCommand("echo 'hello world'", extra)).toBe(true);
 		expect(isWhitelistedCommand("echo \"100%\\done\"", extra)).toBe(true);
 		expect(isWhitelistedCommand("grep 'foo' bar.txt", extra)).toBe(true);
+		expect(isWhitelistedCommand("echo $'hello world'", extra)).toBe(true);
 		expect(isWhitelistedCommand("ls && echo done", extra)).toBe(true);
 	});
 });

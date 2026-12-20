@@ -131,27 +131,32 @@ function matchesExtraEntry(entry: string, argv: string[]): boolean {
 }
 
 /**
- * Conservative de-quoting/de-escaping of a single command word: removes every
- * quote character and backslash, whether or not a real shell would preserve
- * some of them (e.g. a backslash inside single quotes). That over-removal is
- * intentional: it can only make more words look dangerous, and extra gating
- * costs an approval dialog — it never skips one. The inverse (a word that is
- * dangerous after real shell unquoting but NOT after this strip) cannot
- * happen: this strip removes at least the characters the shell would remove,
- * so any dangerous effective name (`rm`, `sudo`, ...) survives as the same
- * dangerous name here.
+ * Conservative de-quoting/de-escaping of a single command word: removes a `$`
+ * sitting directly in front of a quote character (bash's ANSI-C quoting
+ * `$'rm'` and locale translation `$"sudo"` execute `rm`/`sudo`, not `$rm`),
+ * then every quote character and backslash, whether or not a real shell would
+ * preserve some of them (e.g. a backslash inside single quotes). That
+ * over-removal is intentional: it can only make more words look dangerous,
+ * and extra gating costs an approval dialog — it never skips one. This strip
+ * removes at least the characters the shell removes for every quoting form
+ * that can reach here, so any dangerous effective name (`rm`, `sudo`, ...)
+ * survives as the same dangerous name. `$(` is excluded by the metacharacter
+ * gate before this runs; `$VAR`-style variable indirection is a residual
+ * `*`-mode limitation tracked alongside the non-blocking review notes, not a
+ * quoting form this function claims to cover.
  */
 function stripShellQuoting(word: string): string {
-	return word.replace(/[\\'"]/g, "");
+	return word.replace(/\$(?=['"])/g, "").replace(/[\\'"]/g, "");
 }
 
 function isDangerousSegment(seg: string): boolean {
 	if (DANGEROUS_LEADING.test(seg)) return true;
 	// The shell strips quotes and backslash escapes before executing, so
-	// `'rm' -rf /`, `"r\m" -rf /` and `s\udo ls` run rm/mv/sudo just like
-	// their raw forms. The dangerous check must therefore also run on the
-	// de-quoted/de-escaped leading word, not just the raw segment (review
-	// finding on PR #152): otherwise the `*` fast path would whitelist them.
+	// `'rm' -rf /`, `"r\m" -rf /`, `s\udo ls` and `$'rm' -rf /` run rm/mv/sudo
+	// just like their raw forms. The dangerous check must therefore also run
+	// on the de-quoted/de-escaped leading word, not just the raw segment
+	// (review findings on PR #152): otherwise the `*` fast path would
+	// whitelist them.
 	const firstWord = seg.split(/\s+/)[0] ?? "";
 	if (DANGEROUS_LEADING.test(stripShellQuoting(firstWord))) return true;
 	// Defense in depth: the metacharacter gate already rejects every `>`,
