@@ -75,6 +75,20 @@ version, derived from the tag.
 - **Fallback:** if verification cannot be performed (or the update flow fails
   for any reason), the universal fallback is `OpenReleasePage` — open the
   GitHub release page in the user's browser and let them install manually.
+- **Signing invocation (pinned to the minisign 2.x CLI, issue #156):** the
+  release script signs with
+  `minisign -S -m <zip> -s <secret key> -x <zip>.minisig -W`. The signature
+  file is pinned to `<zip>.minisig` via `-x` (the 2.x CLI would otherwise
+  write `<zip>.minisig2`); the updater accepts either suffix
+  (`internal/update/update.go`) and derives the install suffix from the asset
+  name, so the contract is consistent end-to-end.
+- **Key layout:** bootstrap once with
+  `minisign -G -s ~/.config/minisign/coconut.key -p ~/.config/minisign/coconut.key.pub -W`
+  (or `scripts/release.sh <tag> --generate-key`), producing the secret
+  `coconut.key` (0600) and public `coconut.key.pub` (0644) at the path
+  `scripts/release.sh` resolves (`$MINISIGN_KEY` or
+  `~/.config/minisign/coconut.key`). Private key material stays outside the
+  repo and is never committed.
 
 ## 4. Shared surfaces
 

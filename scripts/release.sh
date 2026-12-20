@@ -36,8 +36,12 @@
 #   The private key is resolved from $MINISIGN_KEY, falling back to
 #   ~/.config/minisign/coconut.key, and passed explicitly to minisign
 #   (minisign has no standard env convention for the key path, so this
-#   script enforces one). One-time bootstrap on a new signing machine:
-#     minisign -G -p ~/.config/minisign/coconut.key
+#   script enforces one). One-time bootstrap on a new signing machine
+#   (minisign 2.x flag layout: -s <secret> -p <public>):
+#     minisign -G -s ~/.config/minisign/coconut.key \
+#                -p ~/.config/minisign/coconut.key.pub -W
+#   producing coconut.key (secret, chmod 0600) and coconut.key.pub
+#   (public, chmod 0644) — the exact layout this script resolves.
 #   or `scripts/release.sh <tag> --generate-key` (same effect, opt-in).
 #   After generation the script prints the public key from <key>.pub; the
 #   maintainer pastes it into internal/update/public_key.go as
@@ -56,7 +60,8 @@
 #      commit — --verify-tag checks existence, not identity)
 #   5. export COCONUT_VERSION=<tag> and run scripts/package.sh
 #   6. ditto -c -k --keepParent bin/coconut.app dist/coconut-<tag>.zip
-#   7. minisign -Sm dist/coconut-<tag>.zip (key via -p <path>) → .minisig
+#   7. minisign -S -m dist/coconut-<tag>.zip -s <secret key path>
+#      -x dist/coconut-<tag>.zip.minisig -W → .minisig (name pinned via -x)
 #   8. gh release create <tag> <zip> <minisig> --verify-tag ... (+ gh release view)
 #
 # Requires macOS with the wails3 package toolchain (bun, go, ditto, minisign,
@@ -89,8 +94,10 @@ usage: scripts/release.sh <tag> [--notes-file <path>] [--draft] [--generate-key]
   --branch <name>    Release-able branch override (default: main).
 
 The minisign private key lives OUTSIDE the repo: resolved from $MINISIGN_KEY,
-falling back to ~/.config/minisign/coconut.key. Bootstrap once with:
-  minisign -G -p ~/.config/minisign/coconut.key
+falling back to ~/.config/minisign/coconut.key. Bootstrap once with
+(minisign 2.x flags: -s = secret key, -p = public key):
+  minisign -G -s ~/.config/minisign/coconut.key \
+             -p ~/.config/minisign/coconut.key.pub -W
 See the header comment in this script for the full flow.
 EOF
 }
@@ -189,7 +196,9 @@ if [ ! -f "$KEY_PATH" ]; then
   if [ "$GENERATE_KEY" -eq 1 ]; then
     mkdir -p "$(dirname "$KEY_PATH")"
     echo "generating a new minisign keypair at $KEY_PATH (opt-in via --generate-key)..."
-    minisign -G -p "$KEY_PATH" || die "minisign key generation failed (is minisign installed?)"
+    minisign -G -s "$KEY_PATH" -p "$KEY_PATH.pub" -W || die "minisign key generation failed (is minisign installed?)"
+    # Enforce the documented layout: secret 0600, public 0644.
+    chmod 600 "$KEY_PATH" && chmod 644 "$KEY_PATH.pub" || die "failed to set key file permissions on $KEY_PATH / $KEY_PATH.pub"
     echo
     echo "keypair generated. PUBLIC KEY ($KEY_PATH.pub):"
     echo "---"
@@ -206,8 +215,10 @@ if [ ! -f "$KEY_PATH" ]; then
     exit 1
   else
     die "minisign private key not found at '$KEY_PATH'.
-release.sh:   Generate it once with:
-                minisign -G -p ~/.config/minisign/coconut.key
+release.sh:   Generate it once with (minisign 2.x flags: -s = secret,
+              -p = public):
+                minisign -G -s ~/.config/minisign/coconut.key \
+                           -p ~/.config/minisign/coconut.key.pub -W
               (or re-run with --generate-key to let this script do it),
               or point MINISIGN_KEY at your key:
                 MINISIGN_KEY=/path/to/key scripts/release.sh $TAG
@@ -296,12 +307,15 @@ rm -f "$ZIP_PATH" "$ZIP_PATH.minisig"
 ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH" || die "failed to create $ZIP_PATH"
 echo "artifact: $ZIP_PATH"
 
-# Sign with the private key path passed explicitly (-p): minisign has no
-# standard env convention for it, so this script enforces $MINISIGN_KEY /
-# ~/.config/minisign/coconut.key. NOTE: minisign's exact flags vary by
-# version — verify the invocation below against your minisign --version at
-# release time (issue #101 caveat).
-minisign -Sm "$ZIP_PATH" -p "$KEY_PATH" || die "minisign signing failed for $ZIP_PATH"
+# Signature-file contract (pinned, issue #156): minisign 2.x defaults to
+# writing <zip>.minisig2; -x pins the signature to <zip>.minisig, which the
+# updater accepts (internal/update/update.go accepts both .minisig and
+# .minisig2, and derives the install suffix from the asset name). Signing
+# flags are the minisign 2.x layout: -S sign, -m the message/file, -s the
+# secret key (passed explicitly: minisign has no standard env convention,
+# so this script enforces $MINISIGN_KEY / ~/.config/minisign/coconut.key),
+# -x the signature output name, -W no passphrase on the secret key.
+minisign -S -m "$ZIP_PATH" -s "$KEY_PATH" -x "$ZIP_PATH.minisig" -W || die "minisign signing failed for $ZIP_PATH"
 [ -f "$ZIP_PATH.minisig" ] || die "expected signature file not produced: $ZIP_PATH.minisig"
 echo "signature: $ZIP_PATH.minisig"
 
