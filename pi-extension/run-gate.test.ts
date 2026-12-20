@@ -1,0 +1,202 @@
+/**
+ * run-gate.test.ts — `bun test pi-extension/run-gate.test.ts`
+ *
+ * Execute-level coverage of the `run` tool's approval gate (#149): the gate
+ * as wired in coconut.ts, driven through the real tool registration with a
+ * fake pi ExtensionAPI and a mock ctx.ui.confirm.
+ *
+ * The bypass payloads are never executed: ctx.ui.confirm always answers
+ * "dismissed", so a gated command must not run — the tests assert the marker
+ * files a buggy gate would create are absent. The only commands that actually
+ * execute are benign (pwd/echo/printf/touch inside a temp dir), used to prove
+ * the silent path and the approved path behave.
+ *
+ * pi-coding-agent and typebox are not installed for pi-extension's bun:test
+ * job (no lockfile there), so both are mocked; the gate logic itself is the
+ * real, unmocked code path.
+ */
+
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Mock the pi host package: the gate tests never call these factories; the
+// file-mutation queue is only needed by propose_edit (not exercised here).
+const anyTool = () => ({ execute: async () => ({ content: [], details: {} }) });
+mock.module("@earendil-works/pi-coding-agent", () => ({
+	withFileMutationQueue: (_path: string, fn: () => unknown) => fn(),
+	createReadTool: anyTool,
+	createGrepTool: anyTool,
+	createFindTool: anyTool,
+	createLsTool: anyTool,
+}));
+
+// Mock typebox: schemas are built at import time but never executed against
+// in these tests (execute receives params directly). A self-returning proxy
+// covers Type.Object/String/Array/Optional/Boolean/Number.
+const anyType: any = new Proxy(function () {}, {
+	get: () => anyType,
+	apply: () => anyType,
+	construct: () => ({}),
+});
+mock.module("typebox", () => ({ Type: anyType }));
+
+// COCONUT_BASH_WHITELIST is read when the extension registers; set it before
+// importing coconut.ts so the run tool sees the extra prefix "printf".
+process.env.COCONUT_BASH_WHITELIST = "printf";
+
+type ConfirmCall = { title: string; message: string };
+
+function makeCtx(cwd: string, confirmAnswer: boolean, confirmCalls: ConfirmCall[]) {
+	return {
+		cwd,
+		ui: {
+			confirm: async (title: string, message: string) => {
+				confirmCalls.push({ title, message });
+				return confirmAnswer;
+			},
+		},
+	};
+}
+
+const runParams = (command: string) => ({
+	command,
+	what: `test: ${command}`,
+	why: "unit test of the approval gate",
+	steps: ["run a test command"],
+});
+
+describe("run tool approval gate (execute level, #149)", () => {
+	let tools: Record<string, any>;
+	let cwd: string;
+	let register: () => void;
+
+	beforeAll(async () => {
+		cwd = mkdtempSync(join(tmpdir(), "coconut-run-gate-"));
+		tools = {};
+		const fakePi = {
+			registerTool: (tool: any) => {
+				tools[tool.name] = tool;
+			},
+			on: () => {},
+		};
+		const mod = await import("./coconut.ts");
+		register = mod.default as unknown as () => void;
+		register(fakePi as any);
+	});
+
+	afterAll(() => {
+		rmSync(cwd, { recursive: true, force: true });
+		delete process.env.COCONUT_BASH_WHITELIST;
+	});
+
+	test("bypass payload `ls & touch <marker>` gates; on dismissal it does NOT run", async () => {
+		const marker = join(cwd, "bypass-amp.marker");
+		const calls: ConfirmCall[] = [];
+		const result = await tools.run.execute(
+			"tc1",
+			runParams(`ls & touch ${marker}`),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls),
+		);
+		expect(calls).toHaveLength(1);
+		expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+		const payload = JSON.parse(calls[0].message);
+		expect(payload.command).toBe(`ls & touch ${marker}`);
+		expect(payload.toolCallId).toBe("tc1");
+		expect(result.details.approved).toBe(false);
+		expect(existsSync(marker)).toBe(false); // the gate held — nothing ran
+	});
+
+	test("bypass payload `echo $(touch <marker>)` gates; on dismissal it does NOT run", async () => {
+		const marker = join(cwd, "bypass-subst.marker");
+		const calls: ConfirmCall[] = [];
+		const result = await tools.run.execute(
+			"tc2",
+			runParams(`echo $(touch ${marker})`),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls),
+		);
+		expect(calls).toHaveLength(1);
+		expect(result.details.approved).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+	});
+
+	test("legitimate whitelisted command runs silently (no confirm dialog)", async () => {
+		const calls: ConfirmCall[] = [];
+		const result = await tools.run.execute(
+			"tc3",
+			runParams("echo coconut-gate-ok"),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+		);
+		expect(calls).toHaveLength(0); // whitelisted path never reaches the approver
+		expect(result.details.approved).toBe(true);
+		expect(result.details.exitCode).toBe(0);
+		expect((result.content[0] as any).text).toContain("coconut-gate-ok");
+	});
+
+	test("non-whitelisted benign command routes through the dialog (approval-required path)", async () => {
+		const marker = join(cwd, "needs-approval.marker");
+		const calls: ConfirmCall[] = [];
+		const declined = await tools.run.execute(
+			"tc4",
+			runParams(`touch ${marker}`),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls),
+		);
+		expect(calls).toHaveLength(1);
+		expect(calls[0].title).toBe("coconut://run");
+		expect(declined.details.approved).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+
+		// The same command runs once the user approves.
+		const calls2: ConfirmCall[] = [];
+		const approved = await tools.run.execute(
+			"tc5",
+			runParams(`touch ${marker}`),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, true, calls2),
+		);
+		expect(calls2).toHaveLength(1);
+		expect(approved.details.approved).toBe(true);
+		expect(approved.details.exitCode).toBe(0);
+		expect(existsSync(marker)).toBe(true);
+		rmSync(marker, { force: true });
+	});
+
+	test("COCONUT_BASH_WHITELIST extra prefix runs silently, but cannot carry metacharacters", async () => {
+		// "printf" was whitelisted via COCONUT_BASH_WHITELIST at registration.
+		const silent: ConfirmCall[] = [];
+		const ok = await tools.run.execute(
+			"tc6",
+			runParams("printf coconut-gate-extra"),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, silent),
+		);
+		expect(silent).toHaveLength(0);
+		expect(ok.details.exitCode).toBe(0);
+		expect((ok.content[0] as any).text).toContain("coconut-gate-extra");
+
+		// The extra prefix must not re-open the silent-run hole.
+		const marker = join(cwd, "extra-subst.marker");
+		const gated: ConfirmCall[] = [];
+		const declined = await tools.run.execute(
+			"tc7",
+			runParams(`printf $(touch ${marker})`),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, gated),
+		);
+		expect(gated).toHaveLength(1);
+		expect(declined.details.approved).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+	});
+});
