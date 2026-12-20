@@ -130,8 +130,30 @@ function matchesExtraEntry(entry: string, argv: string[]): boolean {
 	return parts.every((part, i) => argv[i] === part);
 }
 
+/**
+ * Conservative de-quoting/de-escaping of a single command word: removes every
+ * quote character and backslash, whether or not a real shell would preserve
+ * some of them (e.g. a backslash inside single quotes). That over-removal is
+ * intentional: it can only make more words look dangerous, and extra gating
+ * costs an approval dialog — it never skips one. The inverse (a word that is
+ * dangerous after real shell unquoting but NOT after this strip) cannot
+ * happen: this strip removes at least the characters the shell would remove,
+ * so any dangerous effective name (`rm`, `sudo`, ...) survives as the same
+ * dangerous name here.
+ */
+function stripShellQuoting(word: string): string {
+	return word.replace(/[\\'"]/g, "");
+}
+
 function isDangerousSegment(seg: string): boolean {
 	if (DANGEROUS_LEADING.test(seg)) return true;
+	// The shell strips quotes and backslash escapes before executing, so
+	// `'rm' -rf /`, `"r\m" -rf /` and `s\udo ls` run rm/mv/sudo just like
+	// their raw forms. The dangerous check must therefore also run on the
+	// de-quoted/de-escaped leading word, not just the raw segment (review
+	// finding on PR #152): otherwise the `*` fast path would whitelist them.
+	const firstWord = seg.split(/\s+/)[0] ?? "";
+	if (DANGEROUS_LEADING.test(stripShellQuoting(firstWord))) return true;
 	// Defense in depth: the metacharacter gate already rejects every `>`,
 	// quoted or not; this quote-aware check is kept so the segment-level rule
 	// stays correct if the gate is ever loosened.

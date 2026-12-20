@@ -151,4 +151,36 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 		expect(isWhitelistedCommand("ls && rm -rf /", ["rm"])).toBe(false);
 		expect(isWhitelistedCommand("sudo ls", ["*"])).toBe(false);
 	});
+
+	test("quoted/escaped dangerous names are gated under `*` (PR #152 review regression)", () => {
+		// The shell strips quotes/backslashes before executing, so these run
+		// rm/mv/sudo — they must never take the `*` fast path. Classification-only.
+		const extra = ["*"];
+		for (const cmd of [
+			"r\\m -rf /",
+			"'rm' -rf /",
+			'"rm" -rf /',
+			"\\rm -rf /",
+			"r\\\\m -rf /",
+			"''rm'' -rf /",
+			"m\\v a b",
+			"'mv' a b",
+			"s\\udo ls",
+			"'sudo' ls",
+			"chmod 777 /",
+			"'chmod' 777 /",
+			"ls && 'rm' -rf /",
+			"echo ok && s\\udo reboot",
+		]) {
+			expect(isWhitelistedCommand(cmd, extra)).toBe(false);
+		}
+	});
+
+	test("de-quoting stays conservative: innocent quoted commands keep working", () => {
+		const extra = ["*"];
+		expect(isWhitelistedCommand("echo 'hello world'", extra)).toBe(true);
+		expect(isWhitelistedCommand("echo \"100%\\done\"", extra)).toBe(true);
+		expect(isWhitelistedCommand("grep 'foo' bar.txt", extra)).toBe(true);
+		expect(isWhitelistedCommand("ls && echo done", extra)).toBe(true);
+	});
 });
