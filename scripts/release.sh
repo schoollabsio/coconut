@@ -37,7 +37,8 @@
 #   ~/.config/minisign/coconut.key, and passed explicitly to minisign
 #   (minisign has no standard env convention for the key path, so this
 #   script enforces one). One-time bootstrap on a new signing machine:
-#     minisign -G -p ~/.config/minisign/coconut.key
+#     minisign -G -s ~/.config/minisign/coconut.key -p ~/.config/minisign/coconut.key.pub -W
+#   (secret at coconut.key, chmod 0600; public at coconut.key.pub, 0644) —
 #   or `scripts/release.sh <tag> --generate-key` (same effect, opt-in).
 #   After generation the script prints the public key from <key>.pub; the
 #   maintainer pastes it into internal/update/public_key.go as
@@ -56,7 +57,7 @@
 #      commit — --verify-tag checks existence, not identity)
 #   5. export COCONUT_VERSION=<tag> and run scripts/package.sh
 #   6. ditto -c -k --keepParent bin/coconut.app dist/coconut-<tag>.zip
-#   7. minisign -Sm dist/coconut-<tag>.zip (key via -p <path>) → .minisig
+#   7. minisign -S -m dist/coconut-<tag>.zip -s <key> -x dist/coconut-<tag>.zip.minisig -W
 #   8. gh release create <tag> <zip> <minisig> --verify-tag ... (+ gh release view)
 #
 # Requires macOS with the wails3 package toolchain (bun, go, ditto, minisign,
@@ -90,7 +91,7 @@ usage: scripts/release.sh <tag> [--notes-file <path>] [--draft] [--generate-key]
 
 The minisign private key lives OUTSIDE the repo: resolved from $MINISIGN_KEY,
 falling back to ~/.config/minisign/coconut.key. Bootstrap once with:
-  minisign -G -p ~/.config/minisign/coconut.key
+  minisign -G -s ~/.config/minisign/coconut.key -p ~/.config/minisign/coconut.key.pub -W
 See the header comment in this script for the full flow.
 EOF
 }
@@ -188,8 +189,10 @@ KEY_PATH="${MINISIGN_KEY:-$DEFAULT_KEY}"
 if [ ! -f "$KEY_PATH" ]; then
   if [ "$GENERATE_KEY" -eq 1 ]; then
     mkdir -p "$(dirname "$KEY_PATH")"
-    echo "generating a new minisign keypair at $KEY_PATH (opt-in via --generate-key)..."
-    minisign -G -p "$KEY_PATH" || die "minisign key generation failed (is minisign installed?)"
+    echo "generating a new minisign keypair: secret at $KEY_PATH, public at $KEY_PATH.pub (opt-in via --generate-key)..."
+    minisign -G -s "$KEY_PATH" -p "$KEY_PATH.pub" -W || die "minisign key generation failed (is minisign installed?)"
+    chmod 600 "$KEY_PATH"
+    chmod 644 "$KEY_PATH.pub"
     echo
     echo "keypair generated. PUBLIC KEY ($KEY_PATH.pub):"
     echo "---"
@@ -207,7 +210,7 @@ if [ ! -f "$KEY_PATH" ]; then
   else
     die "minisign private key not found at '$KEY_PATH'.
 release.sh:   Generate it once with:
-                minisign -G -p ~/.config/minisign/coconut.key
+                minisign -G -s ~/.config/minisign/coconut.key -p ~/.config/minisign/coconut.key.pub -W
               (or re-run with --generate-key to let this script do it),
               or point MINISIGN_KEY at your key:
                 MINISIGN_KEY=/path/to/key scripts/release.sh $TAG
@@ -296,12 +299,14 @@ rm -f "$ZIP_PATH" "$ZIP_PATH.minisig"
 ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH" || die "failed to create $ZIP_PATH"
 echo "artifact: $ZIP_PATH"
 
-# Sign with the private key path passed explicitly (-p): minisign has no
-# standard env convention for it, so this script enforces $MINISIGN_KEY /
-# ~/.config/minisign/coconut.key. NOTE: minisign's exact flags vary by
-# version — verify the invocation below against your minisign --version at
-# release time (issue #101 caveat).
-minisign -Sm "$ZIP_PATH" -p "$KEY_PATH" || die "minisign signing failed for $ZIP_PATH"
+# Sign with the secret key passed explicitly (-s): minisign has no standard
+# env convention for the key path, so this script enforces $MINISIGN_KEY /
+# ~/.config/minisign/coconut.key. -x pins the signature filename to
+# <zip>.minisig (one of the two names the updater's sigNameRe accepts;
+# chosen explicitly and used uniformly in the cleanup, guard, gh upload, and
+# summary below). The invocation is pinned for the Homebrew minisign 2.0.1
+# CLI (#156).
+minisign -S -m "$ZIP_PATH" -s "$KEY_PATH" -x "$ZIP_PATH.minisig" -W || die "minisign signing failed for $ZIP_PATH"
 [ -f "$ZIP_PATH.minisig" ] || die "expected signature file not produced: $ZIP_PATH.minisig"
 echo "signature: $ZIP_PATH.minisig"
 

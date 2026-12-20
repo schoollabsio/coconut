@@ -66,7 +66,15 @@ version, derived from the tag.
 ## 3. Minisign embedding approach (Phase B → C)
 
 - The minisign **keypair is generated once, at release time** (#101); the
-  private key lives outside the repo and is used only to sign release archives.
+  private key lives outside the repo and is used only to sign release
+  archives. The signing invocation is pinned for the Homebrew minisign 2.0.1
+  CLI (#156): bootstrap with `minisign -G -s <secret> -p <public> -W`
+  (secret `coconut.key` 0600, public `coconut.key.pub` 0644, under
+  ~/.config/minisign/ or $MINISIGN_KEY), sign with
+  `minisign -S -m <zip> -s <secret> -x <zip>.minisig -W`. The updater
+  accepts either `<zip>.minisig` or `<zip>.minisig2` (`selectAssets` /
+  `sigNameRe`); the release script pins `<zip>.minisig` and uses that name
+  uniformly.
 - The **public key is pasted into `internal/update/` as an embedded Go
   constant** (compiled into the binary — no runtime key fetch, no key file to
   lose).
