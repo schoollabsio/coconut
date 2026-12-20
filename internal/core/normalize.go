@@ -591,9 +591,25 @@ func (e *Engine) promoteShowContent(info toolStartInfo) {
 			e.notify("error", "show_content: "+info.File+" is too large to display")
 			return
 		}
-		name := dedupeContentName(contentDirFor(e.state.workspacePath, e.state.agentSlug), contentEntryName(info.File, format), data)
-		e.persistContentLocked(name, string(data))
-		e.rescanContentLibraryLocked()
+		name := contentEntryName(info.File, format)
+		// Containment guard (#148): the dedupe scan and the snapshot write
+		// both go through the guarded content-dir handle, so a symlinked
+		// library component can neither redirect the write outside the
+		// workspace nor make the dedupe scan read outside the library.
+		// Fail closed: an escape is an error (user notified, nothing
+		// written outside the workspace); the in-memory doc still renders.
+		root, err := contentRootFor(e.state.workspacePath, e.state.agentSlug)
+		if err != nil {
+			e.notify("error", "content library: "+err.Error())
+		} else {
+			name = dedupeContentName(root, name, data)
+			if err := writeContentEntry(root, name, string(data)); err != nil {
+				e.notify("error", "content library: "+err.Error())
+			} else {
+				e.rescanContentLibraryLocked()
+			}
+			_ = root.Close()
+		}
 		e.state.content = &protocol.ContentDoc{Path: name, Content: string(data), Format: contentFormatForName(name), SourcePath: info.File, UpdatedAt: nowMs()}
 		e.emitEvent(protocol.EvContentUpdated, e.state.content, "")
 		return
