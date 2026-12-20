@@ -606,7 +606,9 @@ describe('UIStore auto-approve', () => {
     id,
     kind: 'propose_edit' as const,
     title: 'coconut://propose_edit',
-    path: 'a.ts',
+    // The canonical absolute target the backend puts on the wire, inside the
+    // snapshot's workspace — an OUT-of-workspace target is never auto-armed (#151).
+    path: '/ws/a.ts',
     what: 'Fix typo',
     why: 'spelling',
   })

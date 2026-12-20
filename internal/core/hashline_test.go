@@ -302,8 +302,14 @@ func TestHashlineApprovalCarriesResolvedDiff(t *testing.T) {
 		t.Fatalf("expected one approval, got %d", len(engine.state.approvals))
 	}
 	appr := engine.state.approvals[0]
-	if appr.Kind != protocol.ApprovalKindProposeEdit || appr.Path != "main.go" {
-		t.Fatalf("unexpected approval: %+v", appr)
+	// The approval carries the CANONICAL absolute target (#151), not the raw
+	// relative path the extension proposed.
+	wantPath := filepath.Join(workspace, "main.go")
+	if resolved, err := filepath.EvalSymlinks(wantPath); err == nil {
+		wantPath = resolved
+	}
+	if appr.Kind != protocol.ApprovalKindProposeEdit || appr.Path != wantPath {
+		t.Fatalf("unexpected approval: %+v (want Path %q)", appr, wantPath)
 	}
 	if !strings.Contains(appr.Diff, "-"+oldLine) || !strings.Contains(appr.Diff, "+\tprintln(\"new\")") {
 		t.Fatalf("diff does not show the anchored line replaced:\n%s", appr.Diff)

@@ -10,6 +10,7 @@
 import { armPlan, cancel as spentClock, dueIds, fired as firedClock, markUntimed, type Deadline } from './auto-approve'
 import type { ApprovalDecision } from './approval-actions'
 import type { Notification, UIState } from './store-state'
+import { mayAutoApprove } from './workspace-containment'
 
 /** The slice of the store the clock owner may touch. */
 export interface ClockCtx {
@@ -28,10 +29,23 @@ export type ClockTimers = Map<string, { handle: ReturnType<typeof setTimeout>; e
 /** Re-derive the clocks from the current pending set: a newly pending approval
  *  gets a clock, an existing one keeps whatever it had (running, cancelled or
  *  untimed), a resolved one is dropped. With the mode off there are no clocks.
- */
+ *
+ *  Out-of-workspace propose_edit targets are NEVER armed (#151): the clock is
+ *  reserved for in-workspace reading time, and an out-of-workspace write is a
+ *  decision only a human makes with the full canonical path in front of them.
+ *  An already-armed out-of-workspace approval is disarmed the moment it is
+ *  classified. */
 export function syncClocks(ctx: ClockCtx, timers: ClockTimers): void {
   const { on, deadlines } = ctx.state.autoApprove
-  const next = on ? armPlan(ctx.state.pendingApprovals, deadlines, Date.now()) : {}
+  const pending = ctx.state.pendingApprovals
+  const workspace = ctx.state.workspace?.path
+  const armable = pending.filter((approval) => mayAutoApprove(approval, workspace))
+  const next = on ? armPlan(armable, deadlines, Date.now()) : {}
+  for (const approval of pending) {
+    if (mayAutoApprove(approval, workspace)) continue
+    const current = next[approval.id] ?? deadlines[approval.id]
+    if (current?.mode === 'running') next[approval.id] = spentClock()
+  }
   ctx.set({ autoApprove: { on, deadlines: next } })
   schedule(ctx, timers, next)
 }
@@ -73,6 +87,13 @@ export function spendClock(ctx: ClockCtx, timers: ClockTimers, approvalId: strin
  *  resolved (a click, another window, the backend), and the switch may have been
  *  flipped off in the meantime. */
 export function fireClock(ctx: ClockCtx, timers: ClockTimers, approvalId: string): void {
+  // Defence in depth (#151): an out-of-workspace approval never fires, even
+  // if a stale running deadline somehow survived classification.
+  const approval = ctx.state.pendingApprovals.find((a) => a.id === approvalId)
+  if (approval && !mayAutoApprove(approval, ctx.state.workspace?.path)) {
+    settle(ctx, timers, approvalId, spentClock())
+    return
+  }
   // Marked `fired`, NOT `cancelled`: the card must not tell the user they took
   // this countdown back when it simply ran out.
   settle(ctx, timers, approvalId, firedClock())

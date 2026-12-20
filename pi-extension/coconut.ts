@@ -57,6 +57,8 @@ import {
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
+// Canonicalize + workspace containment for propose_edit targets (#151).
+import { canonicalizePath, isContainedIn } from "./workspace-path.ts";
 import { Type, type Static } from "typebox";
 import { exec, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -443,8 +445,20 @@ export default function (pi: ExtensionAPI) {
 		},
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const path = cleanPath(params.path);
-			const absPath = toAbsolute(ctx.cwd, path);
 			const { what, why, steps, edits } = params;
+
+			// Canonicalize BEFORE any read, diff, or write (#151): resolve against
+			// the workspace, resolve symlinks through the nearest existing ancestor,
+			// so the lock, the approval payload, and the write all address the same
+			// real target — an absolute or `..`-escaping path can no longer write
+			// somewhere other than what the approval card shows.
+			const workspace = await canonicalizePath(ctx.cwd, ".");
+			const absPath = await canonicalizePath(ctx.cwd, path);
+			// Containment is verified here and classified downstream: the FULL
+			// canonical path travels as payload.path below, the approval card shows
+			// it, the frontend's classification keeps the auto-approve clock off an
+			// out-of-workspace target, and a dismissal writes nothing.
+			const outsideWorkspace = !isContainedIn(workspace, absPath);
 
 			// Queue the entire read → confirm → apply → write window on the target
 			// path so parallel tool calls cannot interleave mutations of one file.
@@ -489,10 +503,12 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				// Approval gate — wire contract with the Go backend. No timeout:
-				// the request stays open until the user decides.
+				// the request stays open until the user decides. The path on the
+				// wire is the CANONICAL absolute target (#151), so the backend's
+				// diff/title and the approval card speak about the real file.
 				const approved = await ctx.ui.confirm(
 					"coconut://propose_edit",
-					JSON.stringify({ toolCallId, path, what, why, steps, edits }),
+					JSON.stringify({ toolCallId, path: absPath, what, why, steps, edits }),
 				);
 
 				if (!approved) {
@@ -503,7 +519,7 @@ export default function (pi: ExtensionAPI) {
 								text: "The user dismissed this edit proposal without approving it. Do NOT retry the same edit; the user will follow up in chat with what to change.",
 							},
 						],
-						details: { path, applied: false },
+						details: { path, applied: false, ...(outsideWorkspace ? { outsideWorkspace: true } : {}) },
 					};
 				}
 
@@ -518,11 +534,11 @@ export default function (pi: ExtensionAPI) {
 				await mkdir(dirname(absPath), { recursive: true });
 				await writeFile(absPath, next, "utf8");
 
-				let text = `Applied ${edits.length} edit(s) to ${path}`;
+				let text = `Applied ${edits.length} edit(s) to ${outsideWorkspace ? absPath : path}`;
 				if (notes.length > 0) text += `\nNote: ${notes.join("; ")}.`;
 				return {
 					content: [{ type: "text", text }],
-					details: { path, applied: true, ...(notes.length > 0 ? { notes } : {}) },
+					details: { path, applied: true, ...(outsideWorkspace ? { outsideWorkspace: true } : {}), ...(notes.length > 0 ? { notes } : {}) },
 				};
 			});
 		},

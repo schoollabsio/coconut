@@ -12,15 +12,21 @@ import type { ApprovalRequest } from './protocol'
 
 const FLOOR = AUTO_APPROVE_DEFAULTS.floorMs
 
-/** Terse prose, so every budget below is the floor — timing, not arithmetic. */
+/** The workspace the fixtures hang off; approvals target paths inside it so
+ *  the auto-approve clock may arm them (#151 only blocks OUT-of-workspace
+ *  propose_edit targets). */
+const WORKSPACE = '/projects/demo'
+
+/** Terse prose, so every budget below is the floor — timing, not arithmetic.
+ *  The path is the canonical absolute form the backend puts on the wire. */
 function approval(id: string): ApprovalRequest {
-  return { id, kind: 'propose_edit', title: `coconut://propose_edit`, path: 'a.ts', what: 'Fix typo', why: 'spelling' }
+  return { id, kind: 'propose_edit', title: `coconut://propose_edit`, path: `${WORKSPACE}/a.ts`, what: 'Fix typo', why: 'spelling' }
 }
 
 function makeCtx(on: boolean, approvals: ApprovalRequest[], respondApproval: ClockCtx['respondApproval'] = vi.fn().mockResolvedValue(true)) {
   const notes: string[] = []
   const ctx: ClockCtx = {
-    state: { ...initialState, pendingApprovals: approvals, autoApprove: { on, deadlines: {} } },
+    state: { ...initialState, workspace: { path: WORKSPACE, name: 'demo' }, pendingApprovals: approvals, autoApprove: { on, deadlines: {} } },
     set: (patch) => {
       ctx.state = { ...ctx.state, ...patch }
     },
@@ -292,5 +298,75 @@ describe('sweepDueClocks', () => {
 
     sweepDueClocks(ctx, timers)
     expect(sent).toHaveBeenCalledOnce()
+  })
+})
+
+describe('out-of-workspace targets are never auto-approved (#151)', () => {
+  it('does not arm a propose_edit whose target is outside the workspace', () => {
+    const timers: ClockTimers = new Map()
+    const outside: ApprovalRequest = { ...approval('ap-1'), path: '/etc/passwd' }
+    const { ctx, sent } = makeCtx(true, [outside])
+    syncClocks(ctx, timers)
+
+    expect(ctx.state.autoApprove.deadlines['ap-1']).toBeUndefined()
+    expect(timers.size).toBe(0)
+    vi.advanceTimersByTime(FLOOR * 100)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when the workspace is unknown', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [approval('ap-1')])
+    ctx.state = { ...ctx.state, workspace: null }
+    syncClocks(ctx, timers)
+
+    expect(ctx.state.autoApprove.deadlines['ap-1']).toBeUndefined()
+    expect(timers.size).toBe(0)
+    vi.advanceTimersByTime(FLOOR * 100)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('still arms bash approvals (no target path to classify)', () => {
+    const timers: ClockTimers = new Map()
+    const bash: ApprovalRequest = { id: 'ap-1', kind: 'bash', title: 'Run command?', command: 'rm -rf build', what: 'Clean', why: 'stale artifacts' }
+    const { ctx, sent } = makeCtx(true, [bash])
+    syncClocks(ctx, timers)
+
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('running')
+    vi.advanceTimersByTime(FLOOR)
+    expect(sent).toHaveBeenCalledWith('ap-1', 'allow')
+  })
+
+  it('disarms an already-armed approval once it is classified out-of-workspace', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [approval('ap-1')])
+    syncClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('running')
+    expect(timers.size).toBe(1)
+
+    // The workspace moves (or the approval is reclassified): the running clock
+    // must not survive the classification.
+    ctx.state = { ...ctx.state, workspace: { path: '/somewhere/else', name: 'else' } }
+    syncClocks(ctx, timers)
+
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('cancelled')
+    expect(timers.size).toBe(0)
+    vi.advanceTimersByTime(FLOOR * 100)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('a stale running deadline on an out-of-workspace approval never fires', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [{ ...approval('ap-1'), path: '/etc/passwd' }])
+    // Force a stale running deadline in (as if it had been armed before the
+    // classification existed) — fireClock must refuse it anyway.
+    ctx.state = { ...ctx.state, autoApprove: { on: true, deadlines: { 'ap-1': { mode: 'running', expiresAt: Date.now() - 1, totalMs: FLOOR } } } }
+
+    fireClock(ctx, timers, 'ap-1')
+    expect(sent).not.toHaveBeenCalled()
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('cancelled')
+
+    sweepDueClocks(ctx, timers)
+    expect(sent).not.toHaveBeenCalled()
   })
 })

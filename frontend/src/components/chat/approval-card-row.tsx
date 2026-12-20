@@ -1,8 +1,10 @@
 import { memo, useState, type ReactNode } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faArrowRight, faChevronRight, faCircleInfo } from '@fortawesome/free-solid-svg-icons'
-import { store } from '../../store'
+import { store, useUIState } from '../../store'
 import { ApprovalClock, useApprovalClock } from '../approval-clock'
+import { collapseHomeDir } from '../../path-display'
+import { isContainedInWorkspace } from '../../workspace-containment'
 
 type ApprovalCardRowProps = {
   railKey: string
@@ -146,6 +148,35 @@ function DiffInfoButton({ onViewDiff }: { onViewDiff: () => void }) {
   )
 }
 
+/** The full target path of a propose_edit approval (#151): the approval card
+ *  must never show only a basename — the decision is made on the REAL path,
+ *  home-collapsed for legibility (the same convention as the header's
+ *  workspace path). An out-of-workspace target is marked: that decision is a
+ *  human one, and the auto-approve clock is kept off it. */
+function TargetPath({ path }: { path: string }) {
+  const workspace = useUIState((s) => s.workspace)
+  const homeDir = workspace?.homeDir
+  const outside = !isContainedInWorkspace(path, workspace?.path)
+  return (
+    <div
+      className={`mt-0.5 ml-[18px] flex min-w-0 items-center gap-1.5 font-mono text-xs leading-body ${outside ? 'text-warn' : 'text-mute'}`}
+      data-testid="approval-target-path"
+    >
+      <span className="truncate" title={path} data-full-path={path}>
+        {collapseHomeDir(path, homeDir ?? '')}
+      </span>
+      {outside && <span className="shrink-0 uppercase tracking-wide">outside workspace</span>}
+    </div>
+  )
+}
+
+/** propose_edit approvals always carry their target path on the card (#151);
+ *  bash approvals have no target and render nothing here. */
+function EditTargetPath({ kind, path }: { kind: 'propose_edit' | 'bash'; path?: string }) {
+  if (kind !== 'propose_edit' || !path) return null
+  return <TargetPath path={path} />
+}
+
 /** The approval card: layout shell wrapping the interactive body. */
 function ApprovalCardInner({
   railKey, lane, approvalId, kind, what, why, command, steps, path, diff, focused,
@@ -164,6 +195,7 @@ function ApprovalCardInner({
     <ApprovalCardLayout railKey={railKey} lane={lane} focused={focused} onFocus={() => store.focusApproval(approvalId)}>
       {showDiff && <DiffInfoButton onViewDiff={viewDiff} />}
       <div className={`flex min-w-0 flex-1 flex-col ${showDiff ? 'pr-6' : ''}`}>
+        <EditTargetPath kind={kind} path={path} />
         <ApprovalSummary what={what} why={why} />
         {showSteps && <ApprovalSteps steps={steps ?? []} />}
         {showCommand && <CommandDisclosure command={command} />}

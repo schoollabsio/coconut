@@ -464,23 +464,26 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		return
 	}
 
-	// Compute the display diff by applying edits in memory.
+	// Compute the display diff by applying edits in memory. The target is
+	// canonicalized first (#151): the diff, the title, and ApprovalRequest.Path
+	// all speak about the REAL target, never a misleading basename-only view.
+	canonical := e.canonicalizePath(payload.Path)
 	oldContent := e.readWorkspaceFile(payload.Path)
 	newContent, err := applyEdits(oldContent, payload.Edits)
 	diff := ""
 	if err != nil {
 		diff = "(could not render diff: " + err.Error() + ")"
 	} else {
-		diff = buildUnifiedDiff(payload.Path, oldContent, newContent)
+		diff = buildUnifiedDiff(canonical, oldContent, newContent)
 	}
 
 	e.state.toolCounter++
 	approval := protocol.ApprovalRequest{
 		ID:         "ap-" + itoa(e.state.toolCounter),
 		Kind:       protocol.ApprovalKindProposeEdit,
-		Title:      "Edit " + filepath.Base(payload.Path),
+		Title:      "Edit " + canonical,
 		ToolCallID: payload.ToolCallID,
-		Path:       payload.Path,
+		Path:       canonical,
 		What:       payload.What,
 		Why:        payload.Why,
 		Steps:      payload.Steps,
@@ -537,14 +540,56 @@ func (e *Engine) registerApprovalLocked(approval protocol.ApprovalRequest, piReq
 	e.emitEvent(protocol.EvApprovalRequested, approval, "")
 }
 
-// readWorkspaceFile resolves a path against the workspace and reads it.
-// Missing files yield "" (creation case).
-func (e *Engine) readWorkspaceFile(p string) string {
-	full := p
+// canonicalizePath resolves p against the workspace and canonicalizes it
+// (#151): symlinks are resolved by EvalSymlinks-ing the nearest EXISTING
+// ancestor and appending the un-existing tail, so a missing target still
+// canonicalizes to its would-be real location. Mirrors the extension-side
+// canonicalizePath in pi-extension/workspace-path.ts — both sides must agree
+// on what "the target" is, or the approval card and the write diverge.
+func (e *Engine) canonicalizePath(p string) string {
+	full := filepath.Clean(p)
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(e.state.workspacePath, p)
 	}
-	b, err := os.ReadFile(full)
+
+	// Walk up to the nearest existing ancestor, collecting the missing tail.
+	probe := full
+	var tail []string
+	for {
+		if _, err := os.Lstat(probe); err == nil {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break // filesystem root: nothing more to resolve
+		}
+		tail = append([]string{filepath.Base(probe)}, tail...)
+		probe = parent
+	}
+	if resolved, err := filepath.EvalSymlinks(probe); err == nil {
+		full = filepath.Join(append([]string{resolved}, tail...)...)
+	}
+	return full
+}
+
+// withinWorkspace reports whether the canonical target `target` IS the
+// canonical workspace root or sits strictly inside it (#151 containment).
+// Segment-boundary safe: "/work" contains "/work/a" but not "/workshop/a".
+func withinWorkspace(container, target string) bool {
+	rel, err := filepath.Rel(container, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// readWorkspaceFile resolves a path against the workspace — canonically (#151)
+// — and reads it. Missing files yield "" (creation case).
+func (e *Engine) readWorkspaceFile(p string) string {
+	b, err := os.ReadFile(e.canonicalizePath(p))
 	if err != nil {
 		return ""
 	}
