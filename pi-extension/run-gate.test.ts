@@ -45,8 +45,11 @@ const anyType: any = new Proxy(function () {}, {
 mock.module("typebox", () => ({ Type: anyType }));
 
 // COCONUT_BASH_WHITELIST is read when the extension registers; set it before
-// importing coconut.ts so the run tool sees the extra prefix "printf".
-process.env.COCONUT_BASH_WHITELIST = "printf";
+// importing coconut.ts so the run tool sees the extra prefixes "printf",
+// "git", and "command" (the latter two deliberately reproduce the #167 review
+// round-2 scenario in which narrow extras that name a default command / a
+// wrapper must not re-open the silent-run hole).
+process.env.COCONUT_BASH_WHITELIST = "printf,git,command";
 
 type ConfirmCall = { title: string; message: string };
 
@@ -300,5 +303,41 @@ describe("run tool approval gate (execute level, #149)", () => {
 			expect(calls).toHaveLength(0);
 			expect(result.details.exitCode).toBe(0);
 		}
+	});
+
+	// PR #167 review round 2, findings 1-2: git global options before the
+	// subcommand and exec wrappers used to slip past the curation whenever
+	// extras matched. The run tool is registered here with COCONUT_BASH_WHITELIST
+	// = "printf,git,command" — extras that name a default command and a wrapper —
+	// so these payloads reproduce the exact bypass scenario end-to-end. They are
+	// NEVER executed: confirm answers "dismissed", and the marker/output files a
+	// buggy gate would have produced are asserted absent.
+	test("git global options and exec wrappers hit the dialog even with extras present", async () => {
+		const marker = join(cwd, "wrapped-exec.marker");
+		const outFile = join(cwd, "global-diff-output.txt");
+		const payloads = [
+			`git -C ${cwd} diff --output=${outFile}`,
+			`git --no-pager diff --output=${outFile}`,
+			`git -c core.pager=cat diff --output=${outFile}`,
+			`command touch ${marker}`,
+			`command find . -delete`,
+			`sh -c 'touch ${marker}'`,
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167r2-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // wrapped inner commands never ran
+		expect(existsSync(outFile)).toBe(false); // git diff --output never wrote
 	});
 });

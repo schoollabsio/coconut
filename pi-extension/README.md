@@ -120,18 +120,29 @@ in a second one.
     `--create-reflog`). Curation runs on the **de-quoted/de-escaped** argv —
     quotes and backslashes the shell would strip are removed from every token
     first, so `find . "-exec" touch x \;` and `find . \-delete` gate exactly
-    like their unquoted forms (`git show`/`git log` additionally accept
-    HEAD-relative refs (`HEAD`, `HEAD~1`, ...); `git status HEAD` /
-    `git diff HEAD~1` still gate (conservative false positives). Legitimate
-    forms stay silent: `find . -name '*.ts'`, `git diff --stat`,
-    `git log --oneline`, `git show HEAD`, `git status`, `ls -la`.
+    like their unquoted forms. Git **global options** (`-C <dir>`,
+    `-c <k=v>`, `--git-dir=<dir>`, `--work-tree=<dir>`, `--no-pager`, …) are
+    skipped before the subcommand is resolved, so `git -C /tmp diff
+    --output=<file>` gates exactly like `git diff --output=<file>`; an
+    unrecognized leading git option gates instead of falling through to
+    extras. `git show`/`git log` additionally accept HEAD-relative refs
+    (`HEAD`, `HEAD~1`, …); `git status HEAD` / `git diff HEAD~1` still gate
+    (conservative false positives). Legitimate forms stay silent:
+    `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
+    `git show HEAD`, `git status`, `ls -la`.
 - **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
   `COCONUT_BASH_WHITELIST="go test,make,npm run"`). An entry matches only when
   the argv starts with those exact tokens; the metacharacter gate above still
   applies, and the option-aware curation is checked *before* extras and the
   `*` fast path — so extra prefixes (even `find`, `git`, or `*` itself) cannot
   re-open the silent-run hole for write/exec-capable invocations of
-  default-allowlisted commands. The entry `*` allows everything *not
+  default-allowlisted commands, whether plain (`find . -exec …`),
+  quoted/escaped (`find . "-exec" …`), or preceded by git global options
+  (`git -C /tmp diff --output=<file>`). **Exec wrappers are never
+  whitelisted at all** — not even under `*`: `sh`/`bash`/`zsh`/`dash`/`ksh`/
+  `fish` (including `-c` strings), `exec`, `command`, `env`, `nohup`, and
+  `xargs` always take the approval dialog, because the gate cannot see the
+  inner command they run. The entry `*` allows everything *not
   dangerous* for other commands — again subject to the metacharacter gate.
 - **Always gated** (never whitelisted): segments starting with `rm`, `rmdir`,
   `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`.

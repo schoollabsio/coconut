@@ -27,7 +27,12 @@
  *
  * This is an approval heuristic, not a sandbox: `COCONUT_BASH_WHITELIST`
  * extras (especially `*`) are an explicit operator opt-in for OTHER commands,
- * and `$VAR` indirection is not resolved here. But within the default
+ * and `$VAR` indirection is not resolved here. Exec wrappers (`sh`/`bash`/…
+ * with `-c`, `command`, `env`, `nohup`, `xargs`, `exec`) never match extras
+ * or `*` at all, and git global options (`-C`, `-c`, `--git-dir=`, …) are
+ * skipped before the curated subcommand spec is resolved (#167 review round
+ * 2), so neither can route a write/exec-capable invocation of a
+ * default-allowlisted command past the curated checks. But within the default
  * allowlist the silent-run path fails closed: every write/exec-capable
  * option of a default-allowlisted command reaches the user via the
  * `coconut://run` dialog, regardless of extras.
@@ -293,6 +298,31 @@ const GIT_SUBCOMMAND_SPECS: Record<string, GitSubcommandSpec> = {
 	),
 };
 
+// Git global options that may appear BEFORE the subcommand (PR #167 review
+// round 2, finding 1). They do not change WHICH subcommand runs, so the
+// curated spec must still apply after them: `git -C /tmp diff --output=<f>`
+// has to hit the same curated `diff` spec as `git diff --output=<f>`, or the
+// spec lookup misses and extras/`*` re-open the silent write/exec hole.
+// A leading option outside these sets fails closed (gates) rather than risk
+// a spec miss.
+const GIT_GLOBAL_VALUE_OPTS = new Set([
+	"-C",
+	"-c",
+	"--git-dir",
+	"--work-tree",
+	"--namespace",
+	"--super-prefix",
+	"--config-env",
+]);
+const GIT_GLOBAL_FLAG_OPTS = new Set([
+	"--no-pager",
+	"-P",
+	"--paginate",
+	"--no-optional-locks",
+	"--literal-pathspecs",
+	"--no-literal-pathspecs",
+]);
+
 // HEAD-relative refs allowed as operands of `git log`/`git show`
 // (#150): HEAD, @, and their ~N/^N relatives.
 function isHeadRef(tok: string): boolean {
@@ -328,6 +358,31 @@ function isGitSubcommandAllowed(spec: GitSubcommandSpec, tokens: string[]): bool
 // Leading command words that are never whitelisted, even via
 // COCONUT_BASH_WHITELIST.
 const DANGEROUS_LEADING = /^(rm|rmdir|unlink|sudo|mv|chmod|chown|dd|mkfs)(\s|$)/;
+
+// Exec wrappers (PR #167 review round 2, finding 2): the curation only
+// classifies when the segment's first token is literally `find`/`git`, and
+// the shell runs whatever follows a wrapper regardless — `command find .
+// -delete`, `env find . -delete`, `nohup find . -delete`, and `sh -c '...'`
+// all execute their inner command even though the outer word looks inert.
+// The gate cannot reliably parse the inner argv (an `sh -c '...'` string is
+// opaque; `env` mixes assignments, options, and the command), so wrappers
+// are NEVER whitelisted — not via extras, not even under `*`; they always
+// take the approval-dialog path. This also closes the pre-existing `*`-mode
+// residual in which `sh -c 'rm -rf /'` passed because DANGEROUS_LEADING only
+// inspected the leading word.
+const EXEC_WRAPPERS = new Set([
+	"sh",
+	"bash",
+	"zsh",
+	"dash",
+	"ksh",
+	"fish",
+	"exec",
+	"command",
+	"env",
+	"nohup",
+	"xargs",
+]);
 
 // NOTE: tokenizeSegment (defined below) de-quotes/de-escapes every token
 // with stripShellQuoting before the allowlist sees it (review finding on PR
@@ -420,9 +475,30 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 	// --output, git branch -D, ...) gates regardless of COCONUT_BASH_WHITELIST.
 	if (cmd === "find") return isFindAllowed(rest);
 	if (cmd === "git") {
-		const sub = rest[0] ?? "";
+		// Skip git global options before the subcommand (#167 review round 2,
+		// finding 1) so the curated spec is resolved on the REAL subcommand:
+		// `git -C /tmp diff --output=...`, `git --no-pager diff --output=...`,
+		// and `git -c ... diff --output=...` gate exactly like `git diff
+		// --output=...`, regardless of extras. An unknown leading option (or a
+		// value option missing its value) fails closed instead of falling
+		// through to extras/`*`.
+		let i = 0;
+		while (i < rest.length && rest[i].startsWith("-")) {
+			const tok = rest[i];
+			const eq = tok.indexOf("=");
+			const name = eq === -1 ? tok : tok.slice(0, eq);
+			if (GIT_GLOBAL_VALUE_OPTS.has(name)) {
+				if (eq === -1 && i + 1 >= rest.length) return false; // missing value
+				i += eq === -1 ? 2 : 1; // `--flag=value` is one token; `-C dir` is two
+			} else if (GIT_GLOBAL_FLAG_OPTS.has(name)) {
+				i += 1;
+			} else {
+				return false; // unknown leading option: fail closed
+			}
+		}
+		const sub = rest[i] ?? "";
 		const spec = GIT_SUBCOMMAND_SPECS[sub];
-		if (spec) return isGitSubcommandAllowed(spec, rest.slice(1));
+		if (spec) return isGitSubcommandAllowed(spec, rest.slice(i + 1));
 	}
 	// Everything else: the `*` fast path, then exact argv-prefix extras.
 	if (allowEverything) return true;
@@ -496,6 +572,10 @@ function isDangerousSegment(seg: string): boolean {
 	// whitelist them.
 	const firstWord = seg.split(/\s+/)[0] ?? "";
 	if (DANGEROUS_LEADING.test(stripShellQuoting(firstWord))) return true;
+	// Exec wrappers are never whitelisted, extras or `*` included (see
+	// EXEC_WRAPPERS). Checked on the de-quoted first word so `"sh" -c ...`,
+	// `comm\and ...`, and `$"env" ...` reach the gate too.
+	if (EXEC_WRAPPERS.has(stripShellQuoting(firstWord))) return true;
 	// Defense in depth: the metacharacter gate already rejects every `>`,
 	// quoted or not; this quote-aware check is kept so the segment-level rule
 	// stays correct if the gate is ever loosened.

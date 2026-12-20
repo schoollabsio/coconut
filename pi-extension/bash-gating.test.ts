@@ -479,3 +479,67 @@ describe("#150 — COCONUT_BASH_WHITELIST extras cannot re-open the hole", () =>
 		}
 	});
 });
+describe("#167 review round 2 — global options and exec wrappers cannot re-open the hole", () => {
+	// Finding 1: git global options before the subcommand used to make the
+	// curated-spec lookup miss, so `git -C /tmp diff --output=...` fell
+	// through to extras/`*` and ran silently. Finding 2: curation only fires
+	// when the first token is literally `find`/`git`, so wrappers
+	// (`command`/`env`/`nohup` prefixes, `sh -c '...'`) executed their inner
+	// command under extras/`*`.
+	const PAYLOADS = [
+		"git -C /tmp diff --output=/tmp/x",
+		"git --git-dir=/tmp/g diff --output=/tmp/x",
+		"git --work-tree=/tmp/w diff --output=/tmp/x",
+		"git --no-pager diff --output=/tmp/x",
+		"git -c core.pager=cat diff --output=/tmp/x",
+		"git -C /tmp branch -D victim",
+		"git -C /tmp diff --ext-diff",
+		'"git" -C /tmp diff --output=/tmp/x', // quoted command name + global option
+		"command find . -delete",
+		"env find . -delete",
+		"nohup find . -delete",
+		"command git branch -D victim",
+		"comm\\and find . -delete", // escaped wrapper name
+		"sh -c 'find . -delete'",
+		"bash -c 'git diff --output=/tmp/x'",
+		"xargs rm -rf /", // wrapper whose inner command is itself dangerous
+	];
+	// Narrow extras naming the wrapper or default command itself must not
+	// re-whitelist these; neither may `*`.
+	for (const extra of [[], ["git"], ["find"], ["command"], ["env"], ["sh -c"], ["*"]]) {
+		for (const payload of PAYLOADS) {
+			test(`gated with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("unrecognized leading git options fail closed even with extras", () => {
+		// `git --version` / `git --bogus` are harmless, but an unrecognized
+		// leading option could hide a curated subcommand, so it gates rather
+		// than falling through to extras (conservative false positive).
+		for (const extra of [["git"], ["*"]]) {
+			expect(isWhitelistedCommand("git --version", extra)).toBe(false);
+			expect(isWhitelistedCommand("git --bogus status", extra)).toBe(false);
+			expect(isWhitelistedCommand("git -C", extra)).toBe(false); // value option missing its value
+		}
+	});
+
+	test("legitimate global-option invocations stay whitelisted", () => {
+		// Global options do not change which subcommand runs, so resolved
+		// curated invocations stay silent — with and without extras.
+		const commands = [
+			"git -C /tmp status",
+			"git --no-pager log --oneline",
+			"git -c core.pager=cat diff --stat",
+			"git --git-dir=/tmp/g/.git status",
+			"git status",
+			"git diff --stat",
+		];
+		for (const extra of [[], ["git", "*"]]) {
+			for (const command of commands) {
+				expect(isWhitelistedCommand(command, extra)).toBe(true);
+			}
+		}
+	});
+});
