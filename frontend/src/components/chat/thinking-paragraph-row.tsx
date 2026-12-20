@@ -25,7 +25,7 @@ export default memo(function ThinkingParagraphRow({ railKey, paragraph, isLive }
       {isLive ? (
         <FadingTail text={paragraph} className="ml-1.5 min-w-0 flex-1 italic text-dim" />
       ) : (
-        <span className="ml-1.5 min-w-0 flex-1 whitespace-pre-wrap italic text-dim">{paragraph}</span>
+        <span className="ml-1.5 min-w-0 flex-1 whitespace-pre-wrap break-anywhere italic text-dim">{paragraph}</span>
       )}
     </div>
   )
