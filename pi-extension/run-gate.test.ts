@@ -249,4 +249,56 @@ describe("run tool approval gate (execute level, #149)", () => {
 			expect(result.details.exitCode).toBe(0);
 		}
 	});
+
+	// PR #167 review regression: quoted / backslash-escaped write/exec options
+	// used to bypass the find curation — tokenizeSegment left the quote on the
+	// token, the classifier saw a non-`-` operand, and the shell de-quoted the
+	// option at execution time. These payloads hit the dialog; on dismissal
+	// nothing runs, asserted via the marker/victim files a buggy gate would
+	// have touched. They are NEVER executed.
+	test("quoted/escaped write/exec options of `find` hit the dialog and do NOT run on dismissal", async () => {
+		const marker = join(cwd, "quoted-find-exec.marker");
+		const victim = join(cwd, "quoted-find-victim.txt");
+		const payloads = [
+			`find . "-exec" touch ${marker} \\;`,
+			`find . \\ -exec touch ${marker} \\;`,
+			`find . '-delete'`,
+			`find . \\ -delete`,
+			'find . "-exec" "rm" "-rf" / \\;',
+			'git branch "-D" victim',
+			'git diff "--output=/tmp/quoted-diff-output.txt"',
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // quoted find -exec never ran
+	});
+
+	test("legitimate quoted find invocations still run silently end-to-end", async () => {
+		// De-quoting must not break innocent quoting: these are benign over the
+		// scratch temp dir and must never reach the approver.
+		for (const [i, command] of [`find . "-name" "*.md"`, "find . '-type' f"].entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167-ok-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+			);
+			expect(calls).toHaveLength(0);
+			expect(result.details.exitCode).toBe(0);
+		}
+	});
 });

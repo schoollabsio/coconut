@@ -117,11 +117,14 @@ in a second one.
     external tools), and every `git branch` mutating flag (`-d`/`--delete`,
     `-D`, `-m`/`--move`, `-M`, `-c`/`--copy`, `-C`, `-f`/`--force`, `--track`,
     `-u`/`--set-upstream-to`, `--unset-upstream`, `--edit-description`,
-    `--create-reflog`). `git show`/`git log` additionally accept HEAD-relative
-    refs (`HEAD`, `HEAD~1`, ...); `git status HEAD` / `git diff HEAD~1` still
-    gate (conservative false positives). Legitimate forms stay silent:
-    `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
-    `git show HEAD`, `git status`, `ls -la`.
+    `--create-reflog`). Curation runs on the **de-quoted/de-escaped** argv —
+    quotes and backslashes the shell would strip are removed from every token
+    first, so `find . "-exec" touch x \;` and `find . \-delete` gate exactly
+    like their unquoted forms (`git show`/`git log` additionally accept
+    HEAD-relative refs (`HEAD`, `HEAD~1`, ...); `git status HEAD` /
+    `git diff HEAD~1` still gate (conservative false positives). Legitimate
+    forms stay silent: `find . -name '*.ts'`, `git diff --stat`,
+    `git log --oneline`, `git show HEAD`, `git status`, `ls -la`.
 - **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
   `COCONUT_BASH_WHITELIST="go test,make,npm run"`). An entry matches only when
   the argv starts with those exact tokens; the metacharacter gate above still

@@ -329,6 +329,11 @@ function isGitSubcommandAllowed(spec: GitSubcommandSpec, tokens: string[]): bool
 // COCONUT_BASH_WHITELIST.
 const DANGEROUS_LEADING = /^(rm|rmdir|unlink|sudo|mv|chmod|chown|dd|mkfs)(\s|$)/;
 
+// NOTE: tokenizeSegment (defined below) de-quotes/de-escapes every token
+// with stripShellQuoting before the allowlist sees it (review finding on PR
+// #167), so quoted/escaped options (`find . "-exec" ...`, `find . \-delete`)
+// are classified as options, not as harmless path operands.
+
 /**
  * Conservative scan for shell constructs that can smuggle a second command
  * into an otherwise-whitelisted invocation: a bare `&` (background operator;
@@ -358,8 +363,22 @@ function splitSegments(command: string): string[] {
 	return command.split(/&&|\|\||;|\||\n/);
 }
 
+// Tokenize a segment into argv-like tokens. The splitter itself still does
+// NOT understand shell quoting (a quoted space over-splits the segment —
+// that only means more gating, never less), but every token is
+// de-quoted/de-escaped with `stripShellQuoting` before it reaches the
+// allowlist (review finding on PR #167): the shell strips quotes and
+// backslash escapes before executing, so the classifier must see the same
+// argv the shell will pass. Without this, a quoted or backslash-escaped
+// option (`find . "-exec" ...`, `find . '-delete'`, `find . \-delete`,
+// `'"find"'`-style command names) does not start with `-` after naive
+// splitting and is misread as a harmless path operand, bypassing the
+// curated option sets entirely.
 function tokenizeSegment(seg: string): string[] {
-	return seg.split(/\s+/).filter((tok) => tok.length > 0);
+	return seg
+		.split(/\s+/)
+		.map((tok) => stripShellQuoting(tok))
+		.filter((tok) => tok.length > 0);
 }
 
 /**

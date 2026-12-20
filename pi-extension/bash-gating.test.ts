@@ -262,6 +262,49 @@ describe("#150 option-aware gating — find", () => {
 		// A value slot cannot smuggle an option past the predicate.
 		expect(isWhitelistedCommand("find . -name -exec")).toBe(false);
 	});
+
+	test("quoted/escaped write/exec options are de-quoted before curation (PR #167 review regression)", () => {
+		// The shell strips quotes and backslash escapes before executing, so
+		// these payloads run -exec/-delete just like their raw forms. Before
+		// the fix, tokenizeSegment left the quote/backslash on the token, it
+		// did not start with `-`, and isFindAllowed misread it as a harmless
+		// path operand — whitelisting silent arbitrary command execution.
+		// Classification-only: nothing here is executed.
+		for (const payload of [
+			'find . "-exec" touch /tmp/marker \\;',
+			"find . '-delete'",
+			'find . "-delete"',
+			"find . \\--delete",
+			"find . \\ -delete",
+			"find . \\ -delete",
+			'find . \\ -exec touch /tmp/marker \\;',
+			'find . "-exec" "rm" "-rf" / \\;',
+			"find . '-execdir' touch {} \\;",
+			'find . "-ok" rm {} \\;',
+			'find . "-fls" out.txt',
+			'find . "-fprint" out.txt',
+			'find . -name "-delete"', // option smuggled through a value slot
+			'find . "-name" "-exec"', // quoted predicate: real, must consume its operand
+			'"find" . "-delete"', // quoted command name reaches the curated check
+			"\\\\find . '-delete'",
+		]) {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		}
+	});
+
+	test("de-quoting stays conservative: innocent quoted find invocations stay whitelisted", () => {
+		for (const command of [
+			'find . "-name" "*.ts"',
+			"find . '-type' f",
+			'find . "*.md" -print',
+			"find . -name $'*.ts'",
+			'find . "my dir" -maxdepth 2', // quoted space over-splits → more gating is fine, but this one is a single token after de-quoting per split token
+		]) {
+			// `my dir` over-splits into two operand tokens; both are harmless
+			// unflagged operands, so the invocation stays whitelisted.
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
 });
 
 describe("#150 option-aware gating — git diff", () => {
