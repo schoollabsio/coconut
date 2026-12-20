@@ -19,7 +19,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -339,5 +339,63 @@ describe("run tool approval gate (execute level, #149)", () => {
 		}
 		expect(existsSync(marker)).toBe(false); // wrapped inner commands never ran
 		expect(existsSync(outFile)).toBe(false); // git diff --output never wrote
+	});
+
+	// PR #167 review round 4: (1) `$IFS` field splitting / brace expansion let
+	// expansion-carrying tokens pose as inert find operands while the shell
+	// expanded them into `-delete`/`-exec` words, and (2) the naive segment
+	// splitter broke on an ESCAPED `\;` — a literal find argument — splitting
+	// `find . \; echo -exec …` into an inert `find . \` segment plus an inert
+	// `echo …` segment. Both classes of payload hit the dialog; confirm answers
+	// "dismissed" and the marker/victim files a buggy gate would have produced
+	// are asserted absent. They are NEVER executed.
+	test("expansion and escaped-separator find payloads hit the dialog and do NOT run on dismissal", async () => {
+		const marker = join(cwd, "round4-find-exec.marker");
+		const victim = join(cwd, "round4-find-victim.txt");
+		// A real file for a `find -delete` to destroy if the gate ever slipped.
+		writeFileSync(victim, "victim\n");
+		const payloads = [
+			"find . $IFS-delete",
+			"find . ${IFS}-exec touch " + marker + " \\;",
+			"find . ${IFS}-delete",
+			"find . {,-}delete",
+			"find . \\; echo -exec touch " + marker + " \\;",
+			"find . \\; echo -delete",
+			"find . ';' -delete",
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167r4-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // smuggled find -exec never ran
+		expect(existsSync(victim)).toBe(true); // smuggled find -delete never deleted
+		rmSync(victim, { force: true });
+	});
+
+	test("escaped separator inside an inert command still runs silently end-to-end", async () => {
+		// `echo a \; b` is ONE harmless echo for the shell; the escape-aware
+		// splitter must not break it into gated pieces.
+		const calls: ConfirmCall[] = [];
+		const result = await tools.run.execute(
+			"tc167r4-ok",
+			runParams("echo escaped \\; still-one-command"),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+		);
+		expect(calls).toHaveLength(0);
+		expect(result.details.approved).toBe(true);
+		expect(result.details.exitCode).toBe(0);
+		expect((result.content[0] as any).text).toContain("still-one-command");
 	});
 });

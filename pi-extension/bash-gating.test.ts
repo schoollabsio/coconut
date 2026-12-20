@@ -307,6 +307,100 @@ describe("#150 option-aware gating — find", () => {
 	});
 });
 
+// ---------------------------------------------------------------------------
+// PR #167 review round 4: shell constructs that reshape argv AFTER the
+// naive tokenizer runs must fail closed inside curated arguments (finding 1:
+// `$IFS` field splitting / brace expansion smuggle write/exec options past
+// the find curation) and must not masquerade as separators (finding 2:
+// an escaped `\;` is a LITERAL find argument, not a command boundary).
+// Classification-only: nothing here is executed.
+// ---------------------------------------------------------------------------
+
+describe("#167 review round 4 — expansion-carrying find tokens (finding 1)", () => {
+	const EXPANSION_PAYLOADS = [
+		// `$IFS` field splitting turns the operand into `-delete` at exec time.
+		"find . $IFS-delete",
+		"find . ${IFS}-delete",
+		// `${IFS}-exec ...` field-splits into `-exec ...` → arbitrary command.
+		"find . ${IFS}-exec touch /tmp/PR167_MARKER \\;",
+		"find . $IFS-exec",
+		// Brace expansion yields `delete` AND `-delete`.
+		"find . {,-}delete",
+		"find . {,-}exec",
+		// Expansion in a predicate's value slot must gate too.
+		"find . -newer $X",
+		"find . -maxdepth $DEPTH",
+		// Quoted-but-expanded option: `-${IFS}delete` splits into words.
+		'find . "-${IFS}delete"',
+		// Fail-closed conservatism: any expansion-carrying token in curated
+		// find arguments gates, even when the expansion itself is innocuous.
+		// (Tilde expansion is deliberately NOT gated: `find ~ -name '*.md'`
+		// is a common benign invocation and `~` can only produce a path —
+		// never a smuggled `-`-option word.)
+		"find . $HOME",
+	];
+	for (const payload of EXPANSION_PAYLOADS) {
+		test(`expansion payload is NOT whitelisted: ${JSON.stringify(payload)}`, () => {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		});
+	}
+
+	test("inert commands keep their any-argument behavior with expansions", () => {
+		// The fail-closed expansion rule applies to CURATED commands only;
+		// `echo`/`ls`/`grep` with expansions are inert as before.
+		for (const command of ["echo $PATH", "ls $HOME", "grep $FOO bar.txt", "echo ${X}"]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
+
+	test("legitimate curated find invocations without expansion stay whitelisted", () => {
+		for (const command of [
+			"find . -name '*.ts'",
+			'find . "-name" "*.md"',
+			"find . -type f -print0",
+			"find src -name '*.go' -maxdepth 3",
+		]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
+});
+
+describe("#167 review round 4 — escaped/quoted separators (finding 2)", () => {
+	const ESCAPED_SEP_PAYLOADS = [
+		// The shell passes `\;` through as a literal argument, so this is ONE
+		// find invocation whose argv contains `-exec` — not `find . \` plus an
+		// inert `echo ...`.
+		"find . \\; echo -exec touch /tmp/PR167_MARKER \\;",
+		"find . \\; echo -delete",
+		"find . \\; echo -fls out.txt",
+		"find . \\; echo -execdir touch {} \\;",
+		// A quoted `;` argument likewise does not split, and the smuggled
+		// option after it still reaches the curation.
+		"find . ';' -delete",
+		"find . ';' echo -exec id \\;",
+	];
+	for (const payload of ESCAPED_SEP_PAYLOADS) {
+		test(`escaped/quoted-separator payload is NOT whitelisted: ${JSON.stringify(payload)}`, () => {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		});
+	}
+
+	test("real (unescaped, unquoted) separators still split segments", () => {
+		expect(isWhitelistedCommand("ls; rm -rf /")).toBe(false);
+		expect(isWhitelistedCommand("echo a; find . -delete")).toBe(false);
+		expect(isWhitelistedCommand('echo "a; b"; rm -rf /')).toBe(false); // literal ; in quotes, then a REAL ;
+		expect(isWhitelistedCommand("ls | touch /tmp/x")).toBe(false); // non-allowlisted side of a real pipe splits and gates
+		expect(isWhitelistedCommand("echo ok && pwd")).toBe(true);
+	});
+
+	test("escaped separators inside inert commands stay single segments", () => {
+		// `\;` is inert text for `echo`: one segment, one harmless argv.
+		for (const command of ["echo a \\; b", 'echo "a && b"', "echo 'a || b'"]) {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		}
+	});
+});
+
 describe("#150 option-aware gating — git diff", () => {
 	const WRITE_EXEC_PAYLOADS = [
 		"git diff --output=/tmp/x",

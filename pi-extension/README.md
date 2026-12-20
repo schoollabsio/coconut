@@ -103,9 +103,12 @@ in a second one.
   quoted `>` like `2>/dev/null` on an otherwise read-only command also gates —
   a conservative false positive we accept instead of parsing shells.
 - **Exact-argv allowlist:** the command is split into segments on `&&`, `||`,
-  `;`, `|`, and newlines, each segment is tokenized, and every segment's argv
-  must match the allowlist (argv matching, not string-prefix matching, so
-  lookalike commands and extra tokens cannot slip through):
+  `;`, `|`, and newlines — quote- and escape-aware, so an escaped `\;` or a
+  separator inside quotes is a literal argument, not a segment boundary (an
+  escaped `\;` used to masquerade as a separator and hide `-exec`/`-delete`
+  behind an inert-looking segment) — each segment is tokenized, and every
+  segment's argv must match the allowlist (argv matching, not string-prefix
+  matching, so lookalike commands and extra tokens cannot slip through):
   - inert read-only commands (harmless with any arguments): `ls`, `grep`,
     `cat`, `head`, `tail`, `pwd`, `wc`, `file`, `stat`, `which`, `echo`;
   - `find` and the git read-only subcommands (`git status`, `git diff`,
@@ -134,7 +137,13 @@ in a second one.
     dialog (conservative false positive for `git -c core.pager=cat diff
     --stat`). `git show`/`git log` additionally accept HEAD-relative refs
     (`HEAD`, `HEAD~1`, …); `git status HEAD` / `git diff HEAD~1` still gate
-    (conservative false positives). Legitimate forms stay silent:
+    (conservative false positives). Tokens carrying **shell expansion** syntax
+    (`$VAR`, `${...}`, `{a,b}`) in curated `find` arguments are never treated
+    as inert operands and gate for approval: the shell field-splits or expands
+    them before `find` runs, so `find . $IFS-delete` and `find . {,-}delete`
+    become `find . -delete` at execution time (tilde expansion is the one
+    exception — `find ~ -name '*.md'` stays silent because `~` can only
+    produce a path, never an option). Legitimate forms stay silent:
     `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
     `git show HEAD`, `git status`, `ls -la`.
 - **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
@@ -169,10 +178,13 @@ approving it...`. This is covered by tests (`bash-gating.test.ts`,
 classified/blocked, never executed.
 
 Limitations (documented in code too): this is an approval heuristic, not a
-sandbox — the splitter does not understand shell quoting (a space-separated
-flag value like `git branch --sort -committerdate` gates as a false positive),
-`COCONUT_BASH_WHITELIST` extras and the `*` entry are an explicit operator
-opt-in for other commands, and `$VAR` indirection is not resolved. The gate's
+sandbox — tokenization does not join quoted spaces (a quoted space
+over-splits a token, which only ever means more gating, and a space-separated
+flag value like `git branch --sort -committerdate` gates as a false
+positive), `COCONUT_BASH_WHITELIST` extras and the `*` entry are an explicit
+operator opt-in for other commands, and `$VAR` indirection is not resolved
+for inert commands (in curated `find` arguments, expansion-carrying tokens
+gate instead of being resolved). The gate's
 guarantee is that everything outside the curated allowlist — and anything
 containing shell metacharacters or a write/exec-capable option of a
 default-allowlisted command — reaches the human approver; the silent-run path

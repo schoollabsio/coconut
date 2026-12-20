@@ -41,6 +41,14 @@
  * default-allowlisted command reaches the user via the `coconut://run`
  * dialog, regardless of extras, whether the command is spelled with a path
  * prefix (`/usr/bin/git branch -D …`) or bare.
+ *
+ * Curation also fails closed on the shell constructs that reshape argv AFTER
+ * tokenization (PR #167 review round 4): tokens carrying expansion syntax
+ * (`$VAR`, `${...}`, `{a,b}` brace expansion — which field-split or expand
+ * into smuggled options like `$IFS-delete` → `-delete`) are never inert
+ * operands of a curated command (finding 1), and segment splitting is
+ * quote/escape-aware so an escaped `\;` stays a literal find argument instead
+ * of masquerading as a command separator (finding 2).
  */
 
 // Commands that are inert with any arguments (their arguments are paths,
@@ -148,16 +156,41 @@ const FIND_SAFE_FLAGS = new Set([
 	...FIND_VALUE_PREDICATES,
 ]);
 
+/**
+ * True when a token contains shell expansion syntax the shell resolves
+ * BEFORE find ever sees it (PR #167 review round 4, finding 1). The curation
+ * treats non-`-` tokens as inert path/pattern operands, which is wrong for
+ * expansion-carrying tokens: `$IFS-delete` is field-split on the (default)
+ * IFS into a leading `-delete` word, `${IFS}-exec touch x` likewise becomes
+ * `-exec touch x`, and `{,-}delete` brace-expands into `delete -delete`. The
+ * metacharacter gate already rejects `$(` and backticks, but `$VAR`,
+ * `${...}`, and brace/field expansion are NOT covered there — so within
+ * curated arguments these fail closed: an expansion-carrying token is never
+ * an inert operand, never a curated flag, and never a predicate value.
+ */
+function containsShellExpansion(tok: string): boolean {
+	return /[$`{}()]/.test(tok);
+}
+
 function isFindAllowed(tokens: string[]): boolean {
 	for (let i = 0; i < tokens.length; i++) {
 		const tok = tokens[i];
+		// Fail closed on expansion BEFORE any operand/flag classification
+		// (#167 review round 4, finding 1): `$IFS-delete` and friends are not
+		// inert operands.
+		if (containsShellExpansion(tok)) return false;
 		if (!tok.startsWith("-")) continue; // paths/patterns: read-only operands
 		if (FIND_VALUE_PREDICATES.has(tok)) {
 			// Consume the predicate's operand. An operand starting with `-`
 			// (other than a numeric bound like `-5`) gates: it could be a
-			// smuggled option rather than a value.
+			// smuggled option rather than a value. An expansion-carrying value
+			// gates too (round 4, finding 1).
 			const value = tokens[++i];
-			if (value === undefined || (value.startsWith("-") && !/^\d/.test(value.slice(1)))) {
+			if (
+				value === undefined ||
+				containsShellExpansion(value) ||
+				(value.startsWith("-") && !/^\d/.test(value.slice(1)))
+			) {
 				return false;
 			}
 			continue;
@@ -481,18 +514,74 @@ export function containsGatedMetacharacters(command: string): boolean {
 	);
 }
 
-// Naive segment splitter: does NOT understand shell quoting or escaping —
-// e.g. `echo "a && b"` splits into two segments. That is fine: the splitter
-// only feeds the allowlist, so splitting more means more gating (never less).
-// The metacharacter gate has already removed `&`, `$(...)`, backticks, `<`,
-// `>`, and newlines from anything that can reach this point.
+// Segment splitter: splits on the command separators `&&`, `||`, `;`, `|`
+// and newline, while tracking shell quoting and backslash escapes so that
+// QUOTED or ESCAPED separators are not treated as separators (PR #167 review
+// round 4, finding 2). This matters because the shell passes an escaped `\;`
+// through as a LITERAL argument: `find . \; echo -exec id \;` is ONE find
+// invocation whose argv contains `-exec`, while the old naive splitter saw an
+// inert `find . \` segment plus an inert `echo ...` segment and whitelisted
+// the whole thing. Quote/escape awareness is therefore required for accuracy,
+// not just conservatism. Quote-agnostic gating elsewhere (the metacharacter
+// gate) is unchanged: a stray `&`, `$(`, backtick, `<`, `>`, or newline has
+// already been rejected before this runs, so the only `&` left here is `&&`.
 function splitSegments(command: string): string[] {
-	return command.split(/&&|\|\||;|\||\n/);
+	const segments: string[] = [];
+	let current = "";
+	let inSingle = false;
+	let inDouble = false;
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i];
+		if (ch === "\\" && !inSingle) {
+			// A backslash escapes the next character (outside single quotes).
+			// Keep both characters raw; the tokenizer's stripShellQuoting
+			// removes the backslash the same way the shell would.
+			current += command.slice(i, i + 2);
+			i++;
+			continue;
+		}
+		if (ch === "'" && !inDouble) {
+			inSingle = !inSingle;
+			current += ch;
+			continue;
+		}
+		if (ch === '"' && !inSingle) {
+			inDouble = !inDouble;
+			current += ch;
+			continue;
+		}
+		if (inSingle || inDouble) {
+			current += ch; // separators inside quotes are literal text
+			continue;
+		}
+		if (ch === ";" || ch === "|") {
+			segments.push(current);
+			current = "";
+			if (ch === "|" && command[i + 1] === "|") i++; // `||` is one operator
+			continue;
+		}
+		if (ch === "&") {
+			// A lone `&` was rejected by the metacharacter gate; only `&&`
+			// reaches here.
+			segments.push(current);
+			current = "";
+			i++; // consume the second `&`
+			continue;
+		}
+		if (ch === "\n") {
+			segments.push(current);
+			current = "";
+			continue;
+		}
+		current += ch;
+	}
+	segments.push(current);
+	return segments;
 }
 
-// Tokenize a segment into argv-like tokens. The splitter itself still does
-// NOT understand shell quoting (a quoted space over-splits the segment —
-// that only means more gating, never less), but every token is
+// Tokenize a segment into argv-like tokens. The splitter understands
+// quoting/escaping for SEPARATORS only; a quoted space still over-splits a
+// token (that only means more gating, never less), but every token is
 // de-quoted/de-escaped with `stripShellQuoting` before it reaches the
 // allowlist (review finding on PR #167): the shell strips quotes and
 // backslash escapes before executing, so the classifier must see the same
