@@ -2,11 +2,12 @@
 
 The Coconut desktop app runs the real [`pi` coding agent](https://github.com/earendil-works/pi-mono)
 as an RPC sidecar. `coconut.ts` is the agent-side enforcement + tooling layer
-loaded into that pi process. It is a single TypeScript file — pi loads it via
+loaded into that pi process. It is a single TypeScript entry point — pi loads it via
 [jiti](https://github.com/unjs/jiti), so there is no build step and no
-`node_modules/` in this directory. Runtime imports are limited to `node:fs`,
-`node:path`, `typebox`, and `@earendil-works/pi-coding-agent` (all provided by
-the host pi installation).
+`node_modules/` in this directory. External runtime imports are limited to
+`node:fs`, `node:path`, `typebox`, and `@earendil-works/pi-coding-agent` (all
+provided by the host pi installation), plus local modules (`hashline.ts`,
+`bash-gating.ts`) that pi's loader resolves relative to this file.
 
 ## How the app launches pi
 
@@ -85,32 +86,56 @@ every session of the agent can re-open it from the panel's dropdown (newest
 first). File-mode entries are snapshot copies; the doc records its
 `sourcePath`. The tool result is intentionally tiny.
 
-### 3. Bash gating (`tool_call` hook)
+### 3. Bash gating (`run` tool)
 
-Every `bash` tool call is split into segments on `&&`, `||`, `;`, `|`, and
-newlines. Each segment must be whitelisted or it gates for approval:
+The `run` tool classifies every command before it runs
+(`pi-extension/bash-gating.ts`). A command executes silently **only** when it
+passes the full classification; everything else opens the `coconut://run`
+approval dialog. Because a whitelisted command skips the dialog entirely,
+nothing may reach that fast path without passing every stage below.
+
+The classification is **fail closed**, in two stages:
+
+1. **Whole-command metacharacter scan.** A command containing any of `$(`,
+   backticks, `<`, `>`, a bare `&`, or a newline is never whitelisted — no
+   matter which segment carries the character, whether it sits inside quotes,
+   or which whitelist entries apply (including `COCONUT_BASH_WHITELIST`
+   extras and the `*` entry). These are the shell constructs that can hide
+   command substitution, redirection, backgrounding, or extra commands, so
+   they are rejected outright instead of parsed. The scan is a conservative
+   regex, not a shell parse: false positives (e.g. a quoted `>`) gate for
+   approval — they never silently run.
+2. **Segment whitelist.** The command is split on `&&`, `||`, `;`, `|`, and
+   newlines (a bare `&` is *not* a separator — stage 1 rejects any command
+   containing one). Every non-empty segment must match the whitelist and must
+   not start with a dangerous command word:
 
 - Default read-only prefixes: `ls`, `grep`, `find`, `cat`, `head`, `tail`,
   `pwd`, `wc`, `file`, `stat`, `which`, `echo`, `git status`, `git diff`,
   `git log`, `git show`, `git branch`. A segment matches when it starts with a
   prefix followed by end-of-segment or whitespace.
-- **`COCONUT_BASH_WHITELIST`**: comma-separated extra prefixes merged into the
-  whitelist (e.g. `COCONUT_BASH_WHITELIST="go test,make,npm run"`). The prefix
-  `*` allows everything *not dangerous*.
 - **Always gated** (never whitelisted): segments starting with `rm`, `rmdir`,
-  `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`, or containing any
-  `>` outside quotes. The `>` rule is deliberately naive: `2>/dev/null` on an
-  otherwise read-only command also gates — a conservative false positive we
-  accept instead of parsing shells.
+  `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`.
+- **`COCONUT_BASH_WHITELIST`**: comma-separated extra prefixes merged into the
+  whitelist (e.g. `COCONUT_BASH_WHITELIST="go test,make,npm run"`). Extra
+  prefixes only widen stage 2 — they go through the same fail-closed
+  classification, so e.g. `COCONUT_BASH_WHITELIST="cat"` does **not** make
+  `cat x $(rm -rf ~)` run silently. The `*` entry allows any command that
+  passes stage 1; it never re-enables the rejected metacharacters.
 
-Fully whitelisted commands run silently; anything else asks the user, and a
-decline blocks the call with `User declined this command; they may follow up
-in chat.`
+So `ls`, `ls -la`, `echo hello`, `git status`, `git diff --stat`, and
+un-dangerous compounds like `ls && git status` run silently, while
+`ls & rm -rf ~`, `echo $(…)`, `` echo `…` ``, `ls < /dev/null`, `ls << EOF`,
+and any `>` redirect all require approval. This is covered by tests
+(`bash-gating.test.ts`, `coconut-run.test.ts`); the payloads there are
+classified/blocked, never executed.
 
-Limitations (documented in code too): the splitter does not understand shell
-quoting/escaping, and command substitution (`$(...)`, backticks) can hide
-commands inside a whitelisted prefix. This is an approval heuristic, not a
-sandbox — the human approver is the real boundary.
+Fully whitelisted commands run silently; anything else asks the user via
+`ctx.ui.confirm`, and a decline blocks the call with a "do not retry" result.
+
+This is an approval heuristic, not a sandbox: it cannot stop a whitelisted
+*program* from doing side effects (e.g. `find … -exec …`, `git branch -D`) —
+tightening the curated list itself is tracked separately in issue #150.
 
 ### 4. System-prompt guidance (`before_agent_start`)
 
@@ -185,4 +210,10 @@ Syntax-check after editing (no typecheck/build step required by pi):
 
 ```bash
 bun build pi-extension/coconut.ts --no-bundle --outfile /dev/null
+```
+
+Run the test suite (CI runs this in `pi-extension/`):
+
+```bash
+bun test
 ```
