@@ -40,11 +40,18 @@
 #     minisign -G -p ~/.config/minisign/coconut.key
 #   or `scripts/release.sh <tag> --generate-key` (same effect, opt-in).
 #   After generation the script prints the public key from <key>.pub; the
-#   maintainer pastes it into internal/update/public_key.go as
-#   `const PublicKey = "..."` (a maintainer step — this script never creates
+#   maintainer pastes it into internal/update/publickey.go as an entry of
+#   the embedded key LIST
+#     var PublicKeys = []string{
+#       "<pub-key-1>",
+#       "<pub-key-2>",
+#     }
+#   (a maintainer step — this script never creates
 #   or modifies that file) and then re-runs the release. The script stops
 #   right after generation, so a first release can never ship without the
-#   public-key paste-in. See issues #101 and #102.
+#   public-key paste-in. The list shape is what makes signing-key rotation
+#   work without a runtime key fetch — see the rotation playbook in
+#   docs/plans/update-feature-plan.md §3. See issues #101, #102 and #154.
 #
 # Flow:
 #   1. validate args, tag shape, clean tree, release-able branch
@@ -196,9 +203,15 @@ if [ ! -f "$KEY_PATH" ]; then
     cat "$KEY_PATH.pub"
     echo "---"
     echo
-    echo "One-time maintainer step: paste the public key above into a new"
-    echo "internal/update/public_key.go as an embedded Go constant:"
-    echo "  const PublicKey = \"...\"   # paste the contents of $KEY_PATH.pub"
+    echo "One-time maintainer step: paste the public key above into an"
+    echo "entry of the embedded key list in internal/update/publickey.go:"
+    echo "  var PublicKeys = []string{"
+    echo "    \"<pub-key-1>\",   # paste the contents of $KEY_PATH.pub"
+    echo "    \"<pub-key-2>\","
+    echo "  }"
+    echo "A LIST of accepted keys is what enables signing-key rotation"
+    echo "without a runtime key fetch — see the rotation playbook in"
+    echo "docs/plans/update-feature-plan.md §3."
     echo "(This script intentionally does NOT create or modify that file.)"
     echo
     echo "Stopping here without releasing: complete the paste-in step above,"

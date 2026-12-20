@@ -67,14 +67,35 @@ version, derived from the tag.
 
 - The minisign **keypair is generated once, at release time** (#101); the
   private key lives outside the repo and is used only to sign release archives.
-- The **public key is pasted into `internal/update/` as an embedded Go
-  constant** (compiled into the binary — no runtime key fetch, no key file to
-  lose).
+- The **public keys are pasted into `internal/update/publickey.go` as an
+  embedded Go LIST** (compiled into the binary — no runtime key fetch, no key
+  file to lose): `var PublicKeys = []string{ "<pub-key-1>", "<pub-key-2>" }`.
+  A LIST of accepted keys (not a single constant) is what makes signing-key
+  rotation possible without shipping a runtime key fetch (#154); the exact
+  paste-in shape is pinned in `scripts/release.sh`.
 - The backend updater (#102) verifies each downloaded artifact's signature
-  against that embedded key using `github.com/jedisct1/go-minisign`.
+  against ANY entry of that embedded list using
+  `github.com/jedisct1/go-minisign` — verification is fail closed: an empty
+  list, an empty/whitespace entry, or an undecodable entry all yield
+  `verification_failed` (a bad entry is never skipped and the rest verified
+  against).
 - **Fallback:** if verification cannot be performed (or the update flow fails
   for any reason), the universal fallback is `OpenReleasePage` — open the
   GitHub release page in the user's browser and let them install manually.
+
+### Signing-key rotation playbook (#154 — documented, not implemented)
+
+Embedded public keys can never be revoked at runtime; rotation relies on
+re-shipped binaries:
+
+1. Generate keypair #2 (`minisign -G`); the private key lives outside the repo.
+2. Ship a release embedding `[key1, key2]` in `internal/update/publickey.go`,
+   signed with key1 — versions already in the field (which embed `[key1]`)
+   still accept it.
+3. Subsequent releases are signed with key2 only (still embedding
+   `[key1, key2]` for a while if desired).
+4. Once step-2 versions (the ones that can only verify key1) are no longer in
+   the field, drop key1 from the embedded list — sign with key2 alone.
 
 ## 4. Shared surfaces
 

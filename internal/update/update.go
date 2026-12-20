@@ -20,10 +20,12 @@
 //     target is only written by the detached helper, which is spawned
 //     as the very last step.
 //
-// The production minisign public key lives in publickey.go, which is
-// #101's artifact (NOT created here). The key is injected via
-// InstallConfig.PublicKey (EngineConfig.UpdatePublicKey); app.go passes
-// the embedded constant once #101 lands. Empty fails closed.
+// The production minisign public keys live in publickey.go as an embedded
+// LIST (#101's paste-in artifact — never pre-created here). The list is
+// injected via InstallConfig.PublicKeys (EngineConfig.UpdatePublicKeys);
+// app.go passes the embedded list once the paste-in lands. An artifact
+// verifies if ANY entry in the list matches the signature (key rotation);
+// anything other than a fully decodable, non-empty list fails closed.
 package update
 
 import (
@@ -462,13 +464,17 @@ type InstallConfig struct {
 	// Executable is the running binary path (os.Executable()). Empty →
 	// resolved via os.Executable().
 	Executable string
-	// PublicKey is the minisign public key (.pub block content). In
-	// production the engine injects the embedded constant from
-	// internal/update/publickey.go (#101 — not created here) via
-	// EngineConfig.UpdatePublicKey; an empty key fails closed
-	// (verification_failed), so install can never succeed before #101
-	// lands.
-	PublicKey string
+	// PublicKeys is the list of accepted minisign public keys (.pub block
+	// content per entry). In production the engine injects the embedded
+	// list from internal/update/publickey.go (#101 — never pre-created
+	// here) via EngineConfig.UpdatePublicKeys, so signing-key rotation
+	// (#154) ships without a runtime key fetch: a release may be signed
+	// by any embedded key, and rotation drops a key only once old
+	// versions are out of the field. Verification is fail closed:
+	// an EMPTY list, an empty/whitespace entry, or an entry that fails
+	// to decode all yield verification_failed (a bad entry is never
+	// skipped and the rest verified against).
+	PublicKeys []string
 
 	// APIURL / HTTPClient override the release fetch (tests).
 	APIURL     string
@@ -566,8 +572,8 @@ func Install(ctx context.Context, cfg InstallConfig) (protocol.UpdateInstallResu
 		return protocol.UpdateInstallResult{}, newError(CodeDownloadFailed, "cannot download release signature", err)
 	}
 
-	// 5. Signature verification against the injected public key.
-	if err := verifyArtifact(zipPath, sigPath, cfg.PublicKey); err != nil {
+	// 5. Signature verification against the injected public-key list.
+	if err := verifyArtifact(zipPath, sigPath, cfg.PublicKeys); err != nil {
 		return protocol.UpdateInstallResult{}, err
 	}
 
@@ -646,12 +652,28 @@ func downloadFile(ctx context.Context, client *http.Client, url, dest string) er
 }
 
 // verifyArtifact checks the zip's minisign signature against the
-// injected public key (#101 lands the production constant; tests inject
-// a fixture key).
-func verifyArtifact(zipPath, sigPath, publicKey string) error {
-	pk, err := minisign.DecodePublicKey(publicKey)
-	if err != nil {
-		return newError(CodeVerificationFailed, "invalid public key", err)
+// injected public-key LIST: the artifact verifies if ANY entry decodes
+// and VerifyFromFile succeeds (key rotation, #154 — #101 lands the
+// production list; tests inject fixture keys). Fail closed semantics:
+// an empty list, an empty/whitespace entry, or any entry that fails to
+// decode yields verification_failed — a bad entry is never skipped and
+// the remaining keys verified against.
+func verifyArtifact(zipPath, sigPath string, publicKeys []string) error {
+	if len(publicKeys) == 0 {
+		return newError(CodeVerificationFailed, "no public keys configured", nil)
+	}
+	keys := make([]minisign.PublicKey, 0, len(publicKeys))
+	for i, entry := range publicKeys {
+		if strings.TrimSpace(entry) == "" {
+			return newError(CodeVerificationFailed,
+				fmt.Sprintf("public key entry %d is empty", i), nil)
+		}
+		pk, err := minisign.DecodePublicKey(entry)
+		if err != nil {
+			return newError(CodeVerificationFailed,
+				fmt.Sprintf("invalid public key (entry %d)", i), err)
+		}
+		keys = append(keys, pk)
 	}
 	sigText, err := os.ReadFile(sigPath)
 	if err != nil {
@@ -661,14 +683,16 @@ func verifyArtifact(zipPath, sigPath, publicKey string) error {
 	if err != nil {
 		return newError(CodeVerificationFailed, "invalid signature file", err)
 	}
-	ok, err := pk.VerifyFromFile(zipPath, sig)
-	if err != nil {
-		return newError(CodeVerificationFailed, "signature verification failed", err)
+	for _, pk := range keys {
+		// A per-key mismatch (different key id, bad signature) is not a
+		// hard error here — any-match semantics mean we keep trying the
+		// remaining keys and fail closed at the end if none verified.
+		ok, err := pk.VerifyFromFile(zipPath, sig)
+		if err == nil && ok {
+			return nil
+		}
 	}
-	if !ok {
-		return newError(CodeVerificationFailed, "signature verification failed", nil)
-	}
-	return nil
+	return newError(CodeVerificationFailed, "signature verification failed", nil)
 }
 
 // extractBundle unzips the release into staging (zip-slip guarded) and
