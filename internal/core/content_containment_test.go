@@ -108,7 +108,9 @@ func assertNoTmpFiles(t *testing.T, root string) {
 func TestShowContentSymlinkedContentDirModeA(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents"), 0o755); err != nil {
+	// Create the full real chain down to the parent of the symlinked
+	// component: os.Symlink fails with ENOENT if the link's parent is missing.
+	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents", "bot"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	symlinkOrSkip(t, outside, filepath.Join(workspace, ".coconut", "agents", "bot", "content"))
@@ -136,7 +138,9 @@ func TestShowContentSymlinkedContentDirModeA(t *testing.T) {
 func TestShowContentSymlinkedContentDirModeB(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents"), 0o755); err != nil {
+	// Create the full real chain down to the parent of the symlinked
+	// component: os.Symlink fails with ENOENT if the link's parent is missing.
+	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents", "bot"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	symlinkOrSkip(t, outside, filepath.Join(workspace, ".coconut", "agents", "bot", "content"))
