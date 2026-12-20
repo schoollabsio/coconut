@@ -106,6 +106,14 @@ export const Cmd = {
   // Custom providers (settings.yaml providers: entries — issue #105)
   CustomProviderList: 'custom_provider.list',
   CustomProviderDiscover: 'custom_provider.discover_models',
+
+  // Update (issue #102) — engine-level commands, intercepted off-actor in
+  // Engine.HandleCommand (the workspace.pick pattern). update.check forwards
+  // its result to the actor, which emits update.available with the window's
+  // real seq for a fresh strictly-newer verdict.
+  UpdateCheck: 'update.check', // check releases/latest (24h cache; bypassCache refetches)
+  UpdateInstall: 'update.install', // download + verify + stage + swap the running .app
+  UpdateOpenRelease: 'update.open_release', // open the cached release page in the browser
 } as const
 
 // ---------------------------------------------------------------------------
@@ -143,6 +151,13 @@ export const Ev = {
   AuthLoginCompleted: 'auth.login.completed',
   AuthLoginCancelled: 'auth.login.cancelled',
   AuthLoginFailed: 'auth.login.failed',
+
+  // Engine-emitted backend event (issue #102): emitted by the engine's
+  // update.check intercept via emitEvent — it carries the window's real
+  // seq and flows through the dedupe/gap-resync pipeline. Only a fresh
+  // strictly-newer check emits it; payload byte-identical to the
+  // update.check response.
+  UpdateAvailable: 'update.available',
 } as const
 
 export const Stream = {
@@ -428,6 +443,15 @@ export interface AppVersionPayload {
   version: string
 }
 
+// ---------------------------------------------------------------------------
+// Update payloads (issue #102 — mirror of internal/protocol/protocol.go)
+// moved to ./update-protocol.ts (max-lines budget) and re-exported below.
+// ---------------------------------------------------------------------------
+
+import type { UpdateCheckResult } from './update-protocol'
+
+export * from './update-protocol'
+
 /** settings.get response / settings.save request+response payload. */
 export interface SettingsYAML {
   yaml: string
@@ -477,6 +501,9 @@ export interface SnapshotState {
   pendingApprovals: ApprovalRequest[]
   settingsYaml: string
   thinkingLevel?: string
+  /** Update-feature slice (issue #102): always present on the wire; the
+   *  store handler + snapshot patch are #103's scope. */
+  update?: UpdateCheckResult
 }
 
 /** One agent in a workspace scan (agent.list / workspace.changed). */

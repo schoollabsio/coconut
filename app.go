@@ -13,6 +13,7 @@ import (
 	"github.com/jschool/coconut/internal/core"
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -62,6 +63,19 @@ func (a *App) attach(w application.Window, boot *core.BootSpec) {
 		PickDir:       a.pickDirFor(w),
 		Emit:          a.emitTo(w),
 		Boot:          boot,
+		// Update feature (issue #102): the stamped version feeds the
+		// check/compare; Quit drives the post-install relaunch cycle;
+		// UpdatePublicKey is #101's embedded constant — this reference
+		// is the honest landing gate on #101 (publickey.go is NOT
+		// created here, so package main does not build until #101
+		// lands; internal/* build and test clean without it).
+		CurrentVersion: version,
+		Quit: func() {
+			if a.wails != nil {
+				a.wails.Quit()
+			}
+		},
+		UpdatePublicKey: update.PublicKey,
 	})
 	if err != nil {
 		log.Printf("coconut: engine init failed: %v", err)
@@ -125,7 +139,8 @@ func notReady(commandID string) string {
 }
 
 // Command routes a serialized command envelope: manager-level commands
-// (window.new, app.version) are handled here; everything else goes to the
+// (window.new, app.version) are handled here; everything else — including
+// update.* (issue #102, engine-intercepted off-actor) — goes to the
 // calling window's engine. Domain errors are reported in-envelope; the Go
 // error return is never used for domain failures.
 func (a *App) Command(ctx context.Context, reqJSON string) string {
@@ -150,7 +165,7 @@ func (a *App) Command(ctx context.Context, reqJSON string) string {
 	if entry == nil {
 		return notReady(head.ID)
 	}
-	return string(entry.engine.HandleCommand([]byte(reqJSON)))
+	return string(entry.engine.HandleCommand(ctx, []byte(reqJSON)))
 }
 
 // RequestSnapshot returns the calling window's engine snapshot envelope,

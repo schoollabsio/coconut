@@ -141,7 +141,11 @@ func (a *App) menuNewSession() {
 	}
 	var resp []byte
 	withMenuTimeout("New Session", func() {
-		resp = entry.engine.HandleCommand(env)
+		// Menu callbacks have no request context (unlike the frontend's
+		// command envelopes) — same convention as menuNewWindow's
+		// handleWindowNew(context.Background(), ...). The ctx is only
+		// threaded through to the engine's HandleCommand(ctx, raw).
+		resp = entry.engine.HandleCommand(context.Background(), env)
 		var cr protocol.CommandResponse
 		if json.Unmarshal(resp, &cr) == nil && !cr.OK && cr.Error != nil {
 			log.Printf("coconut: menu New Session: %s: %s", cr.Error.Code, cr.Error.Message)
