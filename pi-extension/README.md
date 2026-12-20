@@ -106,17 +106,30 @@ in a second one.
   `;`, `|`, and newlines, each segment is tokenized, and every segment's argv
   must match the allowlist (argv matching, not string-prefix matching, so
   lookalike commands and extra tokens cannot slip through):
-  - read-only commands with harmless arguments: `ls`, `grep`, `find`, `cat`,
-    `head`, `tail`, `pwd`, `wc`, `file`, `stat`, `which`, `echo`;
-  - read-only git subcommands: `git status`, `git diff`, `git log`, `git show`,
-    `git branch` — flags may follow the subcommand, but no unflagged extra
-    tokens (`git status` must be argv `["git", "status"]`, so `git status HEAD`
-    gates).
+  - inert read-only commands (harmless with any arguments): `ls`, `grep`,
+    `cat`, `head`, `tail`, `pwd`, `wc`, `file`, `stat`, `which`, `echo`;
+  - `find` and the git read-only subcommands (`git status`, `git diff`,
+    `git log`, `git show`, `git branch`) are matched **option-aware** against
+    per-command curated safe-flag sets (#150). Any option outside the curated
+    set gates for approval — including every write/exec-capable option: `find`
+    with `-exec`/`-execdir`/`-ok`/`-okdir`/`-delete`/`-fls`/`-fprint`/`-fprint0`/`-fprintf`,
+    `git diff --output=<file>` (and `--ext-diff`/`--textconv`, which run
+    external tools), and every `git branch` mutating flag (`-d`/`--delete`,
+    `-D`, `-m`/`--move`, `-M`, `-c`/`--copy`, `-C`, `-f`/`--force`, `--track`,
+    `-u`/`--set-upstream-to`, `--unset-upstream`, `--edit-description`,
+    `--create-reflog`). `git show`/`git log` additionally accept HEAD-relative
+    refs (`HEAD`, `HEAD~1`, ...); `git status HEAD` / `git diff HEAD~1` still
+    gate (conservative false positives). Legitimate forms stay silent:
+    `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
+    `git show HEAD`, `git status`, `ls -la`.
 - **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
   `COCONUT_BASH_WHITELIST="go test,make,npm run"`). An entry matches only when
   the argv starts with those exact tokens; the metacharacter gate above still
-  applies, so extra prefixes cannot re-open the silent-run hole. The entry `*`
-  allows everything *not dangerous* — again subject to the metacharacter gate.
+  applies, and the option-aware curation is checked *before* extras and the
+  `*` fast path — so extra prefixes (even `find`, `git`, or `*` itself) cannot
+  re-open the silent-run hole for write/exec-capable invocations of
+  default-allowlisted commands. The entry `*` allows everything *not
+  dangerous* for other commands — again subject to the metacharacter gate.
 - **Always gated** (never whitelisted): segments starting with `rm`, `rmdir`,
   `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`.
 
@@ -127,13 +140,14 @@ approving it...`. This is covered by tests (`bash-gating.test.ts`,
 classified/blocked, never executed.
 
 Limitations (documented in code too): this is an approval heuristic, not a
-sandbox — the splitter does not understand shell quoting, and some allowlisted
-commands can still write or exec via their own flags (`find -exec`,
-`git diff --output=<file>`; tracked in #150). (`git branch -D <name>` does
-not fall in this hole: the branch name is an unflagged extra token, so
-exact-argv matching gates it.) What the gate guarantees is that anything
-not exactly on the allowlist — and anything containing shell metacharacters —
-reaches the human approver; the silent-run path fails closed.
+sandbox — the splitter does not understand shell quoting (a space-separated
+flag value like `git branch --sort -committerdate` gates as a false positive),
+`COCONUT_BASH_WHITELIST` extras and the `*` entry are an explicit operator
+opt-in for other commands, and `$VAR` indirection is not resolved. The gate's
+guarantee is that everything outside the curated allowlist — and anything
+containing shell metacharacters or a write/exec-capable option of a
+default-allowlisted command — reaches the human approver; the silent-run path
+fails closed.
 
 ### 4. System-prompt guidance (`before_agent_start`)
 

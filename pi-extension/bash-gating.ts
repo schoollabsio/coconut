@@ -15,21 +15,33 @@
  *      allowlist as argv (not as a string prefix). `git status` must be the
  *      argv ["git", "status"] with only flags after it — a prefix match
  *      could be tricked by lookalike binaries or extra tokens.
+ *   3. Option-aware curation (#150): several default-allowlisted commands are
+ *      NOT harmless with arbitrary options — `find` can exec/delete/write
+ *      files (`-exec`, `-delete`, `-fls`, ...), `git diff` can write a file
+ *      (`--output=<file>`), and `git branch` can delete/move/copy branches
+ *      (`-D`, `--delete`, `--move`, ...). Those commands are matched against
+ *      per-command curated safe-flag sets instead of "any arguments": any
+ *      option outside the curated set gates for approval. The inert commands
+ *      (`ls`, `grep`, `cat`, ...) keep their any-argument behavior, and
+ *      anything outside the allowlist still gates.
  *
- * This is an approval heuristic, not a sandbox (whitelisted commands like
- * `find -exec` or `git diff --output=<file>` can still write/exec —
- * tightening those is tracked in #150). But anything that is not exactly on the allowlist goes
- * through the user via the `coconut://run` dialog, so the gate fails closed
- * instead of silently running commands it did not fully vet.
+ * This is an approval heuristic, not a sandbox: `COCONUT_BASH_WHITELIST`
+ * extras (especially `*`) are an explicit operator opt-in for OTHER commands,
+ * and `$VAR` indirection is not resolved here. But within the default
+ * allowlist the silent-run path fails closed: every write/exec-capable
+ * option of a default-allowlisted command reaches the user via the
+ * `coconut://run` dialog, regardless of extras.
  */
 
-// Read-only commands that are harmless with any arguments (their arguments
-// are paths, patterns, or message text; the metacharacter gate above has
-// already rejected anything that could execute a second command).
-const READ_ONLY_COMMANDS = new Set([
+// Commands that are inert with any arguments (their arguments are paths,
+// patterns, or message text; the metacharacter gate above has already
+// rejected anything that could execute a second command, and none of these
+// carry write/exec-capable options of their own). NOTE: `find` is NOT here —
+// it can exec/delete/write files, so it gets its own curated option set
+// below (#150).
+const INERT_COMMANDS = new Set([
 	"ls",
 	"grep",
-	"find",
 	"cat",
 	"head",
 	"tail",
@@ -41,13 +53,277 @@ const READ_ONLY_COMMANDS = new Set([
 	"echo",
 ]);
 
-// Read-only `git` subcommands. Only flags may follow them — e.g.
-// `git diff --stat` matches argv ["git", "diff", "--stat"]; `git status HEAD`
-// does NOT (an unflagged extra token means "not the exact allowlisted
-// invocation"). Ref-taking forms like `git show HEAD` therefore gate for
-// approval too — a conservative false positive until #150 decides how git
-// invocations are handled.
-const GIT_READ_ONLY_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "branch"]);
+// ---------------------------------------------------------------------------
+// find: curated safe options (#150).
+//
+// `find` is the one default-allowlisted command whose OPTIONS can write or
+// exec: `-exec`/`-execdir`/`-ok`/`-okdir` run a command, `-delete` removes
+// files, and `-fls`/`-fprint`/`-fprint0`/`-fprintf` write to a file. None of
+// those are in the curated sets below, so any of them — or any other unknown
+// option — gates for approval. Unflagged tokens are paths/patterns (read-only
+// operands). Predicates that take a value consume the following token as
+// their value; a value starting with `-` (other than a numeric bound like
+// `-5` in `-mtime -5`) gates rather than being misread as an option.
+// ---------------------------------------------------------------------------
+
+// Value-taking predicates: the token after them is the predicate's operand.
+const FIND_VALUE_PREDICATES = new Set([
+	"-name",
+	"-iname",
+	"-path",
+	"-ipath",
+	"-regex",
+	"-iregex",
+	"-lname",
+	"-ilname",
+	"-type",
+	"-xtype",
+	"-mtime",
+	"-mmin",
+	"-atime",
+	"-amin",
+	"-ctime",
+	"-cmin",
+	"-newer",
+	"-newermt",
+	"-newerct",
+	"-newerat",
+	"-anewer",
+	"-cnewer",
+	"-used",
+	"-size",
+	"-perm",
+	"-links",
+	"-inum",
+	"-uid",
+	"-gid",
+	"-user",
+	"-group",
+	"-fstype",
+	"-samefile",
+	"-samefiles",
+	"-maxdepth",
+	"-mindepth",
+	"-printf",
+	"-context",
+]);
+
+// Boolean predicates, read-only actions, and expression operators. Explicitly
+// ABSENT (write/exec-capable — always gate): -exec, -execdir, -ok, -okdir,
+// -delete, -fls, -fprint, -fprint0, -fprintf.
+const FIND_SAFE_FLAGS = new Set([
+	// read-only output actions
+	"-print",
+	"-print0",
+	"-ls",
+	// traversal controls
+	"-prune",
+	"-quit",
+	"-depth",
+	"-mount",
+	"-xdev",
+	"-noleaf",
+	"-daystart",
+	"-ignore_readdir_race",
+	"-noignore_readdir_race",
+	// constant tests
+	"-true",
+	"-false",
+	"-empty",
+	// expression operators
+	"-not",
+	"-o",
+	"-a",
+	// value-taking predicates (see FIND_VALUE_PREDICATES)
+	...FIND_VALUE_PREDICATES,
+]);
+
+function isFindAllowed(tokens: string[]): boolean {
+	for (let i = 0; i < tokens.length; i++) {
+		const tok = tokens[i];
+		if (!tok.startsWith("-")) continue; // paths/patterns: read-only operands
+		if (FIND_VALUE_PREDICATES.has(tok)) {
+			// Consume the predicate's operand. An operand starting with `-`
+			// (other than a numeric bound like `-5`) gates: it could be a
+			// smuggled option rather than a value.
+			const value = tokens[++i];
+			if (value === undefined || (value.startsWith("-") && !/^\d/.test(value.slice(1)))) {
+				return false;
+			}
+			continue;
+		}
+		if (!FIND_SAFE_FLAGS.has(tok)) return false;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// git read-only subcommands: curated flag sets (#150).
+//
+// Each curated subcommand accepts only options from its own set. The sets
+// contain output/formatting/predicate flags only — nothing that writes a
+// file, mutates a ref, or runs an external tool. In particular, ABSENT (and
+// therefore gated): `git diff --output=<file>` (writes a file),
+// `--ext-diff`/`--textconv` (run external tools), and every `git branch`
+// mutating flag (-d/--delete, -D, -m/--move, -M, -c/--copy, -C, -f/--force,
+// --track, -u/--set-upstream-to, --unset-upstream, --edit-description,
+// --create-reflog). Value-taking flags accept the `--flag=value` form or
+// appear bare; a space-separated value is an unflagged token and gates (it
+// may be a ref or a file path the flag would act on). `git show`/`git log`
+// additionally accept HEAD-relative refs so `git show HEAD` stays silent.
+// ---------------------------------------------------------------------------
+
+// Shared output-only flags for the diff-producing subcommands.
+const DIFF_OUTPUT_FLAGS = [
+	"--stat",
+	"--shortstat",
+	"--numstat",
+	"--name-only",
+	"--name-status",
+	"--summary",
+	"--patch",
+	"-p",
+	"--quiet",
+	"-s",
+	"--no-patch",
+	"--raw",
+	"--color",
+	"--no-color",
+	"--no-ext-diff",
+];
+
+type GitSubcommandSpec = {
+	// Flags allowed as exact, standalone tokens.
+	flags: Set<string>;
+	// Flags that may take a value: bare (`--porcelain`) or `--flag=value`.
+	// A space-separated value is an unflagged token and gates.
+	valueFlags: Set<string>;
+	// Allow HEAD-relative refs (HEAD, @, HEAD~N, HEAD^N) as operands.
+	headRefs: boolean;
+	// Allow numeric shorthand like `-5` (git log's --max-count).
+	numericShort: boolean;
+};
+
+function gitSpec(flags: string[], valueFlags: string[], headRefs = false, numericShort = false): GitSubcommandSpec {
+	return {
+		flags: new Set(flags),
+		valueFlags: new Set(valueFlags),
+		headRefs,
+		numericShort,
+	};
+}
+
+const GIT_SUBCOMMAND_SPECS: Record<string, GitSubcommandSpec> = {
+	status: gitSpec(
+		["--short", "-s", "--branch", "-b", "--show-stash", "--column", "--no-column", "--renames", "--no-renames"],
+		["--porcelain", "--ignored", "--ignore-submodules", "--untracked-files", "-u"],
+	),
+	diff: gitSpec(
+		[
+			...DIFF_OUTPUT_FLAGS,
+			"--cached",
+			"--staged",
+			"--check",
+			"--ignore-all-space",
+			"-w",
+			"--ignore-space-change",
+			"-b",
+			"--ignore-space-at-eol",
+			"--ignore-cr-at-eol",
+			"--ignore-blank-lines",
+			"--minimal",
+			"--histogram",
+			"--patience",
+			"--function-context",
+			"-W",
+		],
+		["--unified", "-U"],
+	),
+	log: gitSpec(
+		[
+			...DIFF_OUTPUT_FLAGS,
+			"--oneline",
+			"--graph",
+			"--decorate",
+			"--no-decorate",
+			"--all",
+			"--branches",
+			"--tags",
+			"--remotes",
+			"--abbrev-commit",
+			"--no-abbrev-commit",
+			"--no-merges",
+			"--merges",
+			"--first-parent",
+			"--reverse",
+		],
+		["--pretty", "--format", "--grep", "--author", "--committer", "--since", "--until", "--after", "--before", "--date"],
+		true, // HEAD-relative refs
+		true, // numeric shorthand (-5)
+	),
+	show: gitSpec(
+		[...DIFF_OUTPUT_FLAGS, "--oneline", "--graph", "--decorate", "--no-decorate", "--abbrev-commit", "--no-abbrev-commit"],
+		["--pretty", "--format", "--unified", "-U"],
+		true, // HEAD-relative refs: `git show HEAD` stays silent
+	),
+	branch: gitSpec(
+		[
+			"-l",
+			"--list",
+			"-a",
+			"--all",
+			"-r",
+			"--remotes",
+			"--show-current",
+			"--color",
+			"--no-color",
+			"-q",
+			"--quiet",
+			"-v",
+			"--verbose",
+			"-i",
+			"--ignore-case",
+			"-z",
+		],
+		// Listing-only value flags. Every mutating flag is absent by design:
+		// -d/--delete, -D, -m/--move, -M, -c/--copy, -C, -f/--force, --track,
+		// -u/--set-upstream-to, --unset-upstream, --edit-description,
+		// --create-reflog — all gate.
+		["--merged", "--no-merged", "--sort", "--column", "--format", "--points-at", "--abbrev"],
+	),
+};
+
+// HEAD-relative refs allowed as operands of `git log`/`git show`
+// (#150): HEAD, @, and their ~N/^N relatives.
+function isHeadRef(tok: string): boolean {
+	return tok === "HEAD" || tok === "@" || /^HEAD[~^]\d*$/.test(tok);
+}
+
+function isGitSubcommandAllowed(spec: GitSubcommandSpec, tokens: string[]): boolean {
+	for (const tok of tokens) {
+		if (!tok.startsWith("-")) {
+			if (spec.headRefs && isHeadRef(tok)) continue;
+			return false; // unflagged extra token: not the curated invocation
+		}
+		if (/^\d+$/.test(tok.slice(1))) {
+			if (spec.numericShort) continue; // e.g. `git log -5`
+			return false;
+		}
+		const eq = tok.indexOf("=");
+		if (eq !== -1) {
+			// `--flag=value` (or `-U3`-style below never reaches here): the flag
+			// part must be curated; the value only formats read-only output.
+			const flag = tok.slice(0, eq);
+			if (!spec.flags.has(flag) && !spec.valueFlags.has(flag)) return false;
+			continue;
+		}
+		if (spec.flags.has(tok) || spec.valueFlags.has(tok)) continue;
+		// Short option with an attached value, e.g. `-U3`.
+		if (tok.length > 2 && !tok.startsWith("--") && spec.valueFlags.has(tok.slice(0, 2))) continue;
+		return false; // non-curated option
+	}
+	return true;
+}
 
 // Leading command words that are never whitelisted, even via
 // COCONUT_BASH_WHITELIST.
@@ -92,8 +368,12 @@ function tokenizeSegment(seg: string): string[] {
  * prefixes, plus the special `*` meaning "everything not dangerous").
  *
  * Returns true only when the command contains no gated metacharacters and
- * every segment matches the exact-argv allowlist. Everything else is false
- * and must go through the approval dialog.
+ * every segment matches the allowlist — and for the default-allowlisted
+ * commands whose options can write or exec (`find`, the git subcommands),
+ * only when every option is on that command's curated safe set (#150).
+ * Extras never re-open that path: write/exec-capable invocations of
+ * default-allowlisted commands gate regardless of `extraWhitelist`.
+ * Everything else is false and must go through the approval dialog.
  */
 export function isWhitelistedCommand(command: string, extraWhitelist: string[] = []): boolean {
 	// Fail closed, first and unconditionally: no metacharacter-carrying
@@ -104,23 +384,29 @@ export function isWhitelistedCommand(command: string, extraWhitelist: string[] =
 		const seg = rawSegment.trim();
 		if (seg === "") continue;
 		if (isDangerousSegment(seg)) return false;
-		if (!allowEverything && !isAllowedArgv(tokenizeSegment(seg), extraWhitelist)) return false;
+		if (!isAllowedArgv(tokenizeSegment(seg), extraWhitelist, allowEverything)) return false;
 	}
 	return true;
 }
 
 /** True when the tokenized segment matches the allowlist exactly (as argv). */
-function isAllowedArgv(argv: string[], extraWhitelist: string[]): boolean {
+function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything: boolean): boolean {
 	if (argv.length === 0) return false;
 	const [cmd, ...rest] = argv;
-	if (READ_ONLY_COMMANDS.has(cmd)) return true;
-	if (cmd === "git" && GIT_READ_ONLY_SUBCOMMANDS.has(rest[0] ?? "")) {
-		// `git <read-only-sub>` followed by flags only — no unflagged extras.
-		return rest.slice(1).every((tok) => tok.startsWith("-"));
+	// Inert commands: harmless with any arguments.
+	if (INERT_COMMANDS.has(cmd)) return true;
+	// Option-aware commands (#150): curated safe-flag sets only. These are
+	// checked BEFORE extras and the `*` fast path, so a write/exec-capable
+	// invocation of a default-allowlisted command (find -exec, git diff
+	// --output, git branch -D, ...) gates regardless of COCONUT_BASH_WHITELIST.
+	if (cmd === "find") return isFindAllowed(rest);
+	if (cmd === "git") {
+		const sub = rest[0] ?? "";
+		const spec = GIT_SUBCOMMAND_SPECS[sub];
+		if (spec) return isGitSubcommandAllowed(spec, rest.slice(1));
 	}
-	// COCONUT_BASH_WHITELIST entries match the argv prefix exactly (an entry
-	// like "go test" needs argv ["go", "test", ...]); anything after the
-	// entry's tokens is allowed, as the env var is an explicit operator opt-in.
+	// Everything else: the `*` fast path, then exact argv-prefix extras.
+	if (allowEverything) return true;
 	return extraWhitelist.some((entry) => matchesExtraEntry(entry, argv));
 }
 
@@ -172,8 +458,8 @@ function decodeAnsiCEscapes(word: string): string {
  * shell removes for every quoting form that can reach here, so any dangerous
  * effective name (`rm`, `sudo`, ...) survives as the same dangerous name.
  * `$(` is excluded by the metacharacter gate before this runs; `$VAR`-style
- * variable indirection is a residual `*`-mode limitation tracked in #150,
- * not a quoting form this function claims to cover.
+ * variable indirection is a residual `*`-mode limitation (documented in the
+ * README), not a quoting form this function claims to cover.
  */
 function stripShellQuoting(word: string): string {
 	return decodeAnsiCEscapes(word)

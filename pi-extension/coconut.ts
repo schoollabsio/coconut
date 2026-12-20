@@ -332,7 +332,7 @@ You are running inside the Coconut desktop app. Its environment differs from a s
   - If the user dismisses a proposal, do NOT retry the same edit. Stop and wait — the user will follow up in chat with what to change.
 - Use \`show_content\` to display markdown documents (reports, plans, notes, summaries) in the user's content panel. It is NOT a file-writing tool: it creates no project files and modifies nothing — use \`propose_edit\` for anything that belongs in the project.
 - When the user asks to be SHOWN something ("show me…", "let me see…", "display…") — or your reply would be a long document, table, list, or code block — render it with \`show_content\` instead of stating it inline. To show an existing file, pass \`file\` (you do not need to reproduce its contents); to render a document you compose, pass \`path\` + \`content\`. Keep the chat reply itself short (a sentence pointing at the panel); the panel is the reading surface, chat is the conversation.
-- \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Whitelisted commands (ls, grep, cat, git status, etc.) run without approval; anything else opens an approval dialog. A command is killed after 60 seconds by default — for a slow-but-legitimate command pass \`timeoutSeconds\` (e.g. 180), and never run a long-running server in the foreground: pass \`background: true\` and the command launches detached, returning immediately with a log path under \`.coconut/logs/\` you can follow with \`read\`.
+- \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Curated read-only commands (ls, grep, cat, git status/diff/log/show, find with read-only predicates, etc.) run without approval — but only with options from each command's curated safe set; anything else (including write/exec-capable options like \`find -exec\` or \`git diff --output\`) opens an approval dialog. A command is killed after 60 seconds by default — for a slow-but-legitimate command pass \`timeoutSeconds\` (e.g. 180), and never run a long-running server in the foreground: pass \`background: true\` and the command launches detached, returning immediately with a log path under \`.coconut/logs/\` you can follow with \`read\`.
 - Every tool call requires three fields: \`what\`, \`why\`, and \`groupLabel\`. \`what\` is a concise summary of the action and \`why\` is the rationale — the user reads both in the chat timeline. \`groupLabel\` is a **human-readable** label (e.g. "Search for todo auto-completion logic", "Implement changes to auto-completion logic") that groups independent tool calls that belong together — reading 3 files before editing them, or a read/edit/verify cycle. All calls with the same \`groupLabel\` string collapse into one expandable group in the chat timeline, making it easier for the user to review. It should concisely communicate the underlying intended outcome of the grouped tool calls.
 - Each agent has a per-agent env file at \`$COCONUT_AGENT_ENV\` (discover the path with \`echo $COCONUT_AGENT_ENV\`). It is sourced before every \`run\` command, so you can persist PATH additions and other environment setup (e.g. \`export PATH="/usr/local/go/bin:$PATH"\`) without hardcoding absolute paths in every command.
 `;
@@ -344,9 +344,12 @@ You are running inside the Coconut desktop app. Its environment differs from a s
 export default function (pi: ExtensionAPI) {
 	// Extra comma-separated bash whitelist argv prefixes from the environment
 	// (COCONUT_BASH_WHITELIST). These are merged into the exact-argv allowlist
-	// checked by isWhitelistedCommand (bash-gating.ts); the metacharacter gate
+	// checked by isWhitelistedCommand (bash-gating.ts). The metacharacter gate
 	// there applies regardless, so extra prefixes cannot re-open a silent-run
-	// hole for commands containing `&`, `$(`, backticks, `<`, `>`, or newlines.
+	// hole for commands containing `&`, `$(`, backticks, `<`, `>`, or newlines;
+	// and the option-aware curation there (#150) means extras (including `*`)
+	// cannot re-whitelist write/exec-capable invocations of default-allowlisted
+	// commands (`find -exec`, `git diff --output`, `git branch -D`, ...).
 	const bashWhitelist = (process.env.COCONUT_BASH_WHITELIST ?? "")
 		.split(",")
 		.map((s) => s.trim())

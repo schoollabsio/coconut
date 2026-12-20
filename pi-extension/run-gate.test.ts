@@ -1,15 +1,17 @@
 /**
  * run-gate.test.ts — `bun test pi-extension/run-gate.test.ts`
  *
- * Execute-level coverage of the `run` tool's approval gate (#149): the gate
- * as wired in coconut.ts, driven through the real tool registration with a
- * fake pi ExtensionAPI and a mock ctx.ui.confirm.
+ * Execute-level coverage of the `run` tool's approval gate (#149, #150): the
+ * gate as wired in coconut.ts, driven through the real tool registration with
+ * a fake pi ExtensionAPI and a mock ctx.ui.confirm.
  *
  * The bypass payloads are never executed: ctx.ui.confirm always answers
  * "dismissed", so a gated command must not run — the tests assert the marker
  * files a buggy gate would create are absent. The only commands that actually
- * execute are benign (pwd/echo/printf/touch inside a temp dir), used to prove
- * the silent path and the approved path behave.
+ * execute are benign (pwd/echo/printf/touch/find/ls inside a temp dir), used
+ * to prove the silent path and the approved path behave. The write/exec-capable
+ * #150 payloads (`find -exec`, `git diff --output`, `git branch -D`) are only
+ * ever dismissed, never approved, so nothing destructive can run.
  *
  * pi-coding-agent and typebox are not installed for pi-extension's bun:test
  * job (no lockfile there), so both are mocked; the gate logic itself is the
@@ -198,5 +200,53 @@ describe("run tool approval gate (execute level, #149)", () => {
 		expect(gated).toHaveLength(1);
 		expect(declined.details.approved).toBe(false);
 		expect(existsSync(marker)).toBe(false);
+	});
+
+	// #150: write/exec-capable options of default-allowlisted commands must
+	// reach the approval dialog. These payloads are NEVER executed — confirm
+	// always answers "dismissed" and the tests assert the side effects a
+	// buggy gate would have produced are absent.
+	test("write/exec-capable options of allowlisted commands hit the dialog and do NOT run on dismissal", async () => {
+		const marker = join(cwd, "find-exec.marker");
+		const outFile = join(cwd, "diff-output.txt");
+		const payloads = [
+			`find . -exec touch ${marker} \\;`,
+			`git diff --output=${outFile}`,
+			"git branch -D victim", // destructive: classified via the dialog, never executed
+			"git branch --delete victim",
+			`find . -delete`,
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc150-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // find -exec never ran
+		expect(existsSync(outFile)).toBe(false); // git diff --output never wrote
+	});
+
+	test("legitimate curated invocations still run silently end-to-end", async () => {
+		// The cwd is a scratch temp dir; `find`/`ls` over it are benign.
+		for (const [i, command] of ["find . -name '*.md'", "ls -la"].entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc150-ok-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+			);
+			expect(calls).toHaveLength(0);
+			expect(result.details.exitCode).toBe(0);
+		}
 	});
 });

@@ -100,14 +100,15 @@ describe("exact-argv allowlist — legitimate invocations stay whitelisted", () 
 });
 
 describe("exact-argv allowlist — argv matching, not prefix matching", () => {
-	test("git subcommands take flags only — unflagged extra tokens gate", () => {
+	test("git subcommands take curated flags/refs only — anything else gates", () => {
 		expect(isWhitelistedCommand("git status")).toBe(true);
 		expect(isWhitelistedCommand("git status --short")).toBe(true);
 		expect(isWhitelistedCommand("git status HEAD")).toBe(false);
 		expect(isWhitelistedCommand("git diff HEAD~1")).toBe(false);
-		// Conservative false positive we accept: `git show HEAD` / `git log <ref>`
-		// gate for approval until #150 decides how git invocations are handled.
-		expect(isWhitelistedCommand("git show HEAD")).toBe(false);
+		// #150: `git show`/`git log` now accept HEAD-relative refs, so the
+		// conservative false positive is gone.
+		expect(isWhitelistedCommand("git show HEAD")).toBe(true);
+		expect(isWhitelistedCommand("git log HEAD~1")).toBe(true);
 	});
 
 	test("non-read-only git subcommands gate", () => {
@@ -210,5 +211,228 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 		// ANSI-C decoding must not break innocuous quoted words either.
 		expect(isWhitelistedCommand("echo $'\\x48ello'", extra)).toBe(true);
 		expect(isWhitelistedCommand("grep $'\\101' bar.txt", extra)).toBe(true);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// #150: option-aware curation — write/exec-capable options of
+// default-allowlisted commands must never classify as whitelisted.
+//
+// Payloads here are CLASSIFIED, never executed — including the destructive
+// ones (`git branch -D victim`, `find . -delete`, `find . -exec ...`).
+// ---------------------------------------------------------------------------
+
+describe("#150 option-aware gating — find", () => {
+	const WRITE_EXEC_PAYLOADS = [
+		"find . -exec touch /tmp/x \\;",
+		"find . -execdir touch {} \\;",
+		"find . -ok touch {} \\;",
+		"find . -okdir touch {} \\;",
+		"find . -delete",
+		"find . -fls out.txt",
+		"find . -fprint out.txt",
+		"find . -fprint0 out.txt",
+		"find . -fprintf out.txt %p",
+		"find . -name x -o -exec id \\;",
+		"find . -type f -delete",
+	];
+	for (const payload of WRITE_EXEC_PAYLOADS) {
+		test(`write/exec payload is NOT whitelisted: ${JSON.stringify(payload)}`, () => {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		});
+	}
+
+	const LEGITIMATE = [
+		"find . -name '*.ts'",
+		"find . -type f",
+		"find src -name '*.go' -print",
+		"find . -iname '*.md' -o -iname '*.txt'",
+		"find . -mtime -5",
+		"find . -maxdepth 2 -name '*.ts' -print0",
+		"find . -size +1M -ls",
+	];
+	for (const command of LEGITIMATE) {
+		test(`legitimate find stays whitelisted: ${JSON.stringify(command)}`, () => {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		});
+	}
+
+	test("unknown find options gate (fail closed, not just the known-bad list)", () => {
+		expect(isWhitelistedCommand("find . -D warn -name x")).toBe(false);
+		// A value slot cannot smuggle an option past the predicate.
+		expect(isWhitelistedCommand("find . -name -exec")).toBe(false);
+	});
+});
+
+describe("#150 option-aware gating — git diff", () => {
+	const WRITE_EXEC_PAYLOADS = [
+		"git diff --output=/tmp/x",
+		"git diff --output /tmp/x",
+		"git diff --stat --output=/tmp/x",
+		"git diff --ext-diff",
+		"git diff --textconv",
+	];
+	for (const payload of WRITE_EXEC_PAYLOADS) {
+		test(`write/exec payload is NOT whitelisted: ${JSON.stringify(payload)}`, () => {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		});
+	}
+
+	const LEGITIMATE = [
+		"git diff",
+		"git diff --stat",
+		"git diff --shortstat",
+		"git diff --numstat",
+		"git diff --name-only",
+		"git diff --name-status",
+		"git diff --summary",
+		"git diff -p",
+		"git diff --patch --stat",
+		"git diff --quiet",
+		"git diff -s",
+		"git diff --no-patch",
+		"git diff --cached --stat",
+		"git diff -U3",
+		"git diff --no-ext-diff --stat",
+	];
+	for (const command of LEGITIMATE) {
+		test(`legitimate git diff stays whitelisted: ${JSON.stringify(command)}`, () => {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		});
+	}
+
+	test("any non-curated git diff flag gates", () => {
+		expect(isWhitelistedCommand("git diff --diff-filter=M")).toBe(false);
+		expect(isWhitelistedCommand("git diff --bogus-flag")).toBe(false);
+	});
+});
+
+describe("#150 option-aware gating — git branch", () => {
+	// Every mutating flag listed in #150, with and without operands.
+	// Classification-only: `git branch -D victim` is never executed.
+	const MUTATING_FLAGS = [
+		["-d", "--delete"],
+		["-D"],
+		["-m", "--move"],
+		["-M"],
+		["-c", "--copy"],
+		["-C"],
+		["-f", "--force"],
+		["--track"],
+		["-u", "--set-upstream-to"],
+		["--unset-upstream"],
+		["--edit-description"],
+		["--create-reflog"],
+	];
+	for (const flags of MUTATING_FLAGS) {
+		for (const flag of flags) {
+			test(`mutating flag gates: git branch ${flag} victim`, () => {
+				expect(isWhitelistedCommand(`git branch ${flag} victim`)).toBe(false);
+			});
+			test(`mutating flag gates even without operands: git branch ${flag}`, () => {
+				expect(isWhitelistedCommand(`git branch ${flag}`)).toBe(false);
+			});
+		}
+	}
+
+	test("git branch --set-upstream-to=value form gates too", () => {
+		expect(isWhitelistedCommand("git branch --set-upstream-to=origin/main main")).toBe(false);
+	});
+
+	const LEGITIMATE = [
+		"git branch",
+		"git branch -a",
+		"git branch -l",
+		"git branch --list",
+		"git branch -r",
+		"git branch --remotes",
+		"git branch --show-current",
+		"git branch --merged",
+		"git branch --no-merged",
+		"git branch -v",
+		"git branch --verbose",
+		"git branch -q",
+		"git branch --quiet",
+		"git branch -i",
+		"git branch --ignore-case",
+		"git branch --color",
+		"git branch --no-color",
+		"git branch --sort=-committerdate",
+		"git branch --format=%(refname)",
+		"git branch --column=never",
+		"git branch --points-at=HEAD",
+	];
+	for (const command of LEGITIMATE) {
+		test(`legitimate git branch stays whitelisted: ${JSON.stringify(command)}`, () => {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		});
+	}
+});
+
+describe("#150 option-aware gating — git log / git show / git status", () => {
+	const LEGITIMATE = [
+		"git log",
+		"git log --oneline",
+		"git log --oneline -5",
+		"git log --graph --decorate",
+		"git log --stat",
+		"git log --all",
+		"git log --pretty=format:%h",
+		"git log --grep=TODO",
+		"git log HEAD",
+		"git log HEAD~1",
+		"git show HEAD",
+		"git show HEAD~2",
+		"git show --stat",
+		"git status",
+		"git status --short",
+		"git status --porcelain=v1",
+		"git status -b",
+	];
+	for (const command of LEGITIMATE) {
+		test(`legitimate invocation stays whitelisted: ${JSON.stringify(command)}`, () => {
+			expect(isWhitelistedCommand(command)).toBe(true);
+		});
+	}
+
+	test("non-curated flags gate even on the inert-feeling read-only subcommands", () => {
+		expect(isWhitelistedCommand("git log --bogus")).toBe(false);
+		expect(isWhitelistedCommand("git log -- src/x.ts")).toBe(false); // unflagged path token
+		expect(isWhitelistedCommand("git show v1.0")).toBe(false); // arbitrary tags/branches gate
+		expect(isWhitelistedCommand("git status some/path")).toBe(false);
+	});
+});
+
+describe("#150 — COCONUT_BASH_WHITELIST extras cannot re-open the hole", () => {
+	const WRITE_EXEC_PAYLOADS = [
+		"find . -exec touch /tmp/x \\;",
+		"find . -delete",
+		"git diff --output=/tmp/x",
+		"git branch -D victim",
+		"git branch --delete victim",
+		"git branch --move victim safe",
+	];
+	// Extras that name the default commands themselves must not re-whitelist
+	// their write/exec-capable invocations; neither may `*`.
+	for (const extra of [["find"], ["git"], ["git branch"], ["git diff"], ["*"]]) {
+		for (const payload of WRITE_EXEC_PAYLOADS) {
+			test(`gated with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("extras still work for non-default commands", () => {
+		const extra = ["go test", "make"];
+		expect(isWhitelistedCommand("go test ./...", extra)).toBe(true);
+		expect(isWhitelistedCommand("make build", extra)).toBe(true);
+		expect(isWhitelistedCommand("npm run build", extra)).toBe(false);
+	});
+
+	test("legitimate invocations stay silent even with extras present", () => {
+		const extra = ["find", "git", "*"];
+		for (const command of ["find . -name '*.ts'", "git diff --stat", "git log --oneline", "git show HEAD", "git status", "ls -la"]) {
+			expect(isWhitelistedCommand(command, extra)).toBe(true);
+		}
 	});
 });
