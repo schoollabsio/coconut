@@ -202,7 +202,7 @@ export async function discover(client: BackendClient, payload: CustomProviderDis
  * backend re-validates; problems come back as the message to show. Resolves
  * to null on success.
  */
-export async function persist(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
+async function persistOnce(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
   const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
   if (!cur.ok || !cur.payload) return cur.error?.message ?? 'failed to read settings'
   if (store.state.settingsDraft != null && store.state.settingsDraft !== cur.payload.yaml) {
@@ -211,6 +211,28 @@ export async function persist(client: BackendClient, patch: (yaml: string) => st
   const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: patch(cur.payload.yaml) })
   if (resp.ok) return null
   return saveFailureMessage(resp)
+}
+
+/**
+ * The settings.get → settings.save round trips run one at a time, in call
+ * order (review finding): a remove and a concurrent edit-submit (or a second
+ * remove) each read the freshest YAML only after the previous save landed, so
+ * a stale base can never win and resurrect a removed provider. The UI's
+ * single mutation lock keeps the section serialized; this is the
+ * action-level backstop for the same invariant.
+ */
+let persistChain: Promise<unknown> = Promise.resolve()
+
+export function persist(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
+  const run = persistChain.then(
+    () => persistOnce(client, patch),
+    () => persistOnce(client, patch),
+  )
+  persistChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
 }
 
 /** A rejected save shows the validator's problems joined, else the raw error. */
