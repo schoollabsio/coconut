@@ -5,6 +5,9 @@
 # Enforces formatting/linting/coverage on every commit:
 #   - Go:      gofmt -w on staged .go files (auto-formats them in place).
 #   - Frontend: eslint --fix over frontend/src when staged .ts/.tsx files exist.
+#   - Frontend: bindings bootstrap — regenerates frontend/bindings/ (machine-
+#     generated, gitignored) via frontend/scripts/ensure-bindings.mjs before
+#     the suite runs, so a fresh clone never fails on missing bindings.
 #   - Frontend: coverage ratchet — runs the full suite with coverage via
 #     frontend/scripts/coverage-ratchet.mjs when a frontend/src .ts/.tsx file
 #     is staged. The gate blocks the commit on a test failure or when
@@ -90,6 +93,17 @@ if [ "$has_frontend" -eq 1 ] && [ -d "$frontend_dir" ]; then
     if [ "${#fixed[@]}" -gt 0 ]; then
       git -C "$repo_root" add "${fixed[@]}"
     fi
+  fi
+
+  # --- Frontend: bindings bootstrap -----------------------------------------
+  # The coverage ratchet below spawns vitest directly (bypassing npm's
+  # pretest hook), so regenerate frontend/bindings/ (machine-generated,
+  # gitignored) here first; otherwise a fresh clone fails on the missing
+  # '../bindings/...' imports.
+  if ! node "$frontend_dir/scripts/ensure-bindings.mjs"; then
+    echo "pre-commit: could not regenerate frontend/bindings (see ensure-bindings output above)." >&2
+    echo "         Install the wails v3 CLI per README ## Develop, then retry the commit." >&2
+    exit 1
   fi
 
   # --- Frontend: coverage ratchet ------------------------------------------
