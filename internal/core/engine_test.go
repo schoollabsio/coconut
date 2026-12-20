@@ -160,7 +160,7 @@ func sendCommand(t *testing.T, e *Engine, name string, payload any) protocol.Com
 	t.Helper()
 	req := map[string]any{"type": "command", "id": "t-" + name, "name": name, "payload": payload}
 	raw, _ := json.Marshal(req)
-	respBytes := e.HandleCommand(raw)
+	respBytes := e.HandleCommand(context.Background(), raw)
 	var resp protocol.CommandResponse
 	if err := json.Unmarshal(respBytes, &resp); err != nil {
 		t.Fatalf("response not JSON: %v (%s)", err, respBytes)

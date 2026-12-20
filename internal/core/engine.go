@@ -15,6 +15,7 @@ import (
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/update"
 )
 
 // EngineConfig wires the engine to its environment. Emit is invoked on
@@ -44,6 +45,18 @@ type EngineConfig struct {
 	PickDir       func() (string, error) // native directory dialog
 	Emit          func(env any)
 	Boot          *BootSpec // optional one-shot bootstrap target
+
+	// Update feature (issue #102). CurrentVersion is the stamped
+	// main.version; Quit is wired by app.go at attach time (wails
+	// application quit). UpdatePublicKey carries the embedded minisign
+	// public key (#101's internal/update/publickey.go constant — added
+	// alongside the pinned CurrentVersion/Quit pair because that
+	// constant does not exist until #101 lands and internal/core must
+	// stay compilable without it); an empty key fails closed
+	// (verification_failed), so install can never succeed before #101.
+	CurrentVersion  string
+	Quit            func()
+	UpdatePublicKey string
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
@@ -85,6 +98,11 @@ type Engine struct {
 	// async helper command continuations
 	helperContCounter int64
 	helperConts       map[int64]func(resp pilogin.Response, err error)
+
+	// update.* test seams (package-internal; nil → internal/update's
+	// production defaults). See update.go.
+	updateSpawn       func(pid int, targetApp, stagedBundle, configDir string) error
+	updateOpenBrowser func(url string) error
 
 	// stream coalescing (docs/plans/PLAN.md §10.1)
 	pendingStreams map[string]any
@@ -194,6 +212,16 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 			e.state.agentName = e.state.app.ws(e.state.workspacePath).agent(slug).Name
 		}
 	}
+	// Seed the update slice from the shared cache-read path (pinned:
+	// "snapshot() and the check use the same cache-read path"). Zero
+	// network at boot; sibling windows share the cache file. The slice
+	// is always present (defaults to available:false until a check
+	// runs) and is NOT reset by resetAgent.
+	if cached, ok := update.CachedResult(cfg.ConfigDir, cfg.CurrentVersion); ok {
+		e.state.update = cached
+	} else {
+		e.state.update = protocol.UpdateCheckResult{CurrentVersion: cfg.CurrentVersion}
+	}
 	return e, nil
 }
 
@@ -227,8 +255,10 @@ func (e *Engine) Shutdown() {
 }
 
 // HandleCommand processes one serialized command envelope and returns
-// the serialized command_response. Called from wails bindings.
-func (e *Engine) HandleCommand(raw []byte) []byte {
+// the serialized command_response. Called from wails bindings. ctx is
+// the caller's context (cancellation reaches the off-actor update
+// flows).
+func (e *Engine) HandleCommand(ctx context.Context, raw []byte) []byte {
 	cmd, err := protocol.ParseCommand(raw)
 	if err != nil {
 		resp := protocol.ErrResponse("", "bad_envelope", err.Error())
@@ -240,6 +270,20 @@ func (e *Engine) HandleCommand(raw []byte) []byte {
 	// on the actor goroutine. Intercept here instead.
 	if cmd.Name == protocol.CmdWorkspacePick {
 		return e.handleWorkspacePickOffActor(cmd)
+	}
+
+	// update.* (issue #102) intercepts off-actor, the workspace.pick
+	// pattern: check/install can block on the network for seconds to
+	// minutes and must never run on the actor. update.check forwards its
+	// computed result to the actor (single writer of the update slice +
+	// sequenced event); install/open_release respond directly.
+	switch cmd.Name {
+	case protocol.CmdUpdateCheck:
+		return e.handleUpdateCheckOffActor(cmd, ctx)
+	case protocol.CmdUpdateInstall:
+		return e.handleUpdateInstallOffActor(cmd, ctx)
+	case protocol.CmdUpdateOpenRelease:
+		return e.handleUpdateOpenReleaseOffActor(cmd)
 	}
 
 	respond := make(chan []byte, 1)
@@ -293,6 +337,8 @@ func (e *Engine) handle(in input) {
 		}
 	case flushInput:
 		e.flushStreamsLocked()
+	case updateCheckedInput:
+		e.onUpdateChecked(v)
 	case windowStateInput:
 		e.emitEvent(protocol.EvWindowStateChanged,
 			protocol.WindowStatePayload{Fullscreen: v.fullscreen}, "")
