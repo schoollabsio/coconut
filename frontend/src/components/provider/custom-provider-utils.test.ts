@@ -13,7 +13,7 @@ import {
   type DraftForm,
 } from './custom-provider-utils'
 import type { CustomProviderInfo, CustomProviderListResult } from '../../protocol'
-import { upsertProvider } from '../../yaml-patch'
+import { removeProvider, upsertProvider } from '../../yaml-patch'
 
 const BUILTINS = ['anthropic', 'openai', 'github-copilot']
 
@@ -330,5 +330,70 @@ describe('persistUpsert', () => {
     const saved = (calls[1].payload as { yaml: string }).yaml
     expect(saved).toMatch(/^providers:$/m)
     expect(saved).toMatch(/^ {2}p1:$/m)
+  })
+})
+
+describe('concurrent persist round trips (review finding: remove mutation lock)', () => {
+  // A stateful backend stub: settings.get returns the currently saved YAML
+  // and settings.save replaces it — a mutation reads, patches and saves.
+  function statefulClient(initial: string) {
+    let current = initial
+    const seenReads: string[] = []
+    const command = (name: string, payload?: unknown): Promise<CommandResponse<unknown>> => {
+      switch (name) {
+        case Cmd.SettingsGet:
+          seenReads.push(current)
+          return Promise.resolve(ok({ yaml: current }))
+        case Cmd.SettingsSave: {
+          current = (payload as { yaml: string }).yaml
+          return Promise.resolve(ok({ valid: true }))
+        }
+        default:
+          return Promise.resolve(ok({}))
+      }
+    }
+    return { client: { command } as never, current: () => current, seenReads }
+  }
+
+  const TWO_PROVIDERS = [
+    'provider: anthropic',
+    'providers:',
+    '  alpha:',
+    '    baseUrl: https://alpha.example.com/v1',
+    '    api: openai-completions',
+    '  beta:',
+    '    baseUrl: https://beta.example.com/v1',
+    '    api: openai-completions',
+    'bashWhitelist: [ls]',
+  ].join('\n')
+
+  it('two interleaved removes do not resurrect a provider', async () => {
+    // The reviewer's action-level repro: two concurrent remove patches
+    // against the same base — without serialization the last save wins with
+    // a stale base and the other provider survives.
+    const stub = statefulClient(TWO_PROVIDERS)
+    await Promise.all([
+      persist(stub.client, (yaml) => removeProvider(yaml, 'alpha')),
+      persist(stub.client, (yaml) => removeProvider(yaml, 'beta')),
+    ])
+    expect(stub.current(), 'both removes must land — no resurrection').not.toMatch(/^ {2}alpha:/m)
+    expect(stub.current()).not.toMatch(/^ {2}beta:/m)
+  })
+
+  it('a mutation queued behind another re-reads the YAML after the first save lands', async () => {
+    const stub = statefulClient(TWO_PROVIDERS)
+    const removal = persist(stub.client, (yaml) => removeProvider(yaml, 'beta'))
+    const upsert = persistUpsert(stub.client, {
+      id: 'alpha',
+      baseUrl: 'https://alpha.example.com/v1',
+      api: 'openai-completions',
+      apiKey: 'sk-new',
+    })
+    await Promise.all([removal, upsert])
+    // The second round trip must read the post-remove YAML (beta already
+    // gone), so its patch can never write a stale base back.
+    expect(stub.seenReads[1]).not.toMatch(/^ {2}beta:/m)
+    expect(stub.current()).toContain('sk-new')
+    expect(stub.current()).not.toMatch(/^ {2}beta:/m)
   })
 })
