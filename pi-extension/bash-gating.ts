@@ -27,15 +27,20 @@
  *
  * This is an approval heuristic, not a sandbox: `COCONUT_BASH_WHITELIST`
  * extras (especially `*`) are an explicit operator opt-in for OTHER commands,
- * and `$VAR` indirection is not resolved here. Exec wrappers (`sh`/`bash`/…
- * with `-c`, `command`, `env`, `nohup`, `xargs`, `exec`) never match extras
- * or `*` at all, and git global options (`-C`, `-c`, `--git-dir=`, …) are
- * skipped before the curated subcommand spec is resolved (#167 review round
- * 2), so neither can route a write/exec-capable invocation of a
- * default-allowlisted command past the curated checks. But within the default
- * allowlist the silent-run path fails closed: every write/exec-capable
- * option of a default-allowlisted command reaches the user via the
- * `coconut://run` dialog, regardless of extras.
+ * and `$VAR` indirection is not resolved here. Known exec wrappers (`sh`/
+ * `bash`/… with `-c`, interpreters, `command`, `env`, `nohup`, `xargs`,
+ * `exec`, …) never match extras or `*` at all, and git global options are
+ * resolved before the curated subcommand spec (#167 review round 2) — with
+ * the config-injecting ones (`-c`, `--config-env`) rejected outright, since
+ * they can make a "read-only" subcommand run an external program (#167
+ * review round 3, finding 1). The wrapper denylist is a best-effort blocklist
+ * and NOT exhaustive: an unlisted interpreter or runner can still execute
+ * arbitrary code under the `*` opt-in, which remains an explicit operator
+ * choice (README, Limitations). But within the default allowlist the
+ * silent-run path fails closed: every write/exec-capable option of a
+ * default-allowlisted command reaches the user via the `coconut://run`
+ * dialog, regardless of extras, whether the command is spelled with a path
+ * prefix (`/usr/bin/git branch -D …`) or bare.
  */
 
 // Commands that are inert with any arguments (their arguments are paths,
@@ -305,14 +310,21 @@ const GIT_SUBCOMMAND_SPECS: Record<string, GitSubcommandSpec> = {
 // spec lookup misses and extras/`*` re-open the silent write/exec hole.
 // A leading option outside these sets fails closed (gates) rather than risk
 // a spec miss.
+//
+// `-c`/`--config-env` are deliberately ABSENT (PR #167 review round 3,
+// finding 1): unlike the others they DO change what the subcommand does —
+// config keys like `core.fsmonitor`, `diff.external`, and `core.pager` make
+// git execute an external program (verified end-to-end with git 2.39.5:
+// `git -c 'core.fsmonitor=touch${IFS}/tmp/x' status` ran `touch /tmp/x`
+// while whitelisted). A `-c` value could also smuggle metacharacter-free
+// hook names via `${IFS}`. Any use of `-c`/`--config-env` therefore fails
+// closed as an unrecognized leading option and reaches the approval dialog.
 const GIT_GLOBAL_VALUE_OPTS = new Set([
 	"-C",
-	"-c",
 	"--git-dir",
 	"--work-tree",
 	"--namespace",
 	"--super-prefix",
-	"--config-env",
 ]);
 const GIT_GLOBAL_FLAG_OPTS = new Set([
 	"--no-pager",
@@ -359,30 +371,90 @@ function isGitSubcommandAllowed(spec: GitSubcommandSpec, tokens: string[]): bool
 // COCONUT_BASH_WHITELIST.
 const DANGEROUS_LEADING = /^(rm|rmdir|unlink|sudo|mv|chmod|chown|dd|mkfs)(\s|$)/;
 
-// Exec wrappers (PR #167 review round 2, finding 2): the curation only
-// classifies when the segment's first token is literally `find`/`git`, and
-// the shell runs whatever follows a wrapper regardless — `command find .
-// -delete`, `env find . -delete`, `nohup find . -delete`, and `sh -c '...'`
-// all execute their inner command even though the outer word looks inert.
-// The gate cannot reliably parse the inner argv (an `sh -c '...'` string is
-// opaque; `env` mixes assignments, options, and the command), so wrappers
-// are NEVER whitelisted — not via extras, not even under `*`; they always
-// take the approval-dialog path. This also closes the pre-existing `*`-mode
-// residual in which `sh -c 'rm -rf /'` passed because DANGEROUS_LEADING only
-// inspected the leading word.
+// Exec wrappers (PR #167 review round 2, finding 2; expanded in round 3,
+// finding 2): the curation only classifies when the segment's first token
+// (by basename) is `find`/`git`, and the shell runs whatever follows a
+// wrapper regardless — `command find . -delete`, `env find . -delete`,
+// `nohup find . -delete`, `timeout 5 id`, `awk 'BEGIN{system("id")}'`, and
+// `sh -c '...'` all execute their inner command even though the outer word
+// looks inert. The gate cannot reliably parse the inner argv (an `sh -c '...'`
+// string is opaque; `env` mixes assignments, options, and the command), so
+// wrappers are NEVER whitelisted — not via extras, not even under `*`; they
+// always take the approval-dialog path.
+//
+// SCOPE (round 3, finding 2): this is a best-effort blocklist covering the
+// common shells, interpreters, and command runners — it is NOT exhaustive
+// (`busybox`-style multiplexers aside, an unlisted custom wrapper could
+// still run code). Under the `*` operator opt-in the residual risk is
+// documented in the README; `*` remains an explicit trust decision. The
+// names below are all checked by BASENAME, so path-qualified spellings
+// (`/usr/bin/python3 -c ...`, `/usr/bin/env ...`) hit this too.
 const EXEC_WRAPPERS = new Set([
+	// shells / shell-command runners
 	"sh",
 	"bash",
 	"zsh",
 	"dash",
 	"ksh",
 	"fish",
+	"csh",
+	"tcsh",
+	"ash",
+	"busybox",
 	"exec",
 	"command",
-	"env",
+	"eval",
 	"nohup",
 	"xargs",
+	"parallel",
+	"timeout",
+	"time",
+	"watch",
+	// interpreters (all accept -c/-e-style inline code)
+	"python",
+	"python2",
+	"python3",
+	"perl",
+	"ruby",
+	"node",
+	"nodejs",
+	"deno",
+	"bun",
+	"php",
+	"lua",
+	"luajit",
+	"tclsh",
+	"expect",
+	"awk",
+	"gawk",
+	"mawk",
+	"jq",
+	// priority / session / environment wrappers that run another program
+	"env",
+	"setsid",
+	"nice",
+	"renice",
+	"ionice",
+	"stdbuf",
+	"taskset",
+	"chroot",
+	"script",
+	"scriptreplay",
+	"start-stop-daemon",
+	// remote execution
+	"ssh",
+	"scp",
+	"sftp",
 ]);
+
+/** Path prefix strip: `/usr/bin/git` → `git`. Curation and denylist checks
+ * run on the basename so path-qualified spellings classify like bare ones
+ * (PR #167 review round 3, finding 3): `/usr/bin/find . -delete` and
+ * `/usr/bin/git branch -D victim` gate exactly like their bare forms. */
+function baseName(word: string): string {
+	const slash = word.lastIndexOf("/");
+	return slash === -1 ? word : word.slice(slash + 1);
+}
 
 // NOTE: tokenizeSegment (defined below) de-quotes/de-escapes every token
 // with stripShellQuoting before the allowlist sees it (review finding on PR
@@ -469,12 +541,17 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 	const [cmd, ...rest] = argv;
 	// Inert commands: harmless with any arguments.
 	if (INERT_COMMANDS.has(cmd)) return true;
+	// Curation and denylist checks run on the BASENAME of the leading token
+	// (#167 review round 3, finding 3), so path-qualified spellings
+	// (`/usr/bin/find . -delete`, `/usr/bin/git branch -D victim`) classify
+	// exactly like their bare forms under extras/`*`.
+	const baseCmd = baseName(cmd);
 	// Option-aware commands (#150): curated safe-flag sets only. These are
 	// checked BEFORE extras and the `*` fast path, so a write/exec-capable
 	// invocation of a default-allowlisted command (find -exec, git diff
 	// --output, git branch -D, ...) gates regardless of COCONUT_BASH_WHITELIST.
-	if (cmd === "find") return isFindAllowed(rest);
-	if (cmd === "git") {
+	if (baseCmd === "find") return isFindAllowed(rest);
+	if (baseCmd === "git") {
 		// Skip git global options before the subcommand (#167 review round 2,
 		// finding 1) so the curated spec is resolved on the REAL subcommand:
 		// `git -C /tmp diff --output=...`, `git --no-pager diff --output=...`,
@@ -570,12 +647,15 @@ function isDangerousSegment(seg: string): boolean {
 	// on the de-quoted/de-escaped leading word, not just the raw segment
 	// (review findings on PR #152): otherwise the `*` fast path would
 	// whitelist them.
-	const firstWord = seg.split(/\s+/)[0] ?? "";
-	if (DANGEROUS_LEADING.test(stripShellQuoting(firstWord))) return true;
+	const firstWord = stripShellQuoting(seg.split(/\s+/)[0] ?? "");
+	// Path-qualified spellings (`/usr/bin/rm -rf /`) are checked by basename
+	// too (#167 review round 3, finding 3).
+	if (DANGEROUS_LEADING.test(firstWord) || DANGEROUS_LEADING.test(baseName(firstWord))) return true;
 	// Exec wrappers are never whitelisted, extras or `*` included (see
-	// EXEC_WRAPPERS). Checked on the de-quoted first word so `"sh" -c ...`,
-	// `comm\and ...`, and `$"env" ...` reach the gate too.
-	if (EXEC_WRAPPERS.has(stripShellQuoting(firstWord))) return true;
+	// EXEC_WRAPPERS). Checked on the de-quoted first word (and its basename)
+	// so `"sh" -c ...`, `comm\and ...`, `$"env" ...`, and `/usr/bin/env ...`
+	// reach the gate too.
+	if (EXEC_WRAPPERS.has(firstWord) || EXEC_WRAPPERS.has(baseName(firstWord))) return true;
 	// Defense in depth: the metacharacter gate already rejects every `>`,
 	// quoted or not; this quote-aware check is kept so the segment-level rule
 	// stays correct if the gate is ever loosened.

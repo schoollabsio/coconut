@@ -120,12 +120,19 @@ in a second one.
     `--create-reflog`). Curation runs on the **de-quoted/de-escaped** argv —
     quotes and backslashes the shell would strip are removed from every token
     first, so `find . "-exec" touch x \;` and `find . \-delete` gate exactly
-    like their unquoted forms. Git **global options** (`-C <dir>`,
-    `-c <k=v>`, `--git-dir=<dir>`, `--work-tree=<dir>`, `--no-pager`, …) are
-    skipped before the subcommand is resolved, so `git -C /tmp diff
-    --output=<file>` gates exactly like `git diff --output=<file>`; an
-    unrecognized leading git option gates instead of falling through to
-    extras. `git show`/`git log` additionally accept HEAD-relative refs
+    like their unquoted forms, and on the **basename** of the leading token,
+    so path-qualified spellings (`/usr/bin/find . -delete`,
+    `/usr/bin/git branch -D victim`) gate exactly like their bare forms.
+    Git **global options** (`-C <dir>`, `--git-dir=<dir>`, `--work-tree=<dir>`,
+    `--no-pager`, …) are skipped before the subcommand is resolved, so
+    `git -C /tmp diff --output=<file>` gates exactly like
+    `git diff --output=<file>`; an unrecognized leading git option gates
+    instead of falling through to extras. `-c <k=v>` and `--config-env` are
+    **always gated**: they inject config that can make a "read-only"
+    subcommand execute an external program (`core.fsmonitor`,
+    `diff.external`, `core.pager`), so every use of them takes the approval
+    dialog (conservative false positive for `git -c core.pager=cat diff
+    --stat`). `git show`/`git log` additionally accept HEAD-relative refs
     (`HEAD`, `HEAD~1`, …); `git status HEAD` / `git diff HEAD~1` still gate
     (conservative false positives). Legitimate forms stay silent:
     `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
@@ -137,15 +144,23 @@ in a second one.
   `*` fast path — so extra prefixes (even `find`, `git`, or `*` itself) cannot
   re-open the silent-run hole for write/exec-capable invocations of
   default-allowlisted commands, whether plain (`find . -exec …`),
-  quoted/escaped (`find . "-exec" …`), or preceded by git global options
-  (`git -C /tmp diff --output=<file>`). **Exec wrappers are never
-  whitelisted at all** — not even under `*`: `sh`/`bash`/`zsh`/`dash`/`ksh`/
-  `fish` (including `-c` strings), `exec`, `command`, `env`, `nohup`, and
-  `xargs` always take the approval dialog, because the gate cannot see the
-  inner command they run. The entry `*` allows everything *not
+  quoted/escaped (`find . "-exec" …`), path-qualified
+  (`/usr/bin/git branch -D victim`), or preceded by git global options
+  (`git -C /tmp diff --output=<file>`). **Known exec wrappers are never
+  whitelisted at all** — not even under `*`: shells (`sh`/`bash`/`zsh`/`dash`/
+  `ksh`/`fish`/… including `-c` strings), interpreters (`python3 -c`,
+  `perl -e`, `awk`, `node -e`, `ruby -e`, …), command runners (`exec`,
+  `command`, `env`, `nohup`, `xargs`, `parallel`, `timeout`, `time`, `watch`,
+  `ssh`), and priority/session wrappers (`nice`, `setsid`, `stdbuf`, …) always
+  take the approval dialog, because the gate cannot see the inner command they
+  run (checked by basename, so `/usr/bin/env …` hits too). This denylist is
+  **best-effort, not exhaustive** — an unlisted program that can run code is
+  not caught, which is part of why `*` remains an explicit operator trust
+  decision (see Limitations). The entry `*` allows everything *not
   dangerous* for other commands — again subject to the metacharacter gate.
 - **Always gated** (never whitelisted): segments starting with `rm`, `rmdir`,
-  `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs`.
+  `unlink`, `sudo`, `mv`, `chmod`, `chown`, `dd`, `mkfs` (path-qualified
+  spellings included, by basename).
 
 Fully whitelisted commands run silently; anything else asks the user, and a
 decline blocks the call with `The user dismissed this command without

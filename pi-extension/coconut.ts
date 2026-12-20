@@ -350,10 +350,15 @@ export default function (pi: ExtensionAPI) {
 	// and the option-aware curation there (#150) means extras (including `*`)
 	// cannot re-whitelist write/exec-capable invocations of default-allowlisted
 	// commands (`find -exec`, `git diff --output`, `git branch -D`, ...),
-	// including quoted/escaped options, git global options before the
-	// subcommand (`git -C /tmp diff --output=...`), and exec wrappers
-	// (`sh -c ...`, `command`/`env`/`nohup find ...` — wrappers never match
-	// extras or `*` at all).
+	// including quoted/escaped options, path-qualified spellings
+	// (`/usr/bin/git branch -D victim` — curation classifies by basename),
+	// git global options before the subcommand (`git -C /tmp diff
+	// --output=...`), and config injection (`git -c core.fsmonitor=... ...`,
+	// which always gates). Known exec wrappers (`sh -c ...`,
+	// `command`/`env`/`nohup find ...`, interpreters, `timeout`, `ssh`, ...) are
+	// a best-effort blocklist that never matches extras or `*`; it is not
+	// exhaustive, and `*` remains an explicit operator trust decision (README,
+	// Limitations).
 	const bashWhitelist = (process.env.COCONUT_BASH_WHITELIST ?? "")
 		.split(",")
 		.map((s) => s.trim())

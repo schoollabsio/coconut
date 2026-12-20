@@ -526,12 +526,14 @@ describe("#167 review round 2 — global options and exec wrappers cannot re-ope
 	});
 
 	test("legitimate global-option invocations stay whitelisted", () => {
-		// Global options do not change which subcommand runs, so resolved
-		// curated invocations stay silent — with and without extras.
+		// Global options that do not change which subcommand runs (nor inject
+		// config) stay silent — with and without extras. `-c`/`--config-env`
+		// are deliberately excluded: they can make the subcommand execute an
+		// external program (#167 review round 3, finding 1) and now gate
+		// (see the config-injection tests below).
 		const commands = [
 			"git -C /tmp status",
 			"git --no-pager log --oneline",
-			"git -c core.pager=cat diff --stat",
 			"git --git-dir=/tmp/g/.git status",
 			"git status",
 			"git diff --stat",
@@ -540,6 +542,103 @@ describe("#167 review round 2 — global options and exec wrappers cannot re-ope
 			for (const command of commands) {
 				expect(isWhitelistedCommand(command, extra)).toBe(true);
 			}
+		}
+	});
+});
+
+describe("#167 review round 3 — config injection, wrapper denylist, path prefixes", () => {
+	// Finding 1 (critical): `-c`/`--config-env` were in GIT_GLOBAL_VALUE_OPTS,
+	// so `git -c 'core.fsmonitor=touch${IFS}/tmp/x' status` and
+	// `git -c 'diff.external=touch${IFS}/tmp/x' diff` were whitelisted AND
+	// executed arbitrary commands in real git 2.39.5. They now fail closed as
+	// unrecognized leading options. Classification-only: payloads are strings
+	// passed to isWhitelistedCommand, never to a shell.
+	const CONFIG_INJECTION = [
+		"git -c core.fsmonitor=id status",
+		"git -c 'core.fsmonitor=touch${IFS}/tmp/FSM' status",
+		"git -c 'diff.external=touch${IFS}/tmp/EXT' diff",
+		"git -c core.pager=sh diff --stat",
+		"git -c core.pager=cat diff --stat", // previously blessed; now a conservative false positive
+		"git -c alias.st='!sh -c id' status",
+		"git --config-env core.pager PAGER diff --stat",
+		"git --config-env=core.pager=PAGER diff --stat",
+		"git --paginate -c core.pager=sh status",
+		"git -C /tmp -c core.fsmonitor=id status",
+	];
+	for (const extra of [[], ["git"], ["*"]]) {
+		for (const payload of CONFIG_INJECTION) {
+			test(`gated with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	// Finding 2 (medium): the exec-wrapper denylist was incomplete —
+	// interpreters and runners with inline-code / command-execution ability
+	// (`python3 -c`, `perl -e`, `awk 'BEGIN{system(...)}'`, `timeout 5 id`,
+	// ...) were whitelisted under `*`. The denylist is now expanded; the
+	// residual (it cannot enumerate every program that can run code) is
+	// documented in README/code rather than claimed closed.
+	const WRAPPER_PAYLOADS = [
+		"python3 -c 'import os'",
+		"python -c 'print(1)'",
+		"perl -e 'print 1'",
+		"awk 'BEGIN{print 1}'",
+		"gawk 'BEGIN{system(\"id\")}'",
+		"node -e 'x'",
+		"ruby -e 'puts 1'",
+		"timeout 5 id",
+		"time ls",
+		"nice id",
+		"setsid id",
+		"stdbuf -oL ls",
+		"taskset 1 id",
+		"watch ls",
+		"ssh host ls",
+		"busybox ls",
+		"eval ls",
+		"parallel id ::: a",
+		"/usr/bin/python3 -c 'import os'", // path-qualified interpreter (finding 3)
+		"/usr/bin/env id",
+		"/usr/bin/timeout 5 id",
+	];
+	for (const payload of WRAPPER_PAYLOADS) {
+		test(`wrapper never whitelisted, even under *: ${JSON.stringify(payload)}`, () => {
+			for (const extra of [["*"], ["python3"], ["timeout"], ["env"]]) {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			}
+		});
+	}
+
+	// Finding 3 (medium/low): path-prefixed spellings bypassed curation under
+	// `*` because the classifier only matched the literal first token
+	// `find`/`git`. Classification now runs on the basename of the leading
+	// token, so path-qualified write/exec payloads gate like bare ones.
+	const PATH_PREFIXED = [
+		"/usr/bin/find . -delete",
+		"/usr/bin/find . -exec id {} \\;",
+		"/usr/bin/git branch -D victim",
+		"/usr/bin/git diff --output=/tmp/x",
+		"/usr/bin/git -C /tmp diff --output=/tmp/x",
+		"/usr/bin/rm -rf /tmp/victim", // dangerous leading, path-qualified
+		"/bin/sh -c 'find . -delete'",
+		"/usr/bin/command find . -delete",
+	];
+	for (const extra of [[], ["find"], ["git"], ["*"]]) {
+		for (const payload of PATH_PREFIXED) {
+			test(`gated with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("path-qualified read-only invocations classify like their bare forms", () => {
+		// The basename rule cuts both ways: curated read-only invocations stay
+		// silent (conservative false positives still gate as before).
+		for (const extra of [[], ["*"]]) {
+			expect(isWhitelistedCommand("/usr/bin/find . -name '*.ts'", extra)).toBe(true);
+			expect(isWhitelistedCommand("/usr/bin/git diff --stat", extra)).toBe(true);
+			expect(isWhitelistedCommand("/usr/bin/git status", extra)).toBe(true);
 		}
 	});
 });
