@@ -15,6 +15,7 @@ import type {
   ContentDoc,
   ContentEntry,
   ToolCall,
+  UpdateCheckResult,
   WorkspaceInfo,
 } from './protocol'
 import type { Deadline } from './auto-approve'
@@ -83,6 +84,18 @@ export interface AutoApproveState {
   deadlines: Record<string, Deadline>
 }
 
+/** Default update slice for a snapshot without one (old backends): never
+ *  available, nothing to show. The backend is the only source of truth for
+ *  `update` — this is the silent "nothing known" resting state. */
+export const DEFAULT_UPDATE: UpdateCheckResult = {
+  available: false,
+  currentVersion: 'dev',
+  latestVersion: '',
+  releaseUrl: '',
+  notes: '',
+  error: '',
+}
+
 export interface UIState {
   connected: boolean
   lastBackendSeq: number
@@ -135,6 +148,19 @@ export interface UIState {
   expandedGroups: Set<string>
   /** Auto-approve clocks (UI-only; see AutoApproveState). */
   autoApprove: AutoApproveState
+  /** Stamped binary version (app.version; ldflags -X main.version). Fetched
+   *  once at boot by the update bootstrap hook — manager-level like the
+   *  workspace, NOT backend-snapshot state, so snapshotPatch never touches it. */
+  version: string
+  /** Update-feature slice (issue #103): backend-derived truth, wholesale
+   *  replaced by the snapshot patch and update.available events. Never
+   *  computed or re-derived client-side. */
+  update: UpdateCheckResult
+  /** The release tag the user dismissed (local UI state, localStorage-scoped,
+   *  version-scoped: a strictly newer latestVersion re-shows the chip; a
+   *  workspace/session reset does NOT clear it). Null when nothing is
+   *  dismissed. */
+  dismissedUpdateKey: string | null
 }
 
 export const initialState: UIState = {
@@ -169,4 +195,7 @@ export const initialState: UIState = {
   compaction: null,
   expandedGroups: new Set<string>(),
   autoApprove: { on: false, deadlines: {} },
+  version: 'dev',
+  update: DEFAULT_UPDATE,
+  dismissedUpdateKey: null,
 }
