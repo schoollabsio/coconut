@@ -35,7 +35,7 @@ export function Chat({ client }: { client: BackendClient }) {
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
   // The placeholder row is the plain generating case; an approval wait is
   // represented by the approval card itself.
-  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && !hasRunningTool
+  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && status !== 'awaiting_approval' && !hasRunningTool
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
     return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows
