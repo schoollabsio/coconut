@@ -9,6 +9,8 @@ import { ChatForm } from './chat/chat-form'
 import { ChatList } from './chat/chat-list'
 import { buildRailRows, type RenderRow } from './chat/chat-utils'
 import { useTailFollow } from './chat/use-tail-follow'
+import { ProviderModelCombobox } from './provider/provider-combobox'
+import { ThinkingControl } from './provider/thinking-control'
 
 /** Distance from the bottom treated as "still at the tail" — a tolerance for the
  *  user's own scrolling, not a detach trigger (streaming invalidates distance). */
@@ -33,7 +35,7 @@ export function Chat({ client }: { client: BackendClient }) {
   const showBusy = busy && !lastMsg?.streaming && !hasLiveThinking
   // The placeholder row is the plain generating case; an approval wait is
   // represented by the approval card itself.
-  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && !hasRunningTool
+  const plainBusy = showBusy && status !== 'awaiting_tool_approval' && status !== 'awaiting_approval' && !hasRunningTool
   const railRows = useMemo<RenderRow[]>(() => {
     const rows = buildRailRows(timeline, expandedGroups)
     return plainBusy ? [...rows, { kind: 'busy', key: 'busy', railKey: 'busy' }] : rows
@@ -170,6 +172,11 @@ export function Chat({ client }: { client: BackendClient }) {
         bodyRef={bodyRef}
         onScroll={onScroll}
       />
+      {/* Provider/model combobox + thinking level, right above the composer. */}
+      <div className="flex items-center gap-1 shrink-0 pt-1">
+        <ProviderModelCombobox client={client} />
+        <ThinkingControl client={client} />
+      </div>
       <ChatForm draft={draft} setDraft={setDraft} busy={busy} hasPending={pendingApprovals.length > 0} onApprove={approve} onSend={send} onCancel={cancel} onOpenContent={() => store.setContentModalOpen(true)} />
     </>
   )
