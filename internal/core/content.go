@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -116,42 +118,96 @@ func (e *Engine) rescanContentLibraryLocked() {
 	e.emitEvent(protocol.EvContentLibraryChanged, protocol.ContentLibraryPayload{Entries: e.state.contentLibrary}, "")
 }
 
+// openContentLibraryRootLocked resolves and verifies the agent's content
+// directory, returning it as an *os.Root anchored on a directory file
+// descriptor (#148). Every component from the resolved workspace root down
+// to content/ (.coconut, agents, <slug>, content) must be a real directory —
+// a symlinked component at any depth fails closed with an error instead of
+// being followed. All library writes go through the returned descriptor, so
+// a path swapped after verification cannot redirect them (no TOCTOU window).
+// The caller owns the Root and must Close it.
+func (e *Engine) openContentLibraryRootLocked() (*os.Root, error) {
+	return openContainedSubdir(e.state.workspacePath, ".coconut", "agents", e.state.agentSlug, "content")
+}
+
 // persistContentLocked writes one library entry atomically (PID-tmp +
 // rename; multiple windows share the dir). Name is identity: an existing
 // entry of the same name is overwritten, which also floats it to the top
 // of the mtime-sorted list. Best-effort: failures notify but never block
 // display. Actor-only.
+//
+// Containment (#148): the write goes through the verified content-dir file
+// descriptor (openContainedSubdir), never through the raw path — a
+// symlinked library component (or any ancestor) is a notified error and
+// nothing is written outside the workspace.
 func (e *Engine) persistContentLocked(name, content string) {
-	dir := contentDirFor(e.state.workspacePath, e.state.agentSlug)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	root, err := e.openContentLibraryRootLocked()
+	if err != nil {
 		e.notify("error", "content library: "+err.Error())
 		return
 	}
-	path := filepath.Join(dir, name)
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		e.notify("error", "content library: "+err.Error())
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	defer root.Close()
+	if err := writeContentEntryLocked(root, name, content); err != nil {
 		e.notify("error", "content library: "+err.Error())
 	}
+}
+
+// writeContentEntryLocked writes one entry through an already-verified
+// content-dir descriptor: PID-tmp file (0600) + atomic rename, both resolved
+// against the descriptor — never through the filesystem path — so the write
+// cannot land outside the verified directory even if the path is swapped
+// mid-flight. Actor-only.
+func writeContentEntryLocked(root *os.Root, name, content string) error {
+	tmp := fmt.Sprintf("%s.%d.tmp", name, os.Getpid())
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		_ = root.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	if err := root.Rename(tmp, name); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // dedupeContentName picks a free name for a Mode B snapshot copy: the name
 // itself when free (or holding identical bytes — re-showing the same file
 // just bumps mtime), otherwise stem-2.ext, stem-3.ext, …
-func dedupeContentName(dir, name string, data []byte) string {
+//
+// The scan reads through the verified content-dir descriptor (#148), so a
+// symlinked library path can never make the dedupe read land outside the
+// workspace. Name-selection semantics are unchanged.
+//
+// Note: the loop terminates as soon as a candidate is absent (ErrNotExist)
+// or holds identical bytes. If every candidate persistently returned some
+// other error (e.g. a name occupied by a directory → EISDIR on ReadAll is
+// tolerated here, but OpenFile itself erroring would not), the loop would
+// keep incrementing; this mirrors the structure of the pre-existing
+// os.ReadFile-based path and is acceptable because candidates are distinct
+// generated names inside a verified descriptor.
+func dedupeContentName(root *os.Root, name string, data []byte) string {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for candidate, i := name, 2; ; i++ {
-		existing, err := os.ReadFile(filepath.Join(dir, candidate))
+		f, err := root.OpenFile(candidate, os.O_RDONLY, 0)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, fs.ErrNotExist):
 			return candidate
-		case err == nil && bytes.Equal(existing, data):
-			return candidate
+		case err == nil:
+			existing, rerr := io.ReadAll(f)
+			f.Close()
+			if rerr == nil && bytes.Equal(existing, data) {
+				return candidate
+			}
 		}
 		candidate = fmt.Sprintf("%s-%d%s", stem, i, ext)
 	}
