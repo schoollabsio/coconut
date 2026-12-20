@@ -35,6 +35,7 @@ import {
 } from './store-clocks'
 import * as settingsDrafts from './store-draft'
 import * as authActions from './store-auth'
+import { loadDismissedUpdateKey } from './store-update'
 
 // The state shape lives in storeState.ts; re-exported so existing call sites
 // keep importing these types from './store'.
@@ -48,7 +49,7 @@ type Listener = () => void
  * the class — treat them as store-internal rather than part of its API.
  */
 export class UIStore implements EventCtx {
-  state: UIState = initialState
+  state: UIState = { ...initialState, dismissedUpdateKey: loadDismissedUpdateKey() }
 
   private listeners = new Set<Listener>()
   /** Stream payloads buffered until the next animation frame (§10.2). */

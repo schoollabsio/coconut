@@ -5,6 +5,7 @@ import { Events } from '@wailsio/runtime'
 import { pickApprovalToRespond, respondToApproval } from './approval-actions'
 import { refreshClock } from './approval-clock'
 import { store, useUIState } from './store'
+import { useUpdate } from './use-update'
 import { Chat } from './components/chat'
 import { ContentModal } from './components/content-modal'
 import { Header } from './components/header'
@@ -18,6 +19,11 @@ export default function App() {
   const connected = useUIState((s) => s.connected)
   const pendingApprovals = useUIState((s) => s.pendingApprovals)
   const focusedApprovalId = useUIState((s) => s.focusedApprovalId)
+
+  // Boot-time update wiring (issue #103): caches app.version once, then fires
+  // one fire-and-forget update.check after the snapshot lands. Never blocks
+  // the boot sequence below.
+  useUpdate(client)
 
   // NOTE: no "booted" ref guard — React StrictMode (dev) intentionally
   // mounts, cleans up, and re-mounts effects. A ref guard would skip the

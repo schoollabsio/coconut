@@ -7,6 +7,7 @@ import type { AgentSummary } from '../protocol'
 import { store, useUIState } from '../store'
 import { usePathFit } from '../use-path-fit'
 import { AutoApproveToggle } from './auto-approve-toggle'
+import { UpdateChip } from './update-chip'
 
 /** Header row: agent name + agent/session controls, workspace path (click
  *  to change), settings gear. (The provider/model picker moved to the
@@ -109,6 +110,7 @@ export function Header({ client }: { client: BackendClient }) {
       </button>
       <div className="ml-auto flex items-center gap-1">
         <AutoApproveToggle />
+        <UpdateChip client={client} />
         <button
           aria-label="Open settings"
           onClick={() => store.setSettingsOpen(true)}

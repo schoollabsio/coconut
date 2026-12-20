@@ -11,6 +11,7 @@ import type { Notification, UIState } from './store-state'
 import { AGENT_EVENT_HANDLERS, APPROVAL_EVENT_HANDLERS } from './store-agent-events'
 import { AUTH_EVENT_HANDLERS } from './store-auth-events'
 import { CONTENT_EVENT_HANDLERS, SESSION_EVENT_HANDLERS } from './store-content-events'
+import { UPDATE_EVENT_HANDLERS } from './store-update'
 
 /** The slice of UIStore an event handler may use. UIStore satisfies it
  *  structurally (`implements EventCtx`) and passes itself as `this`. */
@@ -40,4 +41,5 @@ export const EVENT_HANDLERS: Record<string, EventHandler> = {
   ...CONTENT_EVENT_HANDLERS,
   ...SESSION_EVENT_HANDLERS,
   ...AUTH_EVENT_HANDLERS,
+  ...UPDATE_EVENT_HANDLERS,
 }
