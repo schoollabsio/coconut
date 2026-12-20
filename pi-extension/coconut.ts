@@ -57,6 +57,7 @@ import {
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
+import { canonicalizeTarget } from "./workspace-path.ts";
 import { Type, type Static } from "typebox";
 import { exec, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -443,7 +444,13 @@ export default function (pi: ExtensionAPI) {
 		},
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const path = cleanPath(params.path);
-			const absPath = toAbsolute(ctx.cwd, path);
+			// Canonicalize BEFORE any read, edit-validation, or write (issue #151):
+			// absolute paths, `..` traversal, and symlinked targets/files resolve to
+			// the file that will actually be touched. The canonical path is what the
+			// approval card shows and what the write uses, so the user approves the
+			// real target; out-of-workspace results are surfaced in full (the
+			// frontend never auto-approves them).
+			const absPath = canonicalizeTarget(ctx.cwd, path);
 			const { what, why, steps, edits } = params;
 
 			// Queue the entire read → confirm → apply → write window on the target
@@ -490,9 +497,12 @@ export default function (pi: ExtensionAPI) {
 
 				// Approval gate — wire contract with the Go backend. No timeout:
 				// the request stays open until the user decides.
+				// `path` on the wire is the canonical target, never the raw argument:
+				// the backend renders its diff/title from it and the approval card
+				// shows it in full.
 				const approved = await ctx.ui.confirm(
 					"coconut://propose_edit",
-					JSON.stringify({ toolCallId, path, what, why, steps, edits }),
+					JSON.stringify({ toolCallId, path: absPath, what, why, steps, edits }),
 				);
 
 				if (!approved) {
@@ -503,7 +513,7 @@ export default function (pi: ExtensionAPI) {
 								text: "The user dismissed this edit proposal without approving it. Do NOT retry the same edit; the user will follow up in chat with what to change.",
 							},
 						],
-						details: { path, applied: false },
+						details: { path: absPath, applied: false },
 					};
 				}
 
@@ -518,11 +528,11 @@ export default function (pi: ExtensionAPI) {
 				await mkdir(dirname(absPath), { recursive: true });
 				await writeFile(absPath, next, "utf8");
 
-				let text = `Applied ${edits.length} edit(s) to ${path}`;
+				let text = `Applied ${edits.length} edit(s) to ${absPath}`;
 				if (notes.length > 0) text += `\nNote: ${notes.join("; ")}.`;
 				return {
 					content: [{ type: "text", text }],
-					details: { path, applied: true, ...(notes.length > 0 ? { notes } : {}) },
+					details: { path: absPath, applied: true, ...(notes.length > 0 ? { notes } : {}) },
 				};
 			});
 		},

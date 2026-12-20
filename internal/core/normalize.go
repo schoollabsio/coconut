@@ -464,23 +464,38 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		return
 	}
 
+	// Canonicalize the target before anything reads it (issue #151): resolve
+	// against the workspace, realpath the nearest existing ancestor (symlinked
+	// file or parent), append the un-existing tail. The diff, the title, and
+	// ApprovalRequest.Path all carry the canonical target, so the approval
+	// surface never shows a basename-only or un-resolved look-alike.
+	canonical := e.canonicalWorkspacePath(payload.Path)
+
+	// Containment (issue #151): an out-of-workspace target is never written
+	// silently — the approval card shows the full canonical path, and the
+	// frontend's auto-approve clock refuses to arm for it. Surface it here too,
+	// so the user sees the escape the moment the approval lands.
+	if !e.isInsideWorkspace(canonical) {
+		e.notify("warning", "propose_edit targets a path outside the workspace: "+canonical)
+	}
+
 	// Compute the display diff by applying edits in memory.
-	oldContent := e.readWorkspaceFile(payload.Path)
+	oldContent := e.readCanonicalFile(canonical)
 	newContent, err := applyEdits(oldContent, payload.Edits)
 	diff := ""
 	if err != nil {
 		diff = "(could not render diff: " + err.Error() + ")"
 	} else {
-		diff = buildUnifiedDiff(payload.Path, oldContent, newContent)
+		diff = buildUnifiedDiff(canonical, oldContent, newContent)
 	}
 
 	e.state.toolCounter++
 	approval := protocol.ApprovalRequest{
 		ID:         "ap-" + itoa(e.state.toolCounter),
 		Kind:       protocol.ApprovalKindProposeEdit,
-		Title:      "Edit " + filepath.Base(payload.Path),
+		Title:      "Edit " + canonical,
 		ToolCallID: payload.ToolCallID,
-		Path:       payload.Path,
+		Path:       canonical,
 		What:       payload.What,
 		Why:        payload.Why,
 		Steps:      payload.Steps,
@@ -540,15 +555,77 @@ func (e *Engine) registerApprovalLocked(approval protocol.ApprovalRequest, piReq
 // readWorkspaceFile resolves a path against the workspace and reads it.
 // Missing files yield "" (creation case).
 func (e *Engine) readWorkspaceFile(p string) string {
-	full := p
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(e.state.workspacePath, p)
-	}
+	return e.readCanonicalFile(e.canonicalWorkspacePath(p))
+}
+
+// readCanonicalFile reads an already-canonical absolute path; missing files
+// yield "" (the creation case).
+func (e *Engine) readCanonicalFile(full string) string {
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return ""
 	}
 	return string(b)
+}
+
+// workspaceRoot is the canonicalized workspace directory itself: symlink
+// components resolved so containment comparisons line up with the canonical
+// targets produced by canonicalWorkspacePath. Falls back to the lexical value
+// when the workspace directory itself cannot be resolved (should not happen —
+// the sidecar is launched inside it).
+func (e *Engine) workspaceRoot() string {
+	ws := e.state.workspacePath
+	if ws == "" {
+		return ws
+	}
+	if resolved, err := filepath.EvalSymlinks(ws); err == nil {
+		return resolved
+	}
+	return ws
+}
+
+// canonicalWorkspacePath resolves a propose_edit target to its canonical
+// absolute form (issue #151): relative paths resolve against the workspace,
+// then the nearest existing ancestor is symlink-resolved (filepath.EvalSymlinks)
+// and the un-existing tail is appended verbatim — so an absolute path outside
+// the workspace, a `..`-escaping relative path, a symlinked file, and a
+// symlinked parent dir all canonicalize to the file that would really be
+// written. This is the approval surface's single source of truth for the
+// target: the diff, the title, and ApprovalRequest.Path all use it.
+func (e *Engine) canonicalWorkspacePath(p string) string {
+	full := p
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(e.state.workspacePath, p)
+	}
+	var tail []string
+	cur := full
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			if len(tail) == 0 {
+				return resolved
+			}
+			return filepath.Join(append([]string{resolved}, tail...)...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			// Reached the filesystem root without a resolvable ancestor; keep the
+			// lexically resolved path.
+			return full
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
+}
+
+// isInsideWorkspace reports whether an already-canonical path is the workspace
+// itself or lies inside it. String containment only — callers canonicalize
+// first, so no `..` or symlink spelling survives.
+func (e *Engine) isInsideWorkspace(canonical string) bool {
+	ws := e.workspaceRoot()
+	if canonical == ws {
+		return true
+	}
+	return strings.HasPrefix(canonical, ws+string(os.PathSeparator))
 }
 
 // showContentMaxBytes caps file-mode renders (the panel displays the whole
