@@ -40,16 +40,16 @@ func (updateCheckedInput) coreInput() {}
 // window's real seq (pinned: a cache-served check emits no event; the
 // snapshot slice already carries the state).
 func (e *Engine) handleUpdateCheckOffActor(cmd protocol.Command, ctx context.Context) []byte {
-	var req protocol.UpdateCheckRequest
+	var req protocol.UpdateCheckPayload
 	if len(cmd.Payload) > 0 {
 		if err := json.Unmarshal(cmd.Payload, &req); err != nil {
-			return respondErr(cmd, "bad_payload", "update.check needs {force?}")
+			return respondErr(cmd, "bad_payload", "update.check needs {bypassCache?}")
 		}
 	}
 	outcome, err := update.CheckWithMeta(ctx, update.CheckConfig{
 		CurrentVersion: e.cfg.CurrentVersion,
 		ConfigDir:      e.cfg.ConfigDir,
-		Force:          req.Force,
+		Force:          req.BypassCache,
 		APIURL:         updateAPIURLOverride(),
 	})
 	if err != nil {
@@ -112,19 +112,17 @@ func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.C
 
 // handleUpdateOpenReleaseOffActor opens the cached release page (pinned:
 // a missing/corrupt cache responds with an in-envelope error and the
-// page is never opened). No actor involvement.
+// page is never opened). The command is pinned with NO payload
+// ("Cmd.UpdateOpenRelease — {}") — any payload is ignored, not parsed —
+// and the ok response carries no url data (the pinned contract has no
+// open_release data payload; the frontend gets the URL from the
+// snapshot's update slice, not from this response). No actor
+// involvement.
 func (e *Engine) handleUpdateOpenReleaseOffActor(cmd protocol.Command) []byte {
-	var req protocol.UpdateOpenReleaseRequest
-	if len(cmd.Payload) > 0 {
-		if err := json.Unmarshal(cmd.Payload, &req); err != nil {
-			return respondErr(cmd, "bad_payload", "update.open_release needs {url?}")
-		}
-	}
-	url, err := update.OpenReleasePage(e.cfg.ConfigDir, req.URL, e.updateOpenBrowser)
-	if err != nil {
+	if _, err := update.OpenReleasePage(e.cfg.ConfigDir, "", e.updateOpenBrowser); err != nil {
 		return respondErr(cmd, update.ErrorCode(err), err.Error())
 	}
-	return respondOK(cmd, map[string]any{"url": url})
+	return respondOK(cmd, map[string]any{})
 }
 
 // autoOpenReleasePage is the best-effort, detached fallback opener used

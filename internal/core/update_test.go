@@ -276,9 +276,9 @@ func TestUpdateCheckCacheServedEmitsNoEvent(t *testing.T) {
 		t.Errorf("cache-served check hit the network (%d → %d)", hitsBefore, us.hits.Load())
 	}
 
-	// Force bypasses the cache → fresh verdict → event again.
+	// bypassCache forces a fresh fetch → fresh verdict → event again.
 	if resp := sendUpdateCommand(t, e, "upd-3", protocol.CmdUpdateCheck,
-		protocol.UpdateCheckRequest{Force: true}); !resp.OK {
+		protocol.UpdateCheckPayload{BypassCache: true}); !resp.OK {
 		t.Fatalf("forced check failed: %+v", resp.Error)
 	}
 	if n := countEvents(c, protocol.EvUpdateAvailable); n != 2 {
@@ -565,25 +565,36 @@ func TestUpdateOpenRelease(t *testing.T) {
 		t.Errorf("opened = %v, want [https://example.com/r]", opened)
 	}
 
-	// Explicit url wins over the cache.
+	// Pinned empty-payload contract: update.open_release carries NO
+	// payload ("Cmd.UpdateOpenRelease — {}"). Any payload is ignored,
+	// not parsed: a non-object payload must not produce bad_payload and
+	// must not change behavior — the cached URL still opens, and the
+	// ok response carries no url data.
 	resp = sendUpdateCommand(t, e, "upd-3", protocol.CmdUpdateOpenRelease,
-		protocol.UpdateOpenReleaseRequest{URL: "https://example.com/explicit"})
+		json.RawMessage(`"some-ignored-payload"`))
 	if !resp.OK {
-		t.Fatalf("explicit open_release failed: %+v", resp.Error)
+		t.Fatalf("open_release with stray payload failed: %+v", resp.Error)
 	}
-	if len(opened) != 2 || opened[1] != "https://example.com/explicit" {
-		t.Errorf("opened = %v, want the explicit URL second", opened)
+	if len(opened) != 2 || opened[1] != "https://example.com/r" {
+		t.Errorf("opened = %v, want the cached URL again (payload ignored)", opened)
+	}
+	if resp.Payload != nil {
+		if b, _ := json.Marshal(resp.Payload); string(b) != "{}" {
+			t.Errorf("open_release payload = %s, want {} (the pin has no data payload)", b)
+		}
 	}
 
-	// Non-http(s) → invalid_url, nothing opened.
+	// Corrupt cache → in-envelope error, page never opened.
+	if err := os.WriteFile(filepath.Join(dir, "update-cache.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	before := len(opened)
-	resp = sendUpdateCommand(t, e, "upd-4", protocol.CmdUpdateOpenRelease,
-		protocol.UpdateOpenReleaseRequest{URL: "file:///etc/passwd"})
+	resp = sendUpdateCommand(t, e, "upd-4", protocol.CmdUpdateOpenRelease, nil)
 	if resp.OK || resp.Error == nil || resp.Error.Code != "invalid_url" {
-		t.Errorf("bad scheme: resp = %+v, want invalid_url", resp)
+		t.Errorf("corrupt cache: resp = %+v, want invalid_url", resp)
 	}
 	if len(opened) != before {
-		t.Error("invalid URL was opened")
+		t.Error("page opened despite corrupt cache")
 	}
 }
 
@@ -595,9 +606,11 @@ func TestUpdateCommandsBadPayload(t *testing.T) {
 	c := &envelopeCollector{}
 	e := newUpdateTestEngine(t, c, "v0.1.0")
 
+	// Only update.check parses a payload. update.open_release is pinned
+	// with no payload ("Cmd.UpdateOpenRelease — {}") and ignores any
+	// payload — covered by TestUpdateOpenRelease.
 	for _, tc := range []struct{ name, raw string }{
 		{protocol.CmdUpdateCheck, `{"type":"command","id":"x","name":"update.check","payload":"not-an-object"}`},
-		{protocol.CmdUpdateOpenRelease, `{"type":"command","id":"x","name":"update.open_release","payload":"not-an-object"}`},
 	} {
 		var resp protocol.CommandResponse
 		if err := json.Unmarshal(e.HandleCommand(context.Background(), []byte(tc.raw)), &resp); err != nil {

@@ -95,7 +95,7 @@ export const Cmd = {
   // Engine.HandleCommand (the workspace.pick pattern). update.check forwards
   // its result to the actor, which emits update.available with the window's
   // real seq for a fresh strictly-newer verdict.
-  UpdateCheck: 'update.check', // check releases/latest (24h cache; force refetches)
+  UpdateCheck: 'update.check', // check releases/latest (24h cache; bypassCache refetches)
   UpdateInstall: 'update.install', // download + verify + stage + swap the running .app
   UpdateOpenRelease: 'update.open_release', // open the cached release page in the browser
 } as const
@@ -406,37 +406,12 @@ export interface AppVersionPayload {
 
 // ---------------------------------------------------------------------------
 // Update payloads (issue #102 — mirror of internal/protocol/protocol.go)
+// moved to ./update-protocol.ts (max-lines budget) and re-exported below.
 // ---------------------------------------------------------------------------
 
-/** update.check payload. Force bypasses the 24h cache
- *  (<configDir>/update-cache.json) and refetches releases/latest.
- *  (Single-line: src/protocol.ts carries a strict max-lines budget.) */
-export interface UpdateCheckRequest { force?: boolean }
+import type { UpdateCheckResult } from './update-protocol'
 
-/** Single schema shared by the update.check response, the
- *  update.available event payload, and the snapshot's update slice
- *  (byte-identical by construction). Only a strictly greater,
- *  strictly-semver release tag yields available: true; a dev/unparseable
- *  currentVersion is "not a release" (available: false); failures are
- *  silent (available: false + error code, no event, no cache write). */
-export interface UpdateCheckResult {
-  available: boolean
-  currentVersion: string
-  latestVersion?: string // verbatim release tag_name
-  releaseUrl?: string // release html_url
-  notes?: string // release body
-  error?: string // stable failure code (absent on success)
-}
-
-/** update.install payload. started=true means the detached helper was
- *  spawned and the app is about to quit; every failure is an in-envelope
- *  error, never a payload. */
-export interface UpdateInstallResult { started: boolean; tag?: string }
-
-/** update.open_release payload. url is optional: empty opens the cached
- *  release URL; a missing/corrupt cache responds with an in-envelope
- *  error and the page is never opened. */
-export interface UpdateOpenReleaseRequest { url?: string }
+export * from './update-protocol'
 
 /** settings.get response / settings.save request+response payload. */
 export interface SettingsYAML {

@@ -118,7 +118,7 @@ const (
 	// internal/update. update.check forwards its result to the actor,
 	// which sets domainState.update and emits update.available with the
 	// window's real seq — only for a fresh strictly-newer verdict.
-	CmdUpdateCheck       = "update.check"        // check releases/latest (24h cache; force refetches)
+	CmdUpdateCheck       = "update.check"        // check releases/latest (24h cache; bypassCache refetches)
 	CmdUpdateInstall     = "update.install"      // download + verify + stage + swap the running .app
 	CmdUpdateOpenRelease = "update.open_release" // open the cached release page in the browser
 )
@@ -278,11 +278,11 @@ type AppVersionPayload struct {
 // Update payloads (issue #102 — keep frontend/src/protocol.ts in sync)
 // ---------------------------------------------------------------------------
 
-// UpdateCheckRequest is the update.check payload. Force bypasses the
-// 24h cache (<configDir>/update-cache.json) and refetches
-// releases/latest.
-type UpdateCheckRequest struct {
-	Force bool `json:"force,omitempty"`
+// UpdateCheckPayload is the update.check payload. BypassCache forces a
+// fresh fetch of releases/latest, ignoring the 24h cache
+// (<configDir>/update-cache.json). Absent/false → cache-first.
+type UpdateCheckPayload struct {
+	BypassCache bool `json:"bypassCache,omitempty"`
 }
 
 // UpdateCheckResult is the single schema shared by the update.check
@@ -309,12 +309,10 @@ type UpdateInstallResult struct {
 	Tag     string `json:"tag,omitempty"`
 }
 
-// UpdateOpenReleaseRequest is the update.open_release payload. URL is
-// optional: empty opens the cached release URL; a missing/corrupt cache
-// responds with an in-envelope error and the page is never opened.
-type UpdateOpenReleaseRequest struct {
-	URL string `json:"url,omitempty"`
-}
+// update.open_release is pinned with NO payload ("Cmd.UpdateOpenRelease
+// — {}"): the engine always opens the CACHED release URL, and a
+// missing/corrupt cache responds with an in-envelope error (page never
+// opened). There is deliberately no request type for it.
 
 type AgentStartPayload struct {
 	Prompt string `json:"prompt"`
