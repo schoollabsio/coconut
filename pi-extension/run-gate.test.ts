@@ -398,4 +398,52 @@ describe("run tool approval gate (execute level, #149)", () => {
 		expect(result.details.exitCode).toBe(0);
 		expect((result.content[0] as any).text).toContain("still-one-command");
 	});
+
+	test("round-5 payloads (git expansion injection, ANSI-C separator hiding) hit the dialog and do NOT run on dismissal", async () => {
+		const marker = join(cwd, "round5.marker");
+		const outFile = join(cwd, "round5-output.txt");
+		// These exact payloads were verified to execute the smuggled write
+		// when the gate let them through (round-5 review): bash field-splits
+		// `--unified=$IFS--output=<f>` into `--output=<f>`, and `echo
+		// $'foo\''; touch <m>` contains a REAL `;` for the shell. They are
+		// only ever dismissed here, never approved, so nothing can run.
+		const payloads = [
+			`git diff --unified=$IFS--output=${outFile}`,
+			"git branch --sort=$IFS-D victim", // destructive: classified via the dialog, never executed
+			`echo $'foo\\''; touch ${marker}`,
+			`echo $'x\\''; find . -delete`,
+		];
+		for (const [i, command] of payloads.entries()) {
+			const calls: ConfirmCall[] = [];
+			const result = await tools.run.execute(
+				`tc167r5-${i}`,
+				runParams(command),
+				new AbortController().signal,
+				() => {},
+				makeCtx(cwd, false, calls), // dismiss: the payload must not run
+			);
+			expect(calls).toHaveLength(1); // reached ctx.ui.confirm
+			expect(calls[0].title).toBe("coconut://run"); // wire contract unchanged
+			expect(JSON.parse(calls[0].message).command).toBe(command);
+			expect(result.details.approved).toBe(false);
+		}
+		expect(existsSync(marker)).toBe(false); // smuggled touch never ran
+		expect(existsSync(outFile)).toBe(false); // smuggled --output never wrote
+	});
+
+	test("legitimate ANSI-C quoting still runs silently end-to-end", async () => {
+		// `echo $'plain'; pwd` — the splitter tracks the $'...' span, sees the
+		// real `;`, and both segments (echo, pwd) are inert: silent run.
+		const calls: ConfirmCall[] = [];
+		const result = await tools.run.execute(
+			"tc167r5-ok",
+			runParams("echo $'plain'; pwd"),
+			new AbortController().signal,
+			() => {},
+			makeCtx(cwd, false, calls), // confirm would answer "no", but must not be called
+		);
+		expect(calls).toHaveLength(0);
+		expect(result.details.approved).toBe(true);
+		expect(result.details.exitCode).toBe(0);
+	});
 });

@@ -401,6 +401,105 @@ describe("#167 review round 4 — escaped/quoted separators (finding 2)", () => 
 	});
 });
 
+// ---------------------------------------------------------------------------
+// PR #167 review round 5: shell expansion must fail closed inside the curated
+// GIT path too (finding 1: `git diff --unified=$IFS--output=/tmp/x`
+// field-splits into `--output=/tmp/x` at exec time — verified to create the
+// file in a scratch repo), and segment splitting must be ANSI-C-quote aware
+// (finding 2: `\'` inside `$'...'` is an ESCAPED quote, not a close, so
+// `echo $'foo\''; touch x` contains a REAL `;` — verified to run touch in
+// bash). Classification-only: nothing here is executed.
+// ---------------------------------------------------------------------------
+
+describe("#167 review round 5 — expansion in curated git arguments (finding 1)", () => {
+	const GIT_EXPANSION_PAYLOADS = [
+		// `$IFS` field splitting turns the `--flag=value` token into the
+		// curated `--unified=` PLUS an injected `--output=<file>` (writes).
+		"git diff --unified=$IFS--output=/tmp/x",
+		"git diff --unified=${IFS}--output=/tmp/x",
+		"git diff -U$IFS--output=/tmp/x",
+		// Injected external-diff flags (run an external tool).
+		"git diff --unified=$IFS--ext-diff",
+		"git diff --unified=$IFS--textconv",
+		// Injected mutating branch flag: `--sort=` splits off `-D victim`.
+		"git branch --sort=$IFS-D victim",
+		"git branch --format=$IFS--delete victim",
+		// The curated spec must still be reached THROUGH a global option:
+		"git --no-pager diff --unified=$IFS--output=/tmp/x",
+		// Global-option VALUES are expansion-carrying too: the consumed value
+		// may field-split into different words at exec time, so it is not
+		// trustworthy (conservative false positive for innocuous `$DIR`).
+		"git --git-dir=$FOO status",
+		"git -C $DIR log --oneline",
+	];
+	// The curated git check runs before extras, so these gate with or without.
+	for (const extra of [[], ["git"], ["git diff"], ["*"]]) {
+		for (const payload of GIT_EXPANSION_PAYLOADS) {
+			test(`git expansion payload is NOT whitelisted with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("legitimate git forms without expansion stay whitelisted", () => {
+		// Includes git's own parenthesised format syntax (`%(refname)`):
+		// mid-word parens are literal to the shell and carry no expansion, so
+		// they must NOT gate — only `$`/backtick/brace syntax does.
+		for (const command of [
+			"git diff --unified=3",
+			"git diff -U3 --stat",
+			"git branch --format=%(refname)",
+			"git show --pretty=format:%(objectname)",
+			"git log --grep=TODO",
+			"git status --porcelain=v1",
+		]) {
+			expect(isWhitelistedCommand(command, ["*"])).toBe(true);
+		}
+	});
+});
+
+describe("#167 review round 5 — ANSI-C quoted escaped quotes hide real separators (finding 2)", () => {
+	// In bash, `$'foo\''` is ONE quoted word containing `foo'`; the `;`
+	// after it is a REAL separator. The splitter must track `$'...'` spans as
+	// ANSI-C quoting (backslash escapes live inside), or the escaped `\'`
+	// fake-closes the quote, the real `;` is missed, and the whole line looks
+	// like one inert `echo` segment. No-extras classification (the review's
+	// scenario): under `["*"]` the second segment may match the `*` fast path
+	// by operator opt-in — that is `*` semantics, not a splitter failure.
+	const ANSI_C_PAYLOADS = [
+		"echo $'foo\\''; touch /tmp/pwned",
+		"echo $'foo\\''; rm -rf /",
+		"ls $'a\\''; find . -delete",
+		"echo $'x\\''; find . -exec touch /tmp/marker \\;",
+		// ANSI-C quoting is not a quoting shield for curated args either: the
+		// tokenizer's ANSI-C decode sees the real `-delete` option.
+		"find . $'-delete'",
+		"find . $'\\-exec' touch /tmp/marker \\;",
+	];
+	for (const payload of ANSI_C_PAYLOADS) {
+		test(`ANSI-C separator-hiding payload is NOT whitelisted: ${JSON.stringify(payload)}`, () => {
+			expect(isWhitelistedCommand(payload)).toBe(false);
+		});
+	}
+
+	test("`rm` after an ANSI-C-quoted word gates even under *", () => {
+		// The dangerous-leading check must see the REAL second segment.
+		expect(isWhitelistedCommand("echo $'foo\\''; rm -rf /", ["*"])).toBe(false);
+	});
+
+	test("separators INSIDE $'...' are literal; real separators still split", () => {
+		// A `;` inside the ANSI-C string is text: one inert segment, silent.
+		expect(isWhitelistedCommand("echo $'a;b'" )).toBe(true);
+		// An escaped backslash `\\` does not close the string, and the `;`
+		// AFTER the closing quote is a real separator — both segments are
+		// inert here, so the command still runs silently.
+		expect(isWhitelistedCommand("echo $'a\\\\'; pwd")).toBe(true);
+		// `\$'...'` is a literal `$` plus a plain single-quoted word: the
+		// real `;` splits, and the non-allowlisted side gates.
+		expect(isWhitelistedCommand("echo \\$'foo'; touch /tmp/x")).toBe(false);
+	});
+});
+
 describe("#150 option-aware gating — git diff", () => {
 	const WRITE_EXEC_PAYLOADS = [
 		"git diff --output=/tmp/x",

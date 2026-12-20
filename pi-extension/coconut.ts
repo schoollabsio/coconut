@@ -354,7 +354,11 @@ export default function (pi: ExtensionAPI) {
 	// (`/usr/bin/git branch -D victim` — curation classifies by basename),
 	// git global options before the subcommand (`git -C /tmp diff
 	// --output=...`), and config injection (`git -c core.fsmonitor=... ...`,
-	// which always gates). Known exec wrappers (`sh -c ...`,
+	// which always gates). Shell expansion that reshapes argv after
+	// tokenization (`git diff --unified=$IFS--output=...`, `find .
+	// $IFS-delete`) also gates, and segment splitting is quote/escape-aware
+	// down to ANSI-C `$'...'` strings, so a hidden real `;` (`echo
+	// $'foo\''; touch x`) cannot masquerade as one inert segment. Known exec wrappers (`sh -c ...`,
 	// `command`/`env`/`nohup find ...`, interpreters, `timeout`, `ssh`, ...) are
 	// a best-effort blocklist that never matches extras or `*`; it is not
 	// exhaustive, and `*` remains an explicit operator trust decision (README,

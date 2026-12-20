@@ -48,7 +48,13 @@
  * into smuggled options like `$IFS-delete` → `-delete`) are never inert
  * operands of a curated command (finding 1), and segment splitting is
  * quote/escape-aware so an escaped `\;` stays a literal find argument instead
- * of masquerading as a command separator (finding 2).
+ * of masquerading as a command separator (finding 2). Round 5 extended both
+ * rules: the expansion fail-closed now covers the curated GIT arguments too
+ * (including `--flag=value` value parts and skipped global-option values —
+ * `git diff --unified=$IFS--output=/tmp/x` field-splits into
+ * `--output=/tmp/x` at exec time), and the segment splitter is ANSI-C-quote
+ * aware so `\'` inside `$'...'` does not fake-close the quote and hide a real
+ * `;` separator (`echo $'foo\''; touch /tmp/pwned`).
  */
 
 // Commands that are inert with any arguments (their arguments are paths,
@@ -158,11 +164,15 @@ const FIND_SAFE_FLAGS = new Set([
 
 /**
  * True when a token contains shell expansion syntax the shell resolves
- * BEFORE find ever sees it (PR #167 review round 4, finding 1). The curation
- * treats non-`-` tokens as inert path/pattern operands, which is wrong for
+ * BEFORE find/git ever sees it (PR #167 review round 4, finding 1; extended
+ * to the git path in round 5, finding 1). The curation treats non-`-`
+ * tokens as inert path/pattern operands (find), or accepts `--flag=value`
+ * forms on the strength of their flag part (git), which is wrong for
  * expansion-carrying tokens: `$IFS-delete` is field-split on the (default)
  * IFS into a leading `-delete` word, `${IFS}-exec touch x` likewise becomes
- * `-exec touch x`, and `{,-}delete` brace-expands into `delete -delete`. The
+ * `-exec touch x`, `{,-}delete` brace-expands into `delete -delete`, and
+ * `--unified=$IFS--output=/tmp/x` field-splits into `--unified=` plus
+ * `--output=/tmp/x` at exec time. The
  * metacharacter gate already rejects `$(` and backticks, but `$VAR`,
  * `${...}`, and brace/field expansion are NOT covered there — so within
  * curated arguments these fail closed: an expansion-carrying token is never
@@ -170,6 +180,21 @@ const FIND_SAFE_FLAGS = new Set([
  */
 function containsShellExpansion(tok: string): boolean {
 	return /[$`{}()]/.test(tok);
+}
+
+/**
+ * Expansion check for the curated GIT path (#167 review round 5, finding 1).
+ * Same fail-closed idea as `containsShellExpansion`, minus bare parentheses:
+ * git's own formatting/predicate syntax legitimately contains `(`/`)` INSIDE
+ * a word (`--format=%(refname)`, `--grep='^(fix|feat)'`), and the shell only
+ * treats parentheses specially at word boundaries — mid-word they are literal
+ * text, so they cannot reshape git's argv. `$`, backticks, and `{`/`}` are
+ * the constructs that can expand or field-split a token into new words
+ * (`$(...)` and backticks are already rejected by the metacharacter gate; the
+ * rest fail closed here).
+ */
+function containsGitExpansion(tok: string): boolean {
+	return /[$`{}]/.test(tok);
 }
 
 function isFindAllowed(tokens: string[]): boolean {
@@ -376,6 +401,13 @@ function isHeadRef(tok: string): boolean {
 
 function isGitSubcommandAllowed(spec: GitSubcommandSpec, tokens: string[]): boolean {
 	for (const tok of tokens) {
+		// Fail closed on expansion BEFORE any flag/operand classification
+		// (#167 review round 5, finding 1): the shell may field-split the
+		// token into NEW words before git sees it, so neither the whole token
+		// nor its `--flag=value` value part is trustworthy —
+		// `git diff --unified=$IFS--output=/tmp/x` execs as
+		// `git diff --unified= --output=/tmp/x`.
+		if (containsGitExpansion(tok)) return false;
 		if (!tok.startsWith("-")) {
 			if (spec.headRefs && isHeadRef(tok)) continue;
 			return false; // unflagged extra token: not the curated invocation
@@ -517,7 +549,9 @@ export function containsGatedMetacharacters(command: string): boolean {
 // Segment splitter: splits on the command separators `&&`, `||`, `;`, `|`
 // and newline, while tracking shell quoting and backslash escapes so that
 // QUOTED or ESCAPED separators are not treated as separators (PR #167 review
-// round 4, finding 2). This matters because the shell passes an escaped `\;`
+// round 4, finding 2; extended in round 5 to ANSI-C `$'...'` strings, whose
+// backslash escapes are live — `echo $'foo\''; touch x` must split on the
+// real `;`, not fake-close the quote at the escaped `\'`). This matters because the shell passes an escaped `\;`
 // through as a LITERAL argument: `find . \; echo -exec id \;` is ONE find
 // invocation whose argv contains `-exec`, while the old naive splitter saw an
 // inert `find . \` segment plus an inert `echo ...` segment and whitelisted
@@ -530,8 +564,35 @@ function splitSegments(command: string): string[] {
 	let current = "";
 	let inSingle = false;
 	let inDouble = false;
+	let inAnsiC = false; // inside a $'...' span (round 5: `\'` there is escaped, not a close)
 	for (let i = 0; i < command.length; i++) {
 		const ch = command[i];
+		if (inAnsiC) {
+			// Inside $'...': backslash escapes are LIVE (bash decodes \xHH,
+			// \uHHHH, \' , \\ , ... before word splitting), so `\'` does not
+			// close the string and a `;` inside is literal text. Consume
+			// escape pairs raw; close only on an unescaped `'`.
+			if (ch === "\\") {
+				current += command.slice(i, i + 2);
+				i++;
+			} else if (ch === "'") {
+				inAnsiC = false;
+				current += ch;
+			} else {
+				current += ch;
+			}
+			continue;
+		}
+		if (ch === "$" && !inSingle && !inDouble && command[i + 1] === "'") {
+			// ANSI-C quoting opens ($'...'). Keep the `$'` prefix raw —
+			// stripShellQuoting decodes the escapes later, exactly like the
+			// shell does. A `\$'...'` never reaches here: the backslash was
+			// consumed as an escape pair by the branch below.
+			inAnsiC = true;
+			current += command.slice(i, i + 2);
+			i++;
+			continue;
+		}
 		if (ch === "\\" && !inSingle) {
 			// A backslash escapes the next character (outside single quotes).
 			// Keep both characters raw; the tokenizer's stripShellQuoting
@@ -651,10 +712,19 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 		let i = 0;
 		while (i < rest.length && rest[i].startsWith("-")) {
 			const tok = rest[i];
+			// Fail closed on expansion in global-option tokens too (round 5,
+			// finding 1): the value part (`--git-dir=$FOO`) or the whole token
+			// (`-C$IFS/tmp`) may field-split into different words at exec time,
+			// so the consumed token is not trustworthy.
+			if (containsGitExpansion(tok)) return false;
 			const eq = tok.indexOf("=");
 			const name = eq === -1 ? tok : tok.slice(0, eq);
 			if (GIT_GLOBAL_VALUE_OPTS.has(name)) {
 				if (eq === -1 && i + 1 >= rest.length) return false; // missing value
+				// The space-separated value is consumed as an opaque token
+				// (round 5, finding 1): if IT carries expansion, it may
+				// field-split into different words at exec time.
+				if (eq === -1 && containsGitExpansion(rest[i + 1])) return false;
 				i += eq === -1 ? 2 : 1; // `--flag=value` is one token; `-C dir` is two
 			} else if (GIT_GLOBAL_FLAG_OPTS.has(name)) {
 				i += 1;
@@ -663,6 +733,10 @@ function isAllowedArgv(argv: string[], extraWhitelist: string[], allowEverything
 			}
 		}
 		const sub = rest[i] ?? "";
+		// An expansion-carrying "subcommand" (`git $CMD ...`) cannot be
+		// resolved to a curated spec — and would otherwise fall through to
+		// extras/`*` with WHATEVER subcommand the shell settles on (round 5).
+		if (containsGitExpansion(sub)) return false;
 		const spec = GIT_SUBCOMMAND_SPECS[sub];
 		if (spec) return isGitSubcommandAllowed(spec, rest.slice(i + 1));
 	}
