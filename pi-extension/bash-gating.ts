@@ -17,8 +17,8 @@
  *      could be tricked by lookalike binaries or extra tokens.
  *
  * This is an approval heuristic, not a sandbox (whitelisted commands like
- * `find -exec` or `git branch -D` can still write/exec — tightening those is
- * tracked in #150). But anything that is not exactly on the allowlist goes
+ * `find -exec` or `git diff --output=<file>` can still write/exec —
+ * tightening those is tracked in #150). But anything that is not exactly on the allowlist goes
  * through the user via the `coconut://run` dialog, so the gate fails closed
  * instead of silently running commands it did not fully vet.
  */
@@ -131,22 +131,54 @@ function matchesExtraEntry(entry: string, argv: string[]): boolean {
 }
 
 /**
- * Conservative de-quoting/de-escaping of a single command word: removes a `$`
- * sitting directly in front of a quote character (bash's ANSI-C quoting
- * `$'rm'` and locale translation `$"sudo"` execute `rm`/`sudo`, not `$rm`),
- * then every quote character and backslash, whether or not a real shell would
- * preserve some of them (e.g. a backslash inside single quotes). That
- * over-removal is intentional: it can only make more words look dangerous,
- * and extra gating costs an approval dialog — it never skips one. This strip
- * removes at least the characters the shell removes for every quoting form
- * that can reach here, so any dangerous effective name (`rm`, `sudo`, ...)
- * survives as the same dangerous name. `$(` is excluded by the metacharacter
- * gate before this runs; `$VAR`-style variable indirection is a residual
- * `*`-mode limitation tracked alongside the non-blocking review notes, not a
- * quoting form this function claims to cover.
+ * Decode the ANSI-C numeric escape sequences bash expands inside `$'...'`
+ * (review finding on PR #152): octal `\NNN` (up to three digits), hex
+ * `\xHH`, and Unicode `\uHHHH`/`\UHHHHHHHH`. Without this, `$'r\155'` or
+ * `$'r\x6d'` de-quote to `r155`/`r6d` — innocuous-looking — while bash
+ * executes `rm`. Decoding first means the dangerous-name check below sees
+ * the same bytes the shell would run.
+ */
+function decodeAnsiCEscapes(word: string): string {
+	// A decoded code point is never allowed to throw (an oversized `\U`
+	// would otherwise crash the gate); invalid escapes fall back to the
+	// unicode replacement character, which is not dangerous.
+	const codePoint = (hex: string) => {
+		const cp = parseInt(hex, 16);
+		return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "\uFFFD";
+	};
+	// Only inside `$'...'` spans; double quotes and bare words take no
+	// ANSI-C escapes, so they are left untouched.
+	return word.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_m, body: string) => {
+		return (
+			body
+				.replace(/\\([0-7]{1,3})/g, (_, oct: string) => String.fromCharCode(parseInt(oct, 8)))
+				.replace(/\\x([0-9a-fA-F]{1,2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+				.replace(/\\u([0-9a-fA-F]{1,4})/g, (_, hex: string) => codePoint(hex))
+				.replace(/\\U([0-9a-fA-F]{1,8})/g, (_, hex: string) => codePoint(hex))
+		);
+	});
+}
+
+/**
+ * Conservative de-quoting/de-escaping of a single command word: first decode
+ * the ANSI-C numeric escapes inside `$'...'` spans (so `$'r\155'` becomes
+ * `$'rm'` rather than `r155`), then remove a `$` sitting directly in front
+ * of a quote character (bash's ANSI-C quoting `$'rm'` and locale translation
+ * `$"sudo"` execute `rm`/`sudo`, not `$rm`), then every quote character and
+ * backslash, whether or not a real shell would preserve some of them (e.g. a
+ * backslash inside single quotes). That over-removal is intentional: it can
+ * only make more words look dangerous, and extra gating costs an approval
+ * dialog — it never skips one. This strip removes at least the characters the
+ * shell removes for every quoting form that can reach here, so any dangerous
+ * effective name (`rm`, `sudo`, ...) survives as the same dangerous name.
+ * `$(` is excluded by the metacharacter gate before this runs; `$VAR`-style
+ * variable indirection is a residual `*`-mode limitation tracked in #150,
+ * not a quoting form this function claims to cover.
  */
 function stripShellQuoting(word: string): string {
-	return word.replace(/\$(?=['"])/g, "").replace(/[\\'"]/g, "");
+	return decodeAnsiCEscapes(word)
+		.replace(/\$(?=['"])/g, "")
+		.replace(/[\\'"]/g, "");
 }
 
 function isDangerousSegment(seg: string): boolean {

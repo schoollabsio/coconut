@@ -185,6 +185,16 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 			'$"rm" -rf /',
 			'$"sudo" ls',
 			"echo ok && $'sudo' reboot",
+			// ANSI-C numeric escapes decode to rm/sudo inside bash's $'...' —
+			// de-quoting must decode them too, not just strip the quotes
+			// (review finding on PR #152: these used to classify as whitelisted).
+			"$'r\\155' -rf /",
+			"$'r\\x6d' -rf /",
+			"$'\\162\\155' -rf /",
+			"$'s\\165do' ls",
+			"$'\\155\\166' a b",
+			"$'r\\u006d' -rf /",
+			"echo ok && $'s\\165do' reboot",
 		]) {
 			expect(isWhitelistedCommand(cmd, extra)).toBe(false);
 		}
@@ -197,5 +207,8 @@ describe("COCONUT_BASH_WHITELIST interaction (#149 requirement: extras cannot re
 		expect(isWhitelistedCommand("grep 'foo' bar.txt", extra)).toBe(true);
 		expect(isWhitelistedCommand("echo $'hello world'", extra)).toBe(true);
 		expect(isWhitelistedCommand("ls && echo done", extra)).toBe(true);
+		// ANSI-C decoding must not break innocuous quoted words either.
+		expect(isWhitelistedCommand("echo $'\\x48ello'", extra)).toBe(true);
+		expect(isWhitelistedCommand("grep $'\\101' bar.txt", extra)).toBe(true);
 	});
 });

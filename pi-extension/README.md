@@ -129,7 +129,9 @@ classified/blocked, never executed.
 Limitations (documented in code too): this is an approval heuristic, not a
 sandbox — the splitter does not understand shell quoting, and some allowlisted
 commands can still write or exec via their own flags (`find -exec`,
-`git branch -D`; tracked in #150). What the gate guarantees is that anything
+`git diff --output=<file>`; tracked in #150). (`git branch -D <name>` does
+not fall in this hole: the branch name is an unflagged extra token, so
+exact-argv matching gates it.) What the gate guarantees is that anything
 not exactly on the allowlist — and anything containing shell metacharacters —
 reaches the human approver; the silent-run path fails closed.
 
