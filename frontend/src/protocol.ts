@@ -323,28 +323,14 @@ export interface AuthModelsPayload {
   provider?: string
 }
 
-/** custom_provider.discover_models request: probe an OpenAI-style endpoint. */
-export interface CustomProviderDiscoverPayload {
-  baseUrl: string
-  api: string
-  apiKey?: string
-  headers?: Record<string, string>
-}
-
-/** custom_provider.discover_models result: discovered model ids. */
-export interface CustomProviderDiscoverResult {
-  models: string[]
-}
-
-/** custom_provider.info result: the custom-provider form's option sets. */
-export interface CustomProviderInfoResult {
-  /** pi's known API formats (the form's api dropdown). */
-  apis: string[]
-  /** Formats that support automatic model discovery (openai-completions/responses). */
-  discoverableApis: string[]
-  /** pi's built-in provider ids — custom-provider ids must not collide. */
-  builtinProviders: string[]
-}
+// Custom-provider wire shapes (providers: entries in settings.yaml — issue
+// #105) live in ./custom-provider-protocol (max-lines ratchet, #126);
+// re-exported here so consumers keep importing them from '../../protocol'.
+export type {
+  CustomProviderDiscoverPayload,
+  CustomProviderDiscoverResult,
+  CustomProviderInfoResult,
+} from './custom-provider-protocol'
 
 /** One provider in auth.status results. */
 export interface AuthProviderStatus {
