@@ -52,9 +52,15 @@ func readSystemPrompt(workspace, slug string) (string, error) {
 }
 
 // writeSystemPrompt persists prompt atomically (multiple windows share the
-// file); an empty prompt removes the file.
+// file); an empty prompt removes the file. Fail closed (issue #147): the
+// resolved parent of system-prompt.md must be inside the resolved
+// workspace, or the call returns a containment error and writes nothing
+// outside it.
 func writeSystemPrompt(workspace, slug, prompt string) error {
 	path := systemPromptPath(workspace, slug)
+	if _, err := resolveContained(workspace, filepath.Dir(path), false); err != nil {
+		return fmt.Errorf("system prompt: %w", err)
+	}
 	if prompt == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("system prompt: remove: %w", err)
