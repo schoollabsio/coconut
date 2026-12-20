@@ -57,6 +57,9 @@ import {
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
+// Bash gating for the run tool (issue #149): fail-closed classification of
+// which commands may run without the approval dialog. See bash-gating.ts.
+import { buildBashWhitelist, isWhitelistedCommand } from "./bash-gating.ts";
 import { Type, type Static } from "typebox";
 import { exec, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -239,83 +242,6 @@ function preview(s: string, max = 80): string {
 	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max)}…`;
 }
 
-// Check whether a command is safe to run without approval (all segments
-// are non-dangerous and whitelisted).
-function isWhitelistedCommand(command: string, bashWhitelist: string[]): boolean {
-	for (const rawSegment of splitSegments(command)) {
-		const seg = rawSegment.trim();
-		if (seg === "") continue;
-		if (isDangerousSegment(seg) || !isWhitelistedSegment(seg, bashWhitelist)) {
-			return false;
-		}
-	}
-	return true;
-}
-
-// ---------------------------------------------------------------------------
-// Bash gating
-// ---------------------------------------------------------------------------
-
-const DEFAULT_READ_ONLY = [
-	"ls",
-	"grep",
-	"find",
-	"cat",
-	"head",
-	"tail",
-	"pwd",
-	"wc",
-	"file",
-	"stat",
-	"which",
-	"echo",
-	"git status",
-	"git diff",
-	"git log",
-	"git show",
-	"git branch",
-];
-
-// Leading command words that are never whitelisted.
-const DANGEROUS_LEADING = /^(rm|rmdir|unlink|sudo|mv|chmod|chown|dd|mkfs)(\s|$)/;
-
-// Naive segment splitter: does NOT understand shell quoting, escaping,
-// backticks, or $(...) subshells. This is an approval heuristic, not a sandbox:
-// its failures err toward more approval prompts (e.g. `echo "a && b"` splits
-// into two segments), except that command substitution can still hide commands
-// inside a whitelisted prefix — the human approver remains the real boundary.
-function splitSegments(command: string): string[] {
-	return command.split(/&&|\|\||;|\||\n/);
-}
-
-function isWhitelistedSegment(seg: string, whitelist: string[]): boolean {
-	for (const prefix of whitelist) {
-		if (prefix === "*") return true; // "*" allows everything not dangerous
-		if (!seg.startsWith(prefix)) continue;
-		// Prefix must be followed by end-of-segment or whitespace.
-		if (seg.length === prefix.length || seg[prefix.length] === " " || seg[prefix.length] === "\t") {
-			return true;
-		}
-	}
-	return false;
-}
-
-function isDangerousSegment(seg: string): boolean {
-	if (DANGEROUS_LEADING.test(seg)) return true;
-	// Simplest correct redirection rule: ANY `>` outside quotes gates the
-	// segment. This deliberately includes stderr redirects (`2>/dev/null`) on
-	// otherwise read-only commands — a conservative false positive we accept
-	// rather than parsing shells. Quote handling is naive (no escapes).
-	let inSingle = false;
-	let inDouble = false;
-	for (const ch of seg) {
-		if (ch === "'" && !inDouble) inSingle = !inSingle;
-		else if (ch === '"' && !inSingle) inDouble = !inDouble;
-		else if (ch === ">" && !inSingle && !inDouble) return true;
-	}
-	return false;
-}
-
 /**
  * Apply a whole propose_edit batch sequentially and return the resulting text.
  * Hashline anchors resolve against the file as it stands at that point in the
@@ -413,12 +339,11 @@ You are running inside the Coconut desktop app. Its environment differs from a s
 // ---------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
-	// Extra comma-separated bash whitelist prefixes from the environment.
-	const extraWhitelist = (process.env.COCONUT_BASH_WHITELIST ?? "")
-		.split(",")
-		.map((s) => s.trim())
-		.filter((s) => s.length > 0);
-	const bashWhitelist = [...DEFAULT_READ_ONLY, ...extraWhitelist];
+	// Extra comma-separated bash whitelist prefixes from the environment,
+	// merged with the curated defaults. Extras only widen the segment
+	// whitelist — they can never bypass the fail-closed metacharacter scan
+	// (issue #149); see bash-gating.ts.
+	const bashWhitelist = buildBashWhitelist(process.env.COCONUT_BASH_WHITELIST ?? "");
 
 	// -----------------------------------------------------------------------
 	// 1. propose_edit — approval-gated file modification
@@ -597,6 +522,10 @@ export default function (pi: ExtensionAPI) {
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const { command, what, why, steps, timeoutSeconds, background } = params;
 
+			// The whitelist is the ONLY way to skip this dialog: a command that is
+			// not fully whitelisted (fail-closed classification, see bash-gating.ts —
+			// including anything carrying `&`, `$(`, backticks, `<`, `>`, or newlines)
+			// always reaches ctx.ui.confirm here.
 			if (!isWhitelistedCommand(command, bashWhitelist)) {
 				// Wire contract with the Go backend (see file header). No timeout.
 				const approved = await ctx.ui.confirm(
