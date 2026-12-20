@@ -229,7 +229,7 @@ describe('name registries stay in sync with the Go constants', () => {
   // direction must fail this test, not just a subset of the dispatch surface.
   // Keep in sync manually: the Go file is the source of truth.
 
-  it('pins every Cmd name (30) to the Go constants', () => {
+  it('pins every Cmd name (32) to the Go constants', () => {
     expect(Cmd).toEqual({
       SessionRestore: 'session.restore',
       AgentOpen: 'agent.open',
@@ -252,7 +252,8 @@ describe('name registries stay in sync with the Go constants', () => {
       WindowNew: 'window.new',
       AppVersion: 'app.version',
       // diagnostics.log was removed with the TEMP flicker-diagnosis plumbing
-      // (#115/#124); the pin must track Go's Cmd block exactly.
+      // (#115/#124); custom_provider.* (#105) adds two more — the pin must
+      // track Go's Cmd block exactly.
       AuthStatus: 'auth.status',
       AuthLogin: 'auth.login',
       AuthLoginPrompt: 'auth.login.prompt',
@@ -260,6 +261,8 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthLogout: 'auth.logout',
       AuthSetApiKey: 'auth.set_api_key',
       AuthModels: 'auth.models',
+      CustomProviderList: 'custom_provider.list',
+      CustomProviderDiscover: 'custom_provider.discover_models',
       UpdateCheck: 'update.check',
       UpdateInstall: 'update.install',
       UpdateOpenRelease: 'update.open_release',

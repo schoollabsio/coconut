@@ -59,6 +59,14 @@ with a short definition over omitting it.
 - **provider** — the AI model provider a user signs in with (e.g. GitHub
   Copilot, using a GitHub Copilot device-code OAuth flow). The header dot shows
   the current provider's credential status at a glance.
+- **custom provider** — a provider defined under `providers:` in
+  `settings.yaml` (baseUrl, api format, optional apiKey/headers, models),
+  managed from the Settings → Provider panel and listed in the provider
+  pickers alongside signed-in built-ins. Its entry is translated into pi's
+  `models.json` for the sidecar; its token (if any) stays in the entry, not in
+  the credential store. Commands: `custom_provider.list` (the entries + form
+  metadata) and `custom_provider.discover_models` (automatic model discovery —
+  `GET {baseUrl}/models` for the OpenAI-compatible formats only).
 
 ## Frontend
 

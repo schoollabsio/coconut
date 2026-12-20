@@ -103,6 +103,10 @@ export const Cmd = {
   AuthSetApiKey: 'auth.set_api_key',
   AuthModels: 'auth.models',
 
+  // Custom providers (settings.yaml providers: entries — issue #105)
+  CustomProviderList: 'custom_provider.list',
+  CustomProviderDiscover: 'custom_provider.discover_models',
+
   // Update (issue #102) — engine-level commands, intercepted off-actor in
   // Engine.HandleCommand (the workspace.pick pattern). update.check forwards
   // its result to the actor, which emits update.available with the window's
@@ -342,7 +346,7 @@ export interface AuthProviderStatus {
   apiKey: boolean
   configured: boolean
   source?: string
-  type?: 'oauth' | 'api_key'
+  type?: 'oauth' | 'api_key' | 'custom'
 }
 
 export interface CredentialInfo {
@@ -366,6 +370,12 @@ export interface AuthModel {
   reasoning?: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Custom providers (providers: entries in settings.yaml — issue #105)
+// Types live in ./custom-provider-protocol (max-lines ratchet); re-exported
+// here so consumers keep importing them from '../../protocol'.
+// ---------------------------------------------------------------------------
+export * from './custom-provider-protocol'
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
 export interface AuthEvent {
   type: 'info' | 'auth_url' | 'device_code' | 'progress'
@@ -422,15 +432,11 @@ export interface WindowNewPayload {
   fresh?: boolean
 }
 
-/** app.version response payload: the stamped binary version
- *  (ldflags -X main.version; see docs/plans/update-feature-plan.md). */
-export interface AppVersionPayload {
-  version: string
-}
-
 // ---------------------------------------------------------------------------
 // Update payloads (issue #102 — mirror of internal/protocol/protocol.go)
 // moved to ./update-protocol.ts (max-lines budget) and re-exported below.
+// (AppVersionPayload moved there too during the #139 merge: type-only move,
+// re-exported via `export *` so all existing imports keep working.)
 // ---------------------------------------------------------------------------
 
 import type { UpdateCheckResult } from './update-protocol'

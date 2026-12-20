@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type AuthLoginStartPayload, type AuthStatusResult } from '../../protocol'
+import { Cmd, type AuthLoginStartPayload, type AuthProviderStatus, type AuthStatusResult } from '../../protocol'
 import { store, useUIState, type AuthLoginFlow } from '../../store'
 import { ApplyFooter } from './apply-footer'
 import { readyToApply, saveProviderModel } from './apply-provider-model'
 import { CredentialCard } from './credential-card'
+import { CustomProvidersSection } from './custom-providers'
 import { LoginFlowCard } from './login-flow-card'
 import { ModelSelect } from './model-select'
 import { ProviderSelect } from './provider-select'
@@ -91,18 +92,15 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
           statusError={statusError}
           onPick={pickProvider}
         />
-        {selected && (
-          <CredentialCard
-            key={selected.id}
-            client={client}
-            selected={selected}
-            flowPresent={flowPresent}
-            flowActive={flowActive}
-            loginError={loginError}
-            onStartLogin={startLogin}
-            onStatusChanged={fetchStatus}
-          />
-        )}
+        <SelectedCredentialBlock
+          client={client}
+          selected={selected}
+          flowPresent={flowPresent}
+          flowActive={flowActive}
+          loginError={loginError}
+          onStartLogin={startLogin}
+          onStatusChanged={fetchStatus}
+        />
         {flow && (
           <LoginFlowCard
             client={client}
@@ -113,6 +111,7 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
           />
         )}
         <ModelSelect models={models} value={model} configured={!!selected?.configured} onPick={setModel} />
+        <CustomProvidersSection client={client} />
       </div>
       <ApplyFooter disabled={!applyEnabled} busy={applyBusy} error={applyError} onApply={() => void apply()} />
     </div>
@@ -122,6 +121,52 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
 /** Providers + active id out of the auth.status result (empty until it lands). */
 function statusSlice(status: AuthStatusResult | null): { providers: AuthStatusResult['providers']; activeId: string | undefined } {
   return { providers: status?.providers ?? [], activeId: status?.activeProvider }
+}
+
+/**
+ * The credential area for the selected provider: the sign-in card for
+ * built-ins; a one-line note for custom providers, whose endpoint and token
+ * live in their providers: entry, edited in the custom-providers section
+ * below (issue #105).
+ */
+function SelectedCredentialBlock({
+  client,
+  selected,
+  flowPresent,
+  flowActive,
+  loginError,
+  onStartLogin,
+  onStatusChanged,
+}: {
+  client: BackendClient
+  selected: AuthProviderStatus | undefined
+  flowPresent: boolean
+  flowActive: boolean
+  loginError: string | null
+  onStartLogin: () => void
+  onStatusChanged: () => void
+}) {
+  if (!selected) return null
+  if (selected.type === 'custom') {
+    return (
+      <p className="text-xs text-faint">
+        {selected.name || selected.id} is a custom provider — its endpoint and token are managed in the custom
+        providers section below.
+      </p>
+    )
+  }
+  return (
+    <CredentialCard
+      key={selected.id}
+      client={client}
+      selected={selected}
+      flowPresent={flowPresent}
+      flowActive={flowActive}
+      loginError={loginError}
+      onStartLogin={onStartLogin}
+      onStatusChanged={onStatusChanged}
+    />
+  )
 }
 
 /** The login flow on screen for the selected provider, if it is that provider's. */

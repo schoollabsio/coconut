@@ -272,6 +272,11 @@ func (e *Engine) HandleCommand(ctx context.Context, raw []byte) []byte {
 		return e.handleWorkspacePickOffActor(cmd)
 	}
 
+	// Model discovery is an HTTP call (seconds at worst); same treatment.
+	if cmd.Name == protocol.CmdCustomProviderDiscover {
+		return e.handleCustomProviderDiscoverOffActor(cmd)
+	}
+
 	// update.* (issue #102) intercepts off-actor, the workspace.pick
 	// pattern: check/install can block on the network for seconds to
 	// minutes and must never run on the actor. update.check forwards its

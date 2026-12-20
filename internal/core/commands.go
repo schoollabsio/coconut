@@ -64,6 +64,8 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 		e.cmdAuthLogout(cmd, respond)
 	case protocol.CmdAuthModels:
 		e.cmdAuthModels(cmd, respond)
+	case protocol.CmdCustomProviderList:
+		e.cmdCustomProviderList(cmd, respond)
 	default:
 		respond <- respondErr(cmd, "unknown_command", "unknown command: "+cmd.Name)
 	}
