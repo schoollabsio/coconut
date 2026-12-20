@@ -331,6 +331,6 @@ gh release view "$TAG" || die "gh release view failed for '$TAG' — release sta
 echo
 echo "release complete: $TAG"
 echo "  zip:      dist/coconut-$TAG.zip"
-echo "  minisig:  dist/coconut-$TAG.minisig"
+echo "  minisig:  dist/coconut-$TAG.zip.minisig"
 echo "Reminder: the binary stamps version '$TAG' (app.version) and the"
 echo "signature verifies against the public key embedded in internal/update/."
