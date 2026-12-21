@@ -1,0 +1,93 @@
+package core
+
+import (
+	"context"
+	"os"
+	"time"
+
+	"github.com/jschool/coconut/internal/piadapter"
+	"github.com/jschool/coconut/internal/pilogin"
+)
+
+// ---------------------------------------------------------------------------
+// Client seams (issue #192)
+//
+// The engine's lifecycle code (startSidecarLocked / stopSidecarLocked /
+// onSidecarGone and the login-helper equivalents) talks to these
+// interfaces instead of the concrete *piadapter.Client / *pilogin.Client,
+// so an alternative implementation can be injected via EngineConfig's
+// factory hooks without launching a real subprocess. The seam is about
+// construction only: the wire types (piadapter.Response/piadapter.Event,
+// pilogin.Response/pilogin.Event) are unchanged.
+// ---------------------------------------------------------------------------
+
+// SidecarClient is exactly what the engine consumes from the low-level
+// pi sidecar client. *piadapter.Client satisfies it as-is.
+type SidecarClient interface {
+	Command(ctx context.Context, name string, fields map[string]any) (piadapter.Response, error)
+	Send(obj map[string]any) error
+	Events() <-chan piadapter.Event
+	Exited() <-chan struct{}
+	ExitErr() error
+	Close() error
+	// WaitForExit is part of the graceful-stop contract pinned by
+	// TestStopSidecarAllowsFinalFlush: stopSidecarLocked gives the sidecar
+	// a bounded grace period to flush and exit on its own before falling
+	// back to killing the process handle.
+	WaitForExit(timeout time.Duration) bool
+}
+
+// LoginHelperClient is exactly what the engine consumes from the
+// low-level login-helper client. *pilogin.Client satisfies it as-is.
+// No WaitForExit/process handle: the engine never kills the helper on
+// purpose (loginProc is assigned and never read).
+type LoginHelperClient interface {
+	CommandID(ctx context.Context, id, name string, fields map[string]any) (pilogin.Response, error)
+	Send(obj map[string]any) error
+	Events() <-chan pilogin.Event
+	Exited() <-chan struct{}
+	ExitErr() error
+	Close() error
+}
+
+// SidecarFactory constructs the sidecar client for startSidecarLocked.
+// The *os.Process is the kill handle for the graceful-stop fallback
+// (nil is allowed: Close + WaitForExit then stand alone). Implementations
+// must return a comparable dynamic type (e.g. a pointer), since the
+// onSidecarGone identity guard compares clients with !=.
+type SidecarFactory func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error)
+
+// LoginHelperFactory constructs the login-helper client for
+// startLoginHelperLocked. The *os.Process is currently unused by the
+// engine (kept for symmetry with SidecarFactory; the helper is only ever
+// closed, never killed).
+type LoginHelperFactory func(binary string, env []string) (LoginHelperClient, *os.Process, error)
+
+// defaultSidecarClient is the nil-factory wiring for EngineConfig's
+// SidecarFactory: the production path, unchanged. The launch spec (which
+// honors COCONUT_PI_BINARY / COCONUT_PI_SCENARIO via buildLaunchSpec's
+// fakepi seam) is assembled by the caller; this only spawns the process
+// and adapts the returned *exec.Cmd to the seam's shapes.
+func defaultSidecarClient(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
+		Binary: spec.Binary,
+		Args:   spec.Args,
+		Dir:    spec.Dir,
+	}, piadapter.MergedEnv(spec.Env))
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, cmd.Process, nil
+}
+
+// defaultLoginHelperClient is the nil-factory wiring for
+// EngineConfig's LoginHelperFactory: the production path, unchanged
+// (the resolved binary honors COCONUT_LOGIN_HELPER via
+// pilogin.ResolveLoginHelper, done by the caller).
+func defaultLoginHelperClient(binary string, env []string) (LoginHelperClient, *os.Process, error) {
+	client, cmd, err := pilogin.StartProcess(binary, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, cmd.Process, nil
+}
