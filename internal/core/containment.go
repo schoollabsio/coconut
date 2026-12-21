@@ -12,6 +12,8 @@ import (
 // ---------------------------------------------------------------------------
 // Workspace containment guards (issues #147 and #148)
 //
+// Cross-reference: approvalpath.go holds the complementary compute-and-display canonicalization layer (approval surface, #151); the two layers are not interchangeable.
+//
 // The workspace is untrusted input: a repository can commit symlinks under
 // .coconut/ (e.g. .coconut/sessions -> /tmp/victim), and every path derived
 // from the workspace (session dirs, agent dirs, the system prompt, the legacy
