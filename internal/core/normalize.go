@@ -116,41 +116,7 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 		if err := json.Unmarshal(ev.Raw, &m); err != nil || m.ToolCallID == "" {
 			return
 		}
-		info := toolStartInfo{ToolName: m.ToolName, Args: m.Args}
-		if p, ok := m.Args["path"].(string); ok {
-			info.Path = p
-		}
-		if c, ok := m.Args["command"].(string); ok {
-			info.Command = c
-		}
-		if c, ok := m.Args["content"].(string); ok {
-			info.Content = c
-		}
-		if f, ok := m.Args["file"].(string); ok {
-			info.File = f
-		}
-		if f, ok := m.Args["format"].(string); ok {
-			info.Format = f
-		}
-		if w, ok := m.Args["what"].(string); ok {
-			info.What = w
-		}
-		if w, ok := m.Args["why"].(string); ok {
-			info.Why = w
-		}
-		if raw, ok := m.Args["steps"].([]any); ok {
-			steps := make([]string, 0, len(raw))
-			for _, item := range raw {
-				if s, ok := item.(string); ok && s != "" {
-					steps = append(steps, s)
-				}
-			}
-			info.Steps = steps
-		}
-		groupLabel := ""
-		if gl, ok := m.Args["groupLabel"].(string); ok {
-			groupLabel = gl
-		}
+		info := extractToolArgs(m.ToolName, m.Args)
 		e.state.toolArgs[m.ToolCallID] = info
 
 		call := protocol.ToolCall{
@@ -164,7 +130,7 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 			Steps:      info.Steps,
 			Command:    info.Command,
 			Status:     protocol.ToolRunning,
-			GroupLabel: groupLabel,
+			GroupLabel: info.GroupLabel,
 		}
 		e.state.toolCalls = append(e.state.toolCalls, call)
 		e.emitEvent(protocol.EvAgentToolStarted, call, "")
