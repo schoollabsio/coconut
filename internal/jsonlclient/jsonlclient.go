@@ -77,8 +77,11 @@ type Client[R any] struct {
 
 	nextID atomic.Uint64
 
-	events  chan Event
-	exited  chan struct{}
+	events chan Event
+	exited chan struct{}
+
+	exitErrMu sync.Mutex // guards exitErr (written by readLoop and, for
+	// process-backed clients, the cmd.Wait goroutine)
 	exitErr error
 
 	processDone chan struct{} // closed by cmd.Wait for process-backed clients
@@ -107,7 +110,20 @@ func (c *Client[R]) Events() <-chan Event { return c.events }
 func (c *Client[R]) Exited() <-chan struct{} { return c.exited }
 
 // ExitErr reports why the peer exited, if known.
-func (c *Client[R]) ExitErr() error { return c.exitErr }
+func (c *Client[R]) ExitErr() error {
+	c.exitErrMu.Lock()
+	defer c.exitErrMu.Unlock()
+	return c.exitErr
+}
+
+// setExitErr records why the peer exited. It is called from both the read
+// loop and (for process-backed clients) the cmd.Wait goroutine, so the
+// mutex keeps the two writers from racing.
+func (c *Client[R]) setExitErr(err error) {
+	c.exitErrMu.Lock()
+	defer c.exitErrMu.Unlock()
+	c.exitErr = err
+}
 
 // NewID generates the next auto-generated correlation id with the given
 // prefix ("c" for piadapter, "h" for pilogin).
@@ -212,9 +228,9 @@ func (c *Client[R]) isClosedLocked() bool {
 	}
 }
 
-// readLoop decodes JSONL records. Framing: split on '\n' only, strip a
-// single trailing '\r'; bufio.Reader.ReadBytes complies. Each record is
-// handed to the protocol-specific classification hook.
+// readLoop decodes JSONL records. Framing: split on '\n' only; any trailing
+// '\r' and/or '\n' bytes on each record are stripped by trimLine. Each
+// record is handed to the protocol-specific classification hook.
 func (c *Client[R]) readLoop() {
 	defer close(c.events)
 	defer close(c.exited)
@@ -231,13 +247,15 @@ func (c *Client[R]) readLoop() {
 		}
 		if err != nil {
 			if err != io.EOF {
-				c.exitErr = err
+				c.setExitErr(err)
 			}
 			return
 		}
 	}
 }
 
+// trimLine strips all trailing '\n' and '\r' bytes from b (not just a
+// single one), so "x\r\n\n" becomes "x".
 func trimLine(b []byte) []byte {
 	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
 		b = b[:len(b)-1]
@@ -325,7 +343,7 @@ func StartProcess[R any](cfg ProcessConfig, extraEnv []string, prefix string, ne
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
-			c.exitErr = err
+			c.setExitErr(err)
 		}
 		close(c.processDone)
 		// readLoop closing exited is the authoritative signal for readers.
@@ -339,7 +357,10 @@ func StartProcess[R any](cfg ProcessConfig, extraEnv []string, prefix string, ne
 
 // MergedEnv overlays extra KEY=VALUE entries onto base: entries in extra
 // win over same-key entries in base (duplicates removed), unrelated entries
-// in base are kept.
+// in base are kept. Entries lacking a "=" separator (or with an empty key)
+// are silently dropped from extra; entries in base are passed through
+// unchanged. Extra entries are appended in map order, so their relative
+// order is not preserved.
 func MergedEnv(base, extra []string) []string {
 	override := map[string]string{}
 	for _, kv := range extra {
