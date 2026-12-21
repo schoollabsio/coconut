@@ -52,7 +52,9 @@ type LoginHelperClient interface {
 
 // SidecarFactory constructs the sidecar client for startSidecarLocked.
 // The *os.Process is the kill handle for the graceful-stop fallback
-// (nil is allowed: Close + WaitForExit then stand alone).
+// (nil is allowed: Close + WaitForExit then stand alone). Implementations
+// must return a comparable dynamic type (e.g. a pointer), since the
+// onSidecarGone identity guard compares clients with !=.
 type SidecarFactory func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error)
 
 // LoginHelperFactory constructs the login-helper client for
