@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -63,6 +64,12 @@ type EngineConfig struct {
 	// in-memory stubs. NewEngine fails closed on a nil Updater, and the
 	// engine never calls internal/update's flow functions directly.
 	Updater Updater
+
+	// HTTPClient is the optional injectable HTTP seam for model discovery
+	// (issue #194). When nil, discovery uses the historical default:
+	// &http.Client{Timeout: discoveryTimeout}. Tests may inject a client
+	// with a stub transport to exercise discovery without a live server.
+	HTTPClient *http.Client
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
