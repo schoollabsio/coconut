@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/core"
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
@@ -353,28 +354,14 @@ func resolveExtensionPath() string {
 	}
 	if bin := piadapter.ResolveBinary(selfPath()); bin != "pi" {
 		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
-		if fileExists(p) {
+		if bundled.RegularFile(p) {
 			return p
 		}
 	}
 	if exe := selfPath(); exe != "" {
-		dir := filepath.Dir(exe)
-		for i := 0; i < 6; i++ {
-			p := filepath.Join(dir, "pi-extension", "coconut.ts")
-			if abs, err := filepath.Abs(p); err == nil && fileExists(abs) {
-				return abs
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
+		if got := bundled.FindBundledAsset(exe, "", []string{"pi-extension", "coconut.ts"}); got != "" {
+			return got
 		}
 	}
 	return "coconut.ts" // last resort; pi will error visibly
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }

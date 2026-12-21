@@ -2,8 +2,9 @@ package piadapter
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/jschool/coconut/internal/bundled"
 )
 
 // LaunchSpec captures everything needed to start the sidecar for a
@@ -35,30 +36,11 @@ type SidecarSettings struct {
 // directory work), else "pi" from PATH (development fallback).
 func ResolveBinary(selfPath string) string {
 	if selfPath != "" {
-		dir := filepath.Dir(selfPath)
-		if p := filepath.Join(dir, "coconut-pi"); fileIsRegular(p) {
-			return p // packaged: next to app binary
-		}
-		for i := 0; i < 6; i++ {
-			if p := filepath.Join(dir, "build", "sidecar", "coconut-pi"); fileIsRegular(p) {
-				if abs, err := filepath.Abs(p); err == nil {
-					return abs
-				}
-				return p
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
+		if p := bundled.FindBundledAsset(selfPath, "coconut-pi", []string{"build", "sidecar", "coconut-pi"}); p != "" {
+			return p
 		}
 	}
 	return "pi" // PATH fallback
-}
-
-func fileIsRegular(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }
 
 // BuildLaunchSpec assembles the sidecar invocation:
