@@ -1,7 +1,8 @@
 import { memo, useState, type ReactNode } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faArrowRight, faChevronRight, faCircleInfo } from '@fortawesome/free-solid-svg-icons'
-import { store } from '../../store'
+import { store, useUIState } from '../../store'
+import { collapseHomeDir } from '../../path-display'
 import { ApprovalClock, useApprovalClock } from '../approval-clock'
 
 type ApprovalCardRowProps = {
@@ -75,6 +76,24 @@ function ApprovalRail({ railKey, lane }: { railKey: string; lane: 'main' | 'chil
 
 const WHY_ROW = 'flex items-center gap-1 truncate ml-1 italic text-xs leading-body text-mute opacity-80 transition-opacity group-hover:opacity-100'
 const STEP_ROW = 'flex items-center gap-1 truncate not-italic text-xs leading-body text-mute opacity-80 transition-opacity group-hover:opacity-100'
+
+/** The proposal's target file (issue #151): the FULL canonical path from the
+ *  backend, shown on the card itself — never basename-only — so the user
+ *  approves the file that will actually be written, including out-of-workspace
+ *  targets and while an auto-approve clock runs. Rendered like the other
+ *  summary rows; the home prefix is collapsed with the same helper the header
+ *  workspace path uses, and the raw path rides in the tooltip. */
+function ApprovalTargetPath({ kind, path }: { kind: string; path?: string }) {
+  const homeDir = useUIState((s) => s.workspace?.homeDir)
+  if (kind !== 'propose_edit' || !path) return null
+  const display = collapseHomeDir(path, homeDir ?? '')
+  return (
+    <div className="mt-0.5 flex items-center gap-1 ml-[18px] min-w-0 text-xs leading-body" title={path}>
+      <span className="shrink-0 font-mono text-dim" aria-hidden="true">→</span>
+      <span className="truncate font-mono text-ink" data-approval-path>{display}</span>
+    </div>
+  )
+}
 
 /** what / why summary — white what, arrow-led italic why that dims until hover. */
 function ApprovalSummary({ what, why }: { what?: string; why?: string }) {
@@ -164,6 +183,7 @@ function ApprovalCardInner({
     <ApprovalCardLayout railKey={railKey} lane={lane} focused={focused} onFocus={() => store.focusApproval(approvalId)}>
       {showDiff && <DiffInfoButton onViewDiff={viewDiff} />}
       <div className={`flex min-w-0 flex-1 flex-col ${showDiff ? 'pr-6' : ''}`}>
+        <ApprovalTargetPath kind={kind} path={path} />
         <ApprovalSummary what={what} why={why} />
         {showSteps && <ApprovalSteps steps={steps ?? []} />}
         {showCommand && <CommandDisclosure command={command} />}

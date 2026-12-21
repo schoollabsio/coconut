@@ -302,7 +302,13 @@ func TestHashlineApprovalCarriesResolvedDiff(t *testing.T) {
 		t.Fatalf("expected one approval, got %d", len(engine.state.approvals))
 	}
 	appr := engine.state.approvals[0]
-	if appr.Kind != protocol.ApprovalKindProposeEdit || appr.Path != "main.go" {
+	// Issue #151: the approval carries the CANONICAL absolute target, not the
+	// raw argument — the approval surface never shows an un-resolved spelling.
+	wantPath, err := filepath.EvalSymlinks(filepath.Join(workspace, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appr.Kind != protocol.ApprovalKindProposeEdit || appr.Path != wantPath {
 		t.Fatalf("unexpected approval: %+v", appr)
 	}
 	if !strings.Contains(appr.Diff, "-"+oldLine) || !strings.Contains(appr.Diff, "+\tprintln(\"new\")") {

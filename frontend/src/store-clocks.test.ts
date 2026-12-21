@@ -294,3 +294,101 @@ describe('sweepDueClocks', () => {
     expect(sent).toHaveBeenCalledOnce()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Out-of-workspace containment (issue #151): the auto-approve clock NEVER
+// arms for a propose_edit whose canonical target writes outside the workspace,
+// an already-armed one is disarmed when classified, and a timer that fired for
+// one (which the arming gate should make impossible) sends no decision.
+// ---------------------------------------------------------------------------
+
+const WS = '/home/user/project'
+
+function outsideApproval(id: string, path: string): ApprovalRequest {
+  return { id, kind: 'propose_edit', title: `Edit ${path}`, path, what: 'Update a config file', why: 'spelling' }
+}
+
+function withWorkspace(ctx: ClockCtx): ClockCtx {
+  ctx.state = { ...ctx.state, workspace: { path: WS, name: 'project' } }
+  return ctx
+}
+
+describe('out-of-workspace approvals never run off the clock', () => {
+  it('syncClocks does not arm an absolute out-of-workspace target', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [outsideApproval('ap-1', '/etc/passwd')])
+    withWorkspace(ctx)
+    syncClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines['ap-1']).toBeUndefined()
+    expect(timers.size).toBe(0)
+    vi.advanceTimersByTime(FLOOR * 10)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('syncClocks does not arm a ..-escaping or symlink-canonicalised outside target', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [
+      outsideApproval('ap-1', '/home/user/outside.txt'),
+      outsideApproval('ap-2', '/home/user/other/x.ts'),
+    ])
+    withWorkspace(ctx)
+    syncClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines).toEqual({})
+    vi.advanceTimersByTime(FLOOR * 10)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('still arms in-workspace targets next to an outside one', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [
+      outsideApproval('ap-out', '/etc/passwd'),
+      { id: 'ap-in', kind: 'propose_edit', title: 'Edit a.ts', path: `${WS}/src/a.ts`, what: 'Fix typo', why: 'spelling' },
+    ])
+    withWorkspace(ctx)
+    syncClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines['ap-out']).toBeUndefined()
+    expect(ctx.state.autoApprove.deadlines['ap-in'].mode).toBe('running')
+    vi.advanceTimersByTime(FLOOR)
+    expect(sent).toHaveBeenCalledWith('ap-in', 'allow')
+  })
+
+  it('disarms an already-armed out-of-workspace approval when re-classified', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(false, [outsideApproval('ap-1', '/etc/passwd')])
+    // The approval was armed while classification had no workspace to check
+    // against (e.g. before the snapshot landed); once it can classify, the
+    // next syncClocks drops the running clock.
+    ctx.set({
+      autoApprove: { on: true, deadlines: { 'ap-1': { mode: 'running', expiresAt: Date.now() + FLOOR, totalMs: FLOOR } } },
+    })
+    syncClocks(ctx, timers) // still no workspace: kept
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('running')
+    withWorkspace(ctx)
+    syncClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines['ap-1']).toBeUndefined()
+    expect(timers.size).toBe(0)
+    vi.advanceTimersByTime(FLOOR * 10)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('enableClocks marks nothing for an out-of-workspace approval', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(false, [outsideApproval('ap-1', '/etc/passwd')])
+    withWorkspace(ctx)
+    enableClocks(ctx, timers)
+    expect(ctx.state.autoApprove.deadlines['ap-1']).toBeUndefined()
+    vi.advanceTimersByTime(FLOOR * 10)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('a fire that reaches an out-of-workspace approval sends no decision', () => {
+    const timers: ClockTimers = new Map()
+    const { ctx, sent } = makeCtx(true, [outsideApproval('ap-1', '/etc/passwd')])
+    withWorkspace(ctx)
+    // Hand-arm it behind the gate's back (defensive path only).
+    ctx.set({ autoApprove: { on: true, deadlines: { 'ap-1': { mode: 'running', expiresAt: Date.now(), totalMs: FLOOR } } } })
+    fireClock(ctx, timers, 'ap-1')
+    expect(sent).not.toHaveBeenCalled()
+    expect(ctx.state.autoApprove.deadlines['ap-1'].mode).toBe('running') // never marked fired either
+  })
+})

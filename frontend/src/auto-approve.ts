@@ -143,6 +143,11 @@ export function dueIds(
  *      cancelled or manual one because neither may ever restart;
  *    - only a NEWLY pending approval gets a fresh clock.
  *
+ *  `armable` is the containment gate (issue #151): an approval it refuses —
+ *  e.g. a propose_edit writing outside the workspace — never gets a clock and
+ *  is dropped from the map even if one was already armed, so the auto-approve
+ *  fuse can never run on a decision that must be made by hand.
+ *
  *  Nothing here re-arms: enabling the mode is `markUntimed`, not a re-plan, so
  *  no code path can hand an old approval a countdown it never had.
  */
@@ -150,11 +155,12 @@ export function armPlan(
   approvals: Budgetable[],
   prev: Record<string, Deadline>,
   now: number,
-  opts: { constants?: BudgetConstants } = {},
+  opts: { constants?: BudgetConstants; armable?: (a: Budgetable) => boolean } = {},
 ): Record<string, Deadline> {
   const c = opts.constants ?? AUTO_APPROVE_DEFAULTS
   const next: Record<string, Deadline> = {}
   for (const approval of approvals) {
+    if (opts.armable && !opts.armable(approval)) continue
     next[approval.id] = prev[approval.id] ?? arm(now, approval, c)
   }
   return next
@@ -170,9 +176,17 @@ export function armPlan(
  * Clocks for approvals that are no longer pending are dropped, so the map
  * cannot grow without bound.
  */
-export function markUntimed(approvals: Budgetable[], prev: Record<string, Deadline>): Record<string, Deadline> {
+export function markUntimed(
+  approvals: Budgetable[],
+  prev: Record<string, Deadline>,
+  opts: { armable?: (a: Budgetable) => boolean } = {},
+): Record<string, Deadline> {
   const next: Record<string, Deadline> = {}
   for (const approval of approvals) {
+    // Same containment gate as armPlan: an approval that may never be
+    // auto-approved gets no clock of any kind — not even the "manual" label,
+    // which describes a countdown that was withheld, not one that never applies.
+    if (opts.armable && !opts.armable(approval)) continue
     next[approval.id] = prev[approval.id] ?? untimed()
   }
   return next
