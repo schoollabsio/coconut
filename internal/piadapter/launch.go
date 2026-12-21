@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jschool/coconut/internal/jsonlclient"
 )
 
 // LaunchSpec captures everything needed to start the sidecar for a
@@ -140,26 +142,8 @@ func providerKeyEnvVars(provider string) []string {
 	}
 }
 
-// MergedEnv returns os.Environ() overlaid with extra (extra wins).
+// MergedEnv returns os.Environ() overlaid with extra (duplicates removed,
+// extra wins).
 func MergedEnv(extra []string) []string {
-	base := os.Environ()
-	override := map[string]string{}
-	for _, kv := range extra {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			override[kv[:i]] = kv
-		}
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	for _, kv := range base {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			if _, replaced := override[kv[:i]]; replaced {
-				continue
-			}
-		}
-		out = append(out, kv)
-	}
-	for _, kv := range override {
-		out = append(out, kv)
-	}
-	return out
+	return jsonlclient.MergedEnv(os.Environ(), extra)
 }
