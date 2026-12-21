@@ -277,6 +277,7 @@ func TestCmdCustomProviderDiscoverOffActorUsesInjectedClient(t *testing.T) {
 		ConfigDir:  dir,
 		Emit:       func(any) {},
 		HTTPClient: &http.Client{Transport: stub},
+		Updater:    noopUpdater{},
 	})
 	if err != nil {
 		t.Fatal(err)
