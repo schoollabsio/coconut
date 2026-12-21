@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* Long unbroken tokens (paths, URLs) must wrap instead of forcing the chat
+   scroller into a horizontal scrollbar (#177). `break-anywhere` is not a
+   built-in utility in the pinned Tailwind version, so define it explicitly:
+   overflow-wrap: anywhere (unlike break-words/break-word, it also shrinks
+   min-content, so flex items with min-width:auto can shrink). */
+@utility break-anywhere {
+  overflow-wrap: anywhere;
+}
+
 /* Palette (Coconut): canonical tokens, also exposed for direct CSS use. */
 :root {
   /* Backgrounds */
@@ -362,6 +371,10 @@ html, body, #root {
   font-size: var(--text-base);
   line-height: 1.45;
   white-space: pre-wrap;
+  /* Long unbroken tokens (paths, URLs) must wrap instead of forcing the
+     scroller into a horizontal scrollbar; the bubble is a flex item and
+     cannot shrink below min-content without this. */
+  overflow-wrap: anywhere;
 }
 /* Cap the sticky prompt so a large paste can't cover the whole conversation;
    it scrolls internally instead. ~10 lines of text including the padding. */
@@ -387,6 +400,11 @@ html, body, #root {
 }
 .assistant-text {
   color: var(--muted);
+  /* Long unbroken tokens (paths, URLs, identifiers) in <p>, <li>,
+     <blockquote>, headings and table prose wrap instead of overflowing
+     the chat scroller horizontally. Inherits down to all markdown
+     block/prose elements; inline code below keeps its own rule. */
+  overflow-wrap: anywhere;
 }
 .assistant-text code {
   background: var(--code-bg);
@@ -413,6 +431,10 @@ html, body, #root {
   font-size: var(--code-size);
   font-weight: var(--code-weight);
   line-height: var(--lh-code);
+  /* Wrap long tokens regardless of ancestry: markdown renders this class
+     outside .assistant-text too (e.g. the modal), so the rule cannot rely
+     on the container above. */
+  overflow-wrap: anywhere;
 }
 
 /* Markdown-rendered fenced code block: same tokens, more padding, scrolls. */
@@ -443,6 +465,9 @@ html, body, #root {
   color: var(--text);
   line-height: var(--lh-tight);
   margin-bottom: 2px;
+  /* The card's title is a full-width block (unlike the truncated why/step
+     rows), so long tokens wrap instead of overflowing the card. */
+  overflow-wrap: anywhere;
 }
 .approval .command {
   margin-top: var(--space-3);
