@@ -20,7 +20,6 @@ import { useProviderAuth } from './use-provider-auth'
  */
 export function ProviderPanel({ client }: { client: BackendClient }) {
   const auth = useUIState((s) => s.auth)
-  const settingsYaml = useUIState((s) => s.settingsYaml)
   const { provider, setProvider, model, setModel, statusError, fetchStatus } = useProviderAuth(client)
   const [applyBusy, setApplyBusy] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
@@ -64,7 +63,7 @@ export function ProviderPanel({ client }: { client: BackendClient }) {
     setApplyBusy(true)
     setApplyError(null)
     try {
-      const problem = await saveProviderModel(client, provider, model, settingsYaml ?? '')
+      const problem = await saveProviderModel(client, provider, model)
       if (problem) {
         setApplyError(problem)
       } else {

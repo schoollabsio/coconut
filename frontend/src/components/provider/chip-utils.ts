@@ -4,15 +4,10 @@
  * and saveSelection owns the read-guard-save round trip.
  */
 import { BackendClient } from '../../backend'
-import {
-  Cmd,
-  type AuthModel,
-  type AuthStatusResult,
-  type CommandResponse,
-  type SettingsValidateResult,
-} from '../../protocol'
+import { type AuthModel, type AuthStatusResult } from '../../protocol'
 import { modelDisplayName, resolveModelId } from '../../model-ref'
 import { withProviderModel } from '../../yaml-patch'
+import { persistSettingsPatch } from './settings-persist'
 import { store } from '../../store'
 
 export function activeSelection(status: AuthStatusResult | null) {
@@ -46,28 +41,13 @@ export function dotClass(configured: boolean): string {
 /**
  * Pull the freshest YAML, guard against a dirty Advanced-pane draft (it lives
  * only in the store — the on-disk YAML never includes it), then save the new
- * selection. Failures surface as notifications, never as throws.
+ * selection, through the shared settings persist round trip. Failures surface
+ * as notifications, never as throws: the draft-guard refusal is a warning,
+ * read and save failures are errors.
  */
 export async function saveSelection(client: BackendClient, provider: string, model: string | null): Promise<void> {
-  const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
-  if (!cur.ok || !cur.payload) {
-    store.pushNotification('error', cur.error?.message ?? 'failed to read settings')
-    return
+  const result = await persistSettingsPatch(client, (yaml) => withProviderModel(yaml, provider, model))
+  if (!result.ok) {
+    store.pushNotification(result.kind === 'draft-guard' ? 'warning' : 'error', result.message)
   }
-  const pendingDraft = store.state.settingsDraft
-  if (pendingDraft != null && pendingDraft !== cur.payload.yaml) {
-    store.pushNotification('warning', 'Unsaved changes in Settings → Advanced — save or discard them first')
-    return
-  }
-  const next = withProviderModel(cur.payload.yaml, provider, model)
-  const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: next })
-  if (!resp.ok) {
-    store.pushNotification('error', saveFailureMessage(resp))
-  }
-}
-
-/** The validator's problems joined, else the raw error, else a generic line. */
-function saveFailureMessage(resp: CommandResponse<SettingsValidateResult>): string {
-  const problems = resp.payload?.problems?.map((p) => p.message).join(' · ')
-  return problems || resp.error?.message || 'settings save failed'
 }
