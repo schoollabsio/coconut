@@ -185,7 +185,7 @@ providers:
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ providers:
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ bashWhitelist: [ls]
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ import (
 func newBareEngine(t *testing.T, workspace, slug string) (*Engine, *envelopeCollector) {
 	t.Helper()
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestScanAgentsHasSystemPrompt(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
