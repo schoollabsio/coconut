@@ -16,7 +16,6 @@ import (
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
-	"github.com/jschool/coconut/internal/update"
 )
 
 // EngineConfig wires the engine to its environment. Emit is invoked on
@@ -58,6 +57,13 @@ type EngineConfig struct {
 	CurrentVersion   string
 	Quit             func()
 	UpdatePublicKeys []string
+
+	// Updater is the engine's injectable seam into the update flows
+	// (#193): REQUIRED — app.go wires the production adapter
+	// (internal/coreupdate, wrapping internal/update); tests inject
+	// in-memory stubs. NewEngine fails closed on a nil Updater, and the
+	// engine never calls internal/update's flow functions directly.
+	Updater Updater
 
 	// HTTPClient is the optional injectable HTTP seam for model discovery
 	// (issue #194). When nil, discovery uses the historical default:
@@ -106,10 +112,10 @@ type Engine struct {
 	helperContCounter int64
 	helperConts       map[int64]func(resp pilogin.Response, err error)
 
-	// update.* test seams (package-internal; nil → internal/update's
-	// production defaults). See update.go.
-	updateSpawn       func(pid int, targetApp, stagedBundle, configDir string) error
-	updateOpenBrowser func(url string) error
+	// updater is the injected update-flow dependency (#193, from
+	// EngineConfig.Updater — never nil; NewEngine fails closed). See
+	// update.go.
+	updater Updater
 
 	// stream coalescing (docs/plans/PLAN.md §10.1)
 	pendingStreams map[string]any
@@ -174,6 +180,9 @@ func (windowStateInput) coreInput() {}
 
 // NewEngine loads settings and prepares state; no sidecar yet.
 func NewEngine(cfg EngineConfig) (*Engine, error) {
+	if cfg.Updater == nil {
+		return nil, errors.New("core: EngineConfig.Updater is required (#193)")
+	}
 	if cfg.ConfigDir == "" {
 		dir, err := ConfigDir()
 		if err != nil {
@@ -190,6 +199,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 
 	e := &Engine{
 		cfg:            cfg,
+		updater:        cfg.Updater,
 		bootSpec:       cfg.Boot,
 		inbox:          make(chan input, 256),
 		done:           make(chan struct{}),
@@ -224,7 +234,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	// network at boot; sibling windows share the cache file. The slice
 	// is always present (defaults to available:false until a check
 	// runs) and is NOT reset by resetAgent.
-	if cached, ok := update.CachedResult(cfg.ConfigDir, cfg.CurrentVersion); ok {
+	if cached, ok := e.updater.Cached(cfg.ConfigDir, cfg.CurrentVersion); ok {
 		e.state.update = cached
 	} else {
 		e.state.update = protocol.UpdateCheckResult{CurrentVersion: cfg.CurrentVersion}

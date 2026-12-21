@@ -21,7 +21,7 @@ func feedNorm(e *Engine, typ, raw string) {
 // message_end with no text blocks) must not surface an empty chat bubble.
 func TestToolCallOnlyTurnEmitsNoMessage(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestEndStreamDropsEmptyText(t *testing.T) {
 // stream did; only truly contentless turns are dropped.
 func TestEndStreamKeepsReasoningOnlyTurn(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestEndStreamKeepsReasoningOnlyTurn(t *testing.T) {
 // promotes the captured args into the content doc; an errored call does not.
 func TestShowContentPromotion(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestShowContentPromotion(t *testing.T) {
 // content doc carries it through; without it, defaults to "markdown".
 func TestShowContentFormat(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestShowContentFileMode(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestShowContentFileMode(t *testing.T) {
 // run mid-dialog) auto-dismisses the approval — no zombies.
 func TestToolEndDismissesPendingApproval(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestToolEndDismissesPendingApproval(t *testing.T) {
 // …and the normal approve-then-finish path must NOT double-resolve.
 func TestApprovedToolEndDoesNotDoubleResolve(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestApprovedToolEndDoesNotDoubleResolve(t *testing.T) {
 // the human-readable description — not just the truncated command label.
 func TestWhitelistedRunCapturesWhatWhy(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestWhitelistedRunCapturesWhatWhy(t *testing.T) {
 // on the ToolCall so the frontend grouper can collapse calls into groups.
 func TestNormalizeToolCallGroupLabel(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestNormalizeToolCallGroupLabel(t *testing.T) {
 // ephemeral, the final text is authoritative).
 func TestToolEndStoresOutput(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestToolEndStoresOutput(t *testing.T) {
 // truncation note.
 func TestToolEndOutputBlocksAndCap(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}

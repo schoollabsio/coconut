@@ -52,7 +52,7 @@ func TestScanAgents(t *testing.T) {
 	writeFakeSession(t, filepath.Join(workspace, ".coconut", "sessions", "legacy-bot", "old.jsonl"), "Legacy Bot", "hello from the past", true)
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestWorkspaceSetNeedsPick(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", "")
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestAgentResetFlow(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", "")
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestAgentRenameDefersAndApplies(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", "")
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestAgentOpenByName(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", "")
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
