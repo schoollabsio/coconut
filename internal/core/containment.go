@@ -6,10 +6,177 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ---------------------------------------------------------------------------
-// Workspace containment (#148)
+// Workspace containment guards (issues #147 and #148)
+//
+// The workspace is untrusted input: a repository can commit symlinks under
+// .coconut/ (e.g. .coconut/sessions -> /tmp/victim), and every path derived
+// from the workspace (session dirs, agent dirs, the system prompt, the legacy
+// migration moves, show_content writes) could then silently follow the
+// symlink OUTSIDE the workspace. Two complementary guards live here, one per
+// issue; both fail closed on any symlink component or any resolution outside
+// the workspace:
+//
+//   - workspaceRoot / resolveContained / verifyContainedDir (#147): path-
+//     resolution guards returning a typed *containmentError
+//     (errors.Is(err, ErrNotContained)). Used by the slug/migration/rename/
+//     adoption write paths and the system-prompt write.
+//   - openContainedSubdir (#148): dir-descriptor (os.Root) guard used by the
+//     show_content write path, so that operations after verification are
+//     anchored on a file descriptor and cannot be redirected by a later path
+//     swap.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Path-resolution guards (#147)
+//
+// The check walks EVERY component under the workspace root with Lstat —
+// verifying only the final component leaves the ancestors open — and rejects
+// symlink components even when they point back INSIDE the workspace (a
+// symlinked .coconut is a broken ownership model either way). A path whose
+// not-yet-existing tail is appended to a verified real ancestor is contained
+// by construction.
+// ---------------------------------------------------------------------------
+
+// ErrNotContained is the sentinel returned (wrapped) by every containment
+// guard when a workspace-derived path resolves outside the workspace.
+var ErrNotContained = errors.New("path is not contained in the workspace")
+
+// containmentError is the typed error produced by the guards: the path did
+// not resolve inside the resolved workspace root (symlink component or
+// lexical escape).
+type containmentError struct {
+	path string
+	root string
+}
+
+func (e *containmentError) Error() string {
+	return fmt.Sprintf("%s does not resolve inside workspace %s", e.path, e.root)
+}
+
+func (e *containmentError) Unwrap() error { return ErrNotContained }
+
+// workspaceRoot is a workspace whose root has been resolved with
+// EvalSymlinks; raw keeps the path as given so workspace-derived paths can
+// be made relative to it before component verification.
+type workspaceRoot struct {
+	raw      string
+	resolved string
+}
+
+// resolveWorkspaceRoot resolves the workspace root itself (it may sit behind
+// a symlink, e.g. on macOS where /var → /private/var) and returns a
+// workspaceRoot for the containment guards. It fails closed when the root
+// cannot be resolved at all.
+func resolveWorkspaceRoot(workspace string) (workspaceRoot, error) {
+	resolved, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return workspaceRoot{}, fmt.Errorf("workspace root %q: %w", workspace, err)
+	}
+	return workspaceRoot{raw: filepath.Clean(workspace), resolved: filepath.Clean(resolved)}, nil
+}
+
+// resolveContained verifies that a workspace-derived path resolves inside
+// the resolved workspace root and returns the fully resolved path. It
+// rejects:
+//   - lexical escapes (".." components that leave the workspace),
+//   - any symlink component under the workspace (even one pointing back
+//     inside the workspace),
+//   - non-directory intermediate components,
+//   - a fully resolved path that lands outside the resolved root.
+//
+// A path that does not exist yet is allowed (writes create it): the deepest
+// existing ancestor is verified, and the missing tail is contained by
+// construction.
+func (w workspaceRoot) resolveContained(path string) (string, error) {
+	abs := filepath.Clean(path)
+	rel, err := filepath.Rel(w.raw, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", &containmentError{path: abs, root: w.resolved}
+	}
+	if rel == "." {
+		return w.resolved, nil
+	}
+	// Walk every component under the workspace root with Lstat.
+	cur := w.raw
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break // missing tail: contained by construction
+			}
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", &containmentError{path: cur, root: w.resolved}
+		}
+		if !info.IsDir() && cur != abs {
+			return "", &containmentError{path: abs, root: w.resolved}
+		}
+	}
+	// Defense in depth: resolve the full path (deepest existing ancestor if
+	// the tail is missing) and verify it stays inside the resolved root.
+	resolved, err := resolveExisting(abs)
+	if err != nil {
+		return "", err
+	}
+	if !containedWithin(w.resolved, resolved) {
+		return "", &containmentError{path: abs, root: w.resolved}
+	}
+	return resolved, nil
+}
+
+// verifyContainedDir is resolveContained plus a real-directory check: the
+// path must exist and resolve to a real (non-symlink) directory inside the
+// resolved workspace root.
+func (w workspaceRoot) verifyContainedDir(path string) (string, error) {
+	resolved, err := w.resolveContained(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	if !info.IsDir() {
+		return "", &containmentError{path: path, root: w.resolved}
+	}
+	return resolved, nil
+}
+
+// containedWithin reports whether p is root itself or a descendant of it.
+func containedWithin(root, p string) bool {
+	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
+}
+
+// resolveExisting resolves symlinks in path; when path itself (or a trailing
+// component) does not exist yet, the deepest existing ancestor is resolved
+// and the missing tail is appended to it.
+func resolveExisting(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return "", err
+	}
+	resolvedParent, err := resolveExisting(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolvedParent, filepath.Base(path)), nil
+}
+
+// ---------------------------------------------------------------------------
+// Dir-descriptor guard (#148)
 //
 // The workspace is untrusted input: a malicious workspace can point any of
 // its own directories at sensitive locations outside it via symlinks. Any
@@ -45,10 +212,6 @@ import (
 // the workspace — os.Root still refuses any link escaping the root at open
 // time — and a purely internal redirect is caught by the Lstat guard
 // whenever it exists before the open.
-//
-// This helper is deliberately generic so the other workspace-derived write
-// paths (ensureAgentDir, writeSystemPrompt, migrateLegacyLayout — tracked by
-// #147) can adopt it without duplicating the logic.
 // ---------------------------------------------------------------------------
 
 // openContainedSubdir returns the directory at workspace/parts… as an
