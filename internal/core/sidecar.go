@@ -664,10 +664,12 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, session
 	}
 
 	return piadapter.BuildLaunchSpec(piadapter.SidecarSettings{
-		Provider:         s.Provider,
-		Model:            s.Model,
-		APIKey:           sidecarAPIKey(s),
-		APIKeyEnv:        sidecarKeyEnvVars(s),
+		Provider: s.Provider,
+		Model:    s.Model,
+		APIKey:   sidecarAPIKey(s),
+		// APIKeyEnv intentionally unset: piadapter resolves the env var names
+		// from its canonical provider table (with the conventional fallback
+		// for custom providers).
 		BashWhitelist:    s.BashWhitelist,
 		AgentEnvFile:     filepath.Join(filepath.Dir(sessionDir), "env"),
 		SystemPromptFile: filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
@@ -683,14 +685,6 @@ func sidecarAPIKey(s Settings) string {
 		return ""
 	}
 	return s.APIKey
-}
-
-// sidecarKeyEnvVars resolves the env var names pi reads the key from.
-func sidecarKeyEnvVars(s Settings) []string {
-	if names, known := knownProviderEnv[s.Provider]; known && len(names) > 0 {
-		return names
-	}
-	return nil // piadapter falls back to its convention
 }
 
 // prepareSidecarConfig materializes the sidecar's isolated config dir from

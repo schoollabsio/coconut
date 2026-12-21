@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -86,56 +87,9 @@ func knownAPIList() []string {
 	return out
 }
 
-// knownProviderEnv maps pi's built-in provider ids to the env vars pi
-// checks for credentials (mirrors pi-ai's env-api-keys). The LAST entry is
-// the canonical API-key variable. A nil slice means the provider uses
-// ambient credentials (e.g. AWS).
-var knownProviderEnv = map[string][]string{
-	"anthropic":                  {"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
-	"github-copilot":             {"COPILOT_GITHUB_TOKEN"},
-	"openai":                     {"OPENAI_API_KEY"},
-	"azure-openai-responses":     {"AZURE_OPENAI_API_KEY"},
-	"openai-codex":               {"OPENAI_CODEX_API_KEY"},
-	"google":                     {"GEMINI_API_KEY"},
-	"google-vertex":              {"GOOGLE_CLOUD_API_KEY"},
-	"groq":                       {"GROQ_API_KEY"},
-	"cerebras":                   {"CEREBRAS_API_KEY"},
-	"xai":                        {"XAI_API_KEY"},
-	"deepseek":                   {"DEEPSEEK_API_KEY"},
-	"nvidia":                     {"NVIDIA_API_KEY"},
-	"openrouter":                 {"OPENROUTER_API_KEY"},
-	"mistral":                    {"MISTRAL_API_KEY"},
-	"huggingface":                {"HF_TOKEN"},
-	"fireworks":                  {"FIREWORKS_API_KEY"},
-	"together":                   {"TOGETHER_API_KEY"},
-	"baseten":                    {"BASETEN_API_KEY"},
-	"opencode":                   {"OPENCODE_API_KEY"},
-	"opencode-go":                {"OPENCODE_API_KEY"},
-	"kimi-coding":                {"KIMI_API_KEY"},
-	"zai":                        {"ZAI_API_KEY"},
-	"zai-coding-cn":              {"ZAI_CODING_CN_API_KEY"},
-	"minimax":                    {"MINIMAX_API_KEY"},
-	"minimax-cn":                 {"MINIMAX_CN_API_KEY"},
-	"moonshotai":                 {"MOONSHOT_API_KEY"},
-	"moonshotai-cn":              {"MOONSHOT_API_KEY"},
-	"radius":                     {"RADIUS_API_KEY"},
-	"vercel-ai-gateway":          {"AI_GATEWAY_API_KEY"},
-	"ant-ling":                   {"ANT_LING_API_KEY"},
-	"cloudflare-workers-ai":      {"CLOUDFLARE_API_KEY"},
-	"cloudflare-ai-gateway":      {"CLOUDFLARE_API_KEY"},
-	"qwen-token-plan":            {"QWEN_TOKEN_PLAN_API_KEY"},
-	"qwen-token-plan-cn":         {"QWEN_TOKEN_PLAN_CN_API_KEY"},
-	"qwen-token-plan-individual": {"QWEN_TOKEN_PLAN_API_KEY"},
-	"xiaomi":                     {"XIAOMI_API_KEY"},
-	"xiaomi-token-plan-cn":       {"XIAOMI_TOKEN_PLAN_CN_API_KEY"},
-	"xiaomi-token-plan-ams":      {"XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
-	"xiaomi-token-plan-sgp":      {"XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
-	"amazon-bedrock":             nil, // ambient AWS credentials
-}
-
 func isKnownProvider(id string) bool {
-	_, ok := knownProviderEnv[id]
-	return ok
+	_, known := piadapter.ProviderEnvVars(id)
+	return known
 }
 
 // Validate checks semantic correctness beyond YAML syntax. Errors block
@@ -263,7 +217,7 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 				prob("warning", "provider %q: no apiKey configured (fine if the endpoint needs no auth)", s.Provider)
 			}
 		} else if s.APIKey == "" {
-			if names, known := knownProviderEnv[s.Provider]; known {
+			if names, known := piadapter.ProviderEnvVars(s.Provider); known {
 				if names == nil {
 					prob("warning", "provider %q uses ambient cloud credentials; make sure they exist in your shell", s.Provider)
 				} else {
