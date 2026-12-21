@@ -74,7 +74,7 @@ func (e *Engine) handleCustomProviderDiscoverOffActor(cmd protocol.Command) []by
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout+5*time.Second)
 	defer cancel()
-	models, err := discoverModels(ctx, p)
+	models, err := discoverModels(ctx, p, e.cfg.HTTPClient)
 	if err != nil {
 		return respondErr(cmd, "discover_failed", err.Error())
 	}
