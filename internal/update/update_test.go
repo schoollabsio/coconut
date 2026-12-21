@@ -517,6 +517,46 @@ func TestCheckDevVersionIsANoOp(t *testing.T) {
 	}
 }
 
+func TestCheckEqualOrOlderVersionIsNotAvailable(t *testing.T) {
+	// latest == current (equal) and latest < current (older) are
+	// successful, error-free verdicts with available:false — the event
+	// suppression for them is the engine's job (internal/core: it emits
+	// only for a fresh strictly-newer verdict).
+	rs, _ := newReleaseServer(t, "v0.2.0", buildReleaseZip(t), []byte("sig"), ".minisig")
+	for _, current := range []string{"v0.2.0", "v0.3.0"} {
+		dir := t.TempDir()
+		cfg := setupCheck(t, dir, current)
+		cfg.APIURL = rs.apiURL()
+		cfg.HTTPClient = rs.server.Client()
+
+		hitsBefore := rs.hits.Load()
+		result, err := Check(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("current %q: Check returned error: %v", current, err)
+		}
+		if result.Available {
+			t.Errorf("current %q: available = true, want false", current)
+		}
+		if result.Error != "" {
+			t.Errorf("current %q: error = %q, want empty (equal/older is a successful verdict)", current, result.Error)
+		}
+		if result.CurrentVersion != current || result.LatestVersion != "v0.2.0" {
+			t.Errorf("current %q: versions = %q/%q, want %q/v0.2.0", current, result.CurrentVersion, result.LatestVersion, current)
+		}
+		if rs.hits.Load() != hitsBefore+1 {
+			t.Errorf("current %q: expected exactly one fetch (hits %d → %d)", current, hitsBefore, rs.hits.Load())
+		}
+		// A parseable release is cached even when not available.
+		entry, err := loadCache(dir)
+		if err != nil {
+			t.Fatalf("current %q: loadCache: %v", current, err)
+		}
+		if entry.Result != result {
+			t.Errorf("current %q: cache round-trip mismatch:\n got %+v\nwant %+v", current, entry.Result, result)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Cache round-trip
 // ---------------------------------------------------------------------------

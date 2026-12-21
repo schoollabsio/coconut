@@ -310,6 +310,44 @@ func TestUpdateCheckDevVersionIsSilentNoOp(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// update.check: equal version → available:false + NO event (the pinned
+// "available: false + no event when latest == current" acceptance row,
+// end-to-end through the engine)
+// ---------------------------------------------------------------------------
+
+func TestUpdateCheckEqualVersionEmitsNoEvent(t *testing.T) {
+	us := newUpdateServer(t, "v0.2.0", releaseZipBytes(t), []byte("sig"))
+	t.Setenv("COCONUT_UPDATE_API_URL", us.server.URL+"/latest")
+
+	c := &envelopeCollector{}
+	e := newUpdateTestEngine(t, c, "v0.2.0") // current == latest
+
+	resp := sendUpdateCommand(t, e, "upd-1", protocol.CmdUpdateCheck, nil)
+	if !resp.OK {
+		t.Fatalf("check failed: %+v", resp.Error)
+	}
+	result := decodeUpdateResult(t, resp.Payload)
+	if result.Available || result.Error != "" || result.LatestVersion != "v0.2.0" {
+		t.Fatalf("result = %+v, want a successful available:false v0.2.0 verdict", result)
+	}
+	if n := countEvents(c, protocol.EvUpdateAvailable); n != 0 {
+		t.Errorf("equal-version check emitted %d update.available events, want 0", n)
+	}
+
+	// The cache-served repeat keeps the same silence (zero network).
+	hitsBefore := us.hits.Load()
+	if resp := sendUpdateCommand(t, e, "upd-2", protocol.CmdUpdateCheck, nil); !resp.OK {
+		t.Fatalf("cached check failed: %+v", resp.Error)
+	}
+	if n := countEvents(c, protocol.EvUpdateAvailable); n != 0 {
+		t.Errorf("cache-served equal-version check emitted an event (%d total), want 0", n)
+	}
+	if us.hits.Load() != hitsBefore {
+		t.Errorf("cache-served check hit the network (%d → %d)", hitsBefore, us.hits.Load())
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Snapshot slice: always present, seeded from the shared cache-read path
 // ---------------------------------------------------------------------------
 
