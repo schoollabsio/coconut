@@ -64,6 +64,16 @@ type EngineConfig struct {
 	// &http.Client{Timeout: discoveryTimeout}. Tests may inject a client
 	// with a stub transport to exercise discovery without a live server.
 	HTTPClient *http.Client
+
+	// SidecarFactory / LoginHelperFactory are the optional construction
+	// seams for the engine's two low-level clients (issue #192). When nil,
+	// the engine uses the default wiring (defaultSidecarClient /
+	// defaultLoginHelperClient in clients.go), so the production attach
+	// path in app.go is unchanged. Tests may inject in-process fakes that
+	// bypass COCONUT_PI_BINARY / COCONUT_LOGIN_HELPER and never spawn a
+	// subprocess.
+	SidecarFactory     SidecarFactory
+	LoginHelperFactory LoginHelperFactory
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
@@ -85,7 +95,7 @@ type Engine struct {
 	seq   uint64
 
 	// sidecar
-	pi     *piadapter.Client
+	pi     SidecarClient
 	piProc *os.Process
 	piUp   bool
 
@@ -95,7 +105,7 @@ type Engine struct {
 
 	// login helper (auth flows; spawned on demand, shares the sidecar's
 	// agent dir for auth.json / models.json)
-	loginClient *pilogin.Client
+	loginClient LoginHelperClient
 	loginProc   *os.Process
 
 	// in-flight login (at most one)
@@ -136,9 +146,11 @@ type piEventInput struct{ ev piadapter.Event }
 
 // piGoneInput carries the sidecar client that exited, so the actor can
 // ignore exits from sidecars that were already intentionally stopped or
-// replaced (see onSidecarGone).
+// replaced (see onSidecarGone). The client is compared by identity
+// against the engine's current one: interface comparison preserves the
+// *piadapter.Client pointer semantics the guard was written against.
 type piGoneInput struct {
-	client *piadapter.Client
+	client SidecarClient
 	err    error
 }
 
