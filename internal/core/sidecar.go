@@ -486,7 +486,8 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 }
 
 // extractToolArgs builds a toolStartInfo from a tool execution's args
-// map, mirroring the inline extraction in normalize.go.
+// map. It is the single shared args→toolStartInfo implementation, used
+// by both the live event flow and the transcript rebuild.
 func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 	info := toolStartInfo{ToolName: toolName, Args: args}
 	if v, ok := args["path"].(string); ok {
@@ -507,16 +508,16 @@ func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 	if v, ok := args["what"].(string); ok {
 		info.What = v
 	}
-	if v, ok := args["why"].(string); ok {
-		if raw, ok := args["steps"].([]any); ok {
-			steps := make([]string, 0, len(raw))
-			for _, item := range raw {
-				if s, ok := item.(string); ok && s != "" {
-					steps = append(steps, s)
-				}
+	if raw, ok := args["steps"].([]any); ok {
+		steps := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && s != "" {
+				steps = append(steps, s)
 			}
-			info.Steps = steps
 		}
+		info.Steps = steps
+	}
+	if v, ok := args["why"].(string); ok {
 		info.Why = v
 	}
 	if v, ok := args["groupLabel"].(string); ok {
