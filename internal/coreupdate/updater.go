@@ -15,6 +15,7 @@ package coreupdate
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -45,6 +46,22 @@ type Updater struct {
 
 var _ core.Updater = (*Updater)(nil)
 
+// mapError maps internal/update's concrete typed failure onto the
+// seam's core-owned error (#225), carrying the code through unchanged so
+// the in-envelope code and message string stay byte-identical. Errors
+// that are not *update.Error pass through unwrapped — core owns the
+// fallback code for those.
+func mapError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var e *update.Error
+	if errors.As(err, &e) {
+		return &core.UpdateError{Code: e.Code, Message: e.Message, Err: e.Err}
+	}
+	return err
+}
+
 // Cached is the boot-time cache-read path (pinned: "snapshot() and the
 // check use the same cache-read path").
 func (u *Updater) Cached(configDir, currentVersion string) (protocol.UpdateCheckResult, bool) {
@@ -63,7 +80,7 @@ func (u *Updater) Check(ctx context.Context, in core.UpdateCheckInput) (core.Upd
 		Now:            u.Now,
 	})
 	if err != nil {
-		return core.UpdateCheckOutcome{}, err
+		return core.UpdateCheckOutcome{}, mapError(err)
 	}
 	return core.UpdateCheckOutcome{
 		Result:          out.Result,
@@ -74,7 +91,7 @@ func (u *Updater) Check(ctx context.Context, in core.UpdateCheckInput) (core.Upd
 // Install delegates to internal/update's install flow, forwarding the
 // injectable seams.
 func (u *Updater) Install(ctx context.Context, in core.UpdateInstallInput) (protocol.UpdateInstallResult, error) {
-	return update.Install(ctx, update.InstallConfig{
+	result, err := update.Install(ctx, update.InstallConfig{
 		CurrentVersion: in.CurrentVersion,
 		ConfigDir:      in.ConfigDir,
 		Executable:     in.Executable,
@@ -83,9 +100,17 @@ func (u *Updater) Install(ctx context.Context, in core.UpdateInstallInput) (prot
 		HTTPClient:     u.HTTPClient,
 		SpawnHelper:    u.SpawnHelper,
 	})
+	if err != nil {
+		return result, mapError(err)
+	}
+	return result, nil
 }
 
 // OpenRelease delegates to internal/update's open-release fallback.
 func (u *Updater) OpenRelease(configDir, url string) (string, error) {
-	return update.OpenReleasePage(configDir, url, u.OpenBrowser)
+	resolved, err := update.OpenReleasePage(configDir, url, u.OpenBrowser)
+	if err != nil {
+		return resolved, mapError(err)
+	}
+	return resolved, nil
 }

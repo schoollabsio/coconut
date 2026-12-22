@@ -5,33 +5,81 @@
 // this is the only place internal/core reaches the update flows — and,
 // since #193, it reaches them ONLY through the injectable Updater
 // interface (EngineConfig.Updater, wired by app.go to the production
-// adapter in internal/coreupdate that wraps internal/update). The sole
-// internal/update symbol still referenced here is update.ErrorCode, the
-// in-envelope failure-code classifier; none of the four flow functions
-// (CachedResult / CheckWithMeta / Install / OpenReleasePage) are called
-// from internal/core.
+// adapter in internal/coreupdate). Since #225 the failure-code contract
+// is core-owned as well: updater failures are classified in-envelope via
+// the core-owned *UpdateError (#225 flipped the last concrete edge —
+// internal/core imports no update-flow package at all, and none of the
+// four flow functions (CachedResult / CheckWithMeta / Install /
+// OpenReleasePage) are called from internal/core).
 package core
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
-	"github.com/jschool/coconut/internal/update"
 )
+
+// UpdateError is the core-owned typed failure of the Updater seam (#225):
+// the seam's in-envelope failure-code contract lives on the abstraction
+// side, so an Updater implementation never has to construct a concrete
+// implementation package's error values to honor stable envelope codes.
+// The production adapter (internal/coreupdate) maps its concrete errors
+// into this type; Error and Unwrap mirror the wrapped error's contract
+// (envelope message: "update: <code>: <message>: <err>", or
+// "update: <code>: <message>" when Err is nil).
+type UpdateError struct {
+	// Code is the stable in-envelope failure code (e.g. "check_failed",
+	// "unsupported_build", "invalid_url").
+	Code string
+	// Message is the human-readable failure message; together with Code
+	// and Err it forms the envelope message via Error().
+	Message string
+	// Err is the optional wrapped error (nil → the message ends after
+	// Message).
+	Err error
+}
+
+// Error renders the envelope message string (byte-identical contract to
+// the concrete update package's error it mirrors).
+func (e *UpdateError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("update: %s: %s: %v", e.Code, e.Message, e.Err)
+	}
+	return fmt.Sprintf("update: %s: %s", e.Code, e.Message)
+}
+
+// Unwrap exposes the wrapped error (nil when none).
+func (e *UpdateError) Unwrap() error { return e.Err }
+
+// failureCode extracts the stable in-envelope failure code from an
+// updater error (#225: the core-owned classifier). Anything that is not
+// a *UpdateError falls back to the pinned "check_failed" code — today's
+// behavior on all three command paths, preserved rather than re-decided.
+func failureCode(err error) string {
+	var e *UpdateError
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return "check_failed"
+}
 
 // Updater is the engine's seam into the update flows (#193). The engine
 // depends only on this interface; the production implementation (set by
-// app.go via EngineConfig.Updater) wraps internal/update, and tests
-// inject in-memory stubs — no process-global env var, no package-internal
-// function fields, no concrete package-level calls.
+// app.go via EngineConfig.Updater) lives in internal/coreupdate, and
+// tests inject in-memory stubs — no process-global env var, no
+// package-internal function fields, no concrete package-level calls.
 //
-// Implementations must preserve internal/update's in-band failure
-// discipline: domain failures travel as error values carrying an
-// *update.Error (classified in-envelope via update.ErrorCode) or as
-// result payloads with Available:false — the engine maps Go errors to
-// in-envelope responses and never emits an event for a failed check.
+// Implementations must preserve the seam's in-band failure discipline
+// (#225, core-owned): domain failures travel as error values carrying a
+// *UpdateError (classified in-envelope via failureCode) or as result
+// payloads with Available:false — the engine maps Go errors to
+// in-envelope responses and never emits an event for a failed check. A
+// failure that is not a *UpdateError maps to the pinned "check_failed"
+// code.
 type Updater interface {
 	// Cached is the boot-time cache-read (shared with the check flow's
 	// cache path): the cached verdict iff the cache is fresh and
@@ -124,7 +172,7 @@ func (e *Engine) handleUpdateCheckOffActor(cmd protocol.Command, ctx context.Con
 	if err != nil {
 		// Reserved for programmer errors; domain failures travel
 		// in-band (available:false + error code), never as Go errors.
-		return respondErr(cmd, update.ErrorCode(err), err.Error())
+		return respondErr(cmd, failureCode(err), err.Error())
 	}
 	respond := make(chan []byte, 1)
 	e.inbox <- updateCheckedInput{cmd: cmd, outcome: outcome, respond: respond}
@@ -163,7 +211,7 @@ func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.C
 	})
 	if err != nil {
 		e.autoOpenReleasePage()
-		return respondErr(cmd, update.ErrorCode(err), err.Error())
+		return respondErr(cmd, failureCode(err), err.Error())
 	}
 	b := respondOK(cmd, result)
 	// Quit AFTER the response is serialized; the short delay keeps the
@@ -187,7 +235,7 @@ func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.C
 // involvement.
 func (e *Engine) handleUpdateOpenReleaseOffActor(cmd protocol.Command) []byte {
 	if _, err := e.updater.OpenRelease(e.cfg.ConfigDir, ""); err != nil {
-		return respondErr(cmd, update.ErrorCode(err), err.Error())
+		return respondErr(cmd, failureCode(err), err.Error())
 	}
 	return respondOK(cmd, map[string]any{})
 }

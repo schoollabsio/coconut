@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
-	"github.com/jschool/coconut/internal/update"
 )
 
 // Routing-level tests for the update.* engine intercepts (issue #102,
@@ -496,8 +495,8 @@ func TestNewEngineSeedsUpdateSliceFromCache(t *testing.T) {
 
 func TestUpdateInstallUnsupportedBuildQuitsNothing(t *testing.T) {
 	stub := &stubUpdater{installFunc: func(in UpdateInstallInput) (protocol.UpdateInstallResult, error) {
-		return protocol.UpdateInstallResult{}, &update.Error{
-			Code:    update.CodeUnsupportedBuild,
+		return protocol.UpdateInstallResult{}, &UpdateError{
+			Code:    "unsupported_build",
 			Message: "running outside a packaged .app bundle",
 		}
 	}}
@@ -535,7 +534,7 @@ func TestUpdateInstallFailureBestEffortOpenRelease(t *testing.T) {
 	opened := make(chan [2]string, 1)
 	stub := &stubUpdater{
 		installFunc: func(UpdateInstallInput) (protocol.UpdateInstallResult, error) {
-			return protocol.UpdateInstallResult{}, &update.Error{Code: update.CodeUnsupportedBuild, Message: "dev run"}
+			return protocol.UpdateInstallResult{}, &UpdateError{Code: "unsupported_build", Message: "dev run"}
 		},
 		openFunc: func(configDir, url string) (string, error) {
 			opened <- [2]string{configDir, url}
@@ -628,7 +627,7 @@ func TestUpdateOpenRelease(t *testing.T) {
 		case 2, 3: // cached release URL → opened
 			return "https://example.com/r", nil
 		default: // missing (call 1) / corrupt (call 4) cache → pinned
-			return "", &update.Error{Code: update.CodeInvalidURL, Message: "no cached release URL (cache missing or corrupt)"}
+			return "", &UpdateError{Code: "invalid_url", Message: "no cached release URL (cache missing or corrupt)"}
 		}
 	}
 	c := &envelopeCollector{}

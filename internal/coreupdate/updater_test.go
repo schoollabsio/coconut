@@ -114,7 +114,7 @@ func TestInstallResolvesTargetBeforeNetwork(t *testing.T) {
 		ConfigDir:  t.TempDir(),
 		Executable: filepath.Join(t.TempDir(), "build", "bin", "coconut"),
 	})
-	var e *update.Error
+	var e *core.UpdateError
 	if !errors.As(err, &e) || e.Code != update.CodeUnsupportedBuild {
 		t.Fatalf("Install err = %v, want unsupported_build", err)
 	}
@@ -152,7 +152,7 @@ func TestOpenReleaseWiresBrowserSeam(t *testing.T) {
 	if _, err := u.OpenRelease(t.TempDir(), ""); err == nil {
 		t.Fatal("OpenRelease on a missing cache succeeded")
 	} else {
-		var e *update.Error
+		var e *core.UpdateError
 		if !errors.As(err, &e) || e.Code != update.CodeInvalidURL {
 			t.Errorf("missing-cache err = %v, want invalid_url", err)
 		}
