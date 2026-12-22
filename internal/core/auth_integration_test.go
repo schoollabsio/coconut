@@ -34,6 +34,7 @@ func TestAuthStatusRealHelper(t *testing.T) {
 	e, err := NewEngine(EngineConfig{
 		ConfigDir: configDir,
 		Emit:      func(any) {},
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -94,7 +95,7 @@ func TestAuthModelsRealHelper(t *testing.T) {
 	t.Setenv("COCONUT_LOGIN_HELPER", helper)
 
 	configDir := filepath.Dir(agentDir)
-	e, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}
@@ -159,6 +160,7 @@ func TestAuthLoginFlowRealHelper(t *testing.T) {
 	e, err := NewEngine(EngineConfig{
 		ConfigDir: configDir,
 		Emit:      func(env any) { events <- env.(protocol.Event) },
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("engine: %v", err)

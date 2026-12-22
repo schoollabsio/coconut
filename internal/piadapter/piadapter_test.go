@@ -311,3 +311,131 @@ func TestMergedEnvOverride(t *testing.T) {
 		t.Error("addition missing")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Provider → env-var mapping pins (issue #186): the canonical table in
+// launch.go is the single source; these pin its observable behavior.
+// ---------------------------------------------------------------------------
+
+func TestBuildLaunchSpecAnthropicInjectsAllThreeInOrder(t *testing.T) {
+	spec := BuildLaunchSpec(SidecarSettings{Provider: "anthropic", APIKey: "sk-test"},
+		"/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	var got []string
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "ANTHROPIC_") {
+			got = append(got, strings.SplitN(kv, "=", 2)[0])
+		}
+	}
+	want := []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"}
+	if len(got) != len(want) {
+		t.Fatalf("injected vars = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("injected vars = %v, want %v (declared order)", got, want)
+		}
+	}
+	joined := strings.Join(spec.Env, "\n")
+	for _, name := range want {
+		if !strings.Contains(joined, name+"=sk-test") {
+			t.Errorf("%s not set to the API key", name)
+		}
+	}
+}
+
+func TestBuildLaunchSpecGoogleInjectsGeminiOnly(t *testing.T) {
+	spec := BuildLaunchSpec(SidecarSettings{Provider: "google", APIKey: "g-key"},
+		"/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	joined := strings.Join(spec.Env, "\n")
+	if !strings.Contains(joined, "GEMINI_API_KEY=g-key") {
+		t.Errorf("missing GEMINI_API_KEY injection: %v", spec.Env)
+	}
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "GOOGLE_API_KEY=") {
+			t.Errorf("GOOGLE_API_KEY must not be injected (no alias): %q", kv)
+		}
+	}
+}
+
+func TestBuildLaunchSpecAmazonBedrockInjectsNothing(t *testing.T) {
+	spec := BuildLaunchSpec(SidecarSettings{Provider: "amazon-bedrock", APIKey: "should-not-appear"},
+		"/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	for _, kv := range spec.Env {
+		if strings.Contains(kv, "should-not-appear") || strings.HasSuffix(strings.SplitN(kv, "=", 2)[0], "_API_KEY") {
+			t.Errorf("amazon-bedrock uses ambient credentials; nothing may be injected, got %q", kv)
+		}
+	}
+}
+
+func TestBuildLaunchSpecUnknownProviderUsesConvention(t *testing.T) {
+	spec := BuildLaunchSpec(SidecarSettings{Provider: "acme", APIKey: "a-key"},
+		"/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	joined := strings.Join(spec.Env, "\n")
+	if !strings.Contains(joined, "ACME_API_KEY=a-key") {
+		t.Errorf("missing conventional ACME_API_KEY injection: %v", spec.Env)
+	}
+	// Multi-word ids keep the UPPER_SNAKE conversion.
+	spec = BuildLaunchSpec(SidecarSettings{Provider: "my-provider", APIKey: "a-key"},
+		"/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	joined = strings.Join(spec.Env, "\n")
+	if !strings.Contains(joined, "MY_PROVIDER_API_KEY=a-key") {
+		t.Errorf("missing conventional MY_PROVIDER_API_KEY injection: %v", spec.Env)
+	}
+}
+
+func TestBuildLaunchSpecExplicitAPIKeyEnvWins(t *testing.T) {
+	spec := BuildLaunchSpec(SidecarSettings{
+		Provider:  "anthropic",
+		APIKey:    "sk-test",
+		APIKeyEnv: []string{"CUSTOM_PROXY_KEY"},
+	}, "/ws", "/cfg/agent", "/cfg/sessions", "/ext/coconut.ts", "/bin/pi")
+	joined := strings.Join(spec.Env, "\n")
+	if !strings.Contains(joined, "CUSTOM_PROXY_KEY=sk-test") {
+		t.Errorf("explicit APIKeyEnv not used: %v", spec.Env)
+	}
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "ANTHROPIC_") {
+			t.Errorf("explicit APIKeyEnv must win over the provider table; got %q", kv)
+		}
+	}
+}
+
+func TestProviderEnvVarsLookupPins(t *testing.T) {
+	if names, known := ProviderEnvVars("anthropic"); !known || len(names) != 3 {
+		t.Fatalf("anthropic = %v, %v; want 3 names, known", names, known)
+	}
+	if names, _ := ProviderEnvVars("google"); len(names) != 1 || names[0] != "GEMINI_API_KEY" {
+		t.Fatalf("google = %v; want [GEMINI_API_KEY]", names)
+	}
+	if names, known := ProviderEnvVars("amazon-bedrock"); !known || names != nil {
+		t.Fatalf("amazon-bedrock = %v, %v; want (nil, true) — ambient credentials", names, known)
+	}
+	if names, known := ProviderEnvVars("acme"); known || names != nil {
+		t.Fatalf("acme = %v, %v; want (nil, false)", names, known)
+	}
+}
+
+func TestKnownProviderIDsPins(t *testing.T) {
+	got := KnownProviderIDs()
+	want := []string{
+		"amazon-bedrock", "ant-ling", "anthropic", "azure-openai-responses",
+		"baseten", "cerebras", "cloudflare-ai-gateway", "cloudflare-workers-ai",
+		"deepseek", "fireworks", "github-copilot", "google", "google-vertex",
+		"groq", "huggingface", "kimi-coding", "minimax", "minimax-cn",
+		"mistral", "moonshotai", "moonshotai-cn", "nvidia", "openai",
+		"openai-codex", "opencode", "opencode-go", "openrouter",
+		"qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual",
+		"radius", "together", "vercel-ai-gateway", "xai", "xiaomi",
+		"xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp",
+		"zai", "zai-coding-cn",
+	}
+	// Guard against a stale pin drifting from the table itself.
+	if len(got) != len(want) {
+		t.Fatalf("KnownProviderIDs() has %d entries, pinned %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("KnownProviderIDs()[%d] = %q, want %q\n got: %v\nwant: %v", i, got[i], want[i], got, want)
+		}
+	}
+}

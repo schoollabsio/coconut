@@ -3,8 +3,9 @@
  * update status and actions. This is the ONLY force-refresh path in the app
  * — "Check for updates" sends update.check { bypassCache: true }; the chip
  * and card never auto-refresh, and the bootstrap hook's single fire-and-forget
- * check is cache-first by design. Install/error/in-flight state is local UI
- * state here (shared install machine in update-card.tsx).
+ * check is cache-first by design. The shared install actions (Install / Open
+ * release page / status lines) live in update-actions.tsx (issue #190); the
+ * force-refresh check stays panel-only.
  */
 import { useState } from 'react'
 import { BackendClient } from '../backend'
@@ -12,13 +13,12 @@ import { Cmd } from '../protocol'
 import type { UpdateCheckResult } from '../protocol'
 import { store, useUIState } from '../store'
 import { applyUpdateResult } from '../store-update'
-import { useUpdateInstall } from './update-card'
+import { UpdateActions } from './update-actions'
 
 export function UpdatesPanel({ client }: { client: BackendClient }) {
   const version = useUIState((s) => s.version)
   const update = useUIState((s) => s.update)
   const [checking, setChecking] = useState(false)
-  const { install, startInstall } = useUpdateInstall(client)
 
   /** Explicit force-refresh: bypassCache forces a fresh fetch of
    *  releases/latest. The response replaces the slice wholesale. */
@@ -35,10 +35,6 @@ export function UpdatesPanel({ client }: { client: BackendClient }) {
       .finally(() => setChecking(false))
   }
 
-  const openRelease = () => {
-    void client.command(Cmd.UpdateOpenRelease, {}).catch(() => {})
-  }
-
   const checkButton = (
     <button
       onClick={checkForUpdates}
@@ -48,8 +44,6 @@ export function UpdatesPanel({ client }: { client: BackendClient }) {
       {checking ? 'Checking…' : 'Check for updates'}
     </button>
   )
-
-  const installBusy = install.phase === 'installing' || install.phase === 'started'
 
   return (
     <div className="p-4 text-xs">
@@ -63,26 +57,11 @@ export function UpdatesPanel({ client }: { client: BackendClient }) {
           <div className="text-mute">
             <span className="font-mono text-ink">v{update.latestVersion}</span> — Available — ready to install
           </div>
-          {install.phase === 'error' && (
-            <div className="text-danger break-words">{install.message}</div>
-          )}
-          {install.phase === 'started' && <div className="text-mute">Restarting…</div>}
-          <div className="flex items-center gap-2">
-            {checkButton}
-            <button
-              onClick={startInstall}
-              disabled={installBusy}
-              className="px-2.5 py-1 rounded-md text-xs bg-accent hover:bg-accenthover text-onaccent transition-colors disabled:opacity-50"
-            >
-              {install.phase === 'installing' ? 'Installing…' : 'Install'}
-            </button>
-            <button
-              onClick={openRelease}
-              className="px-2.5 py-1 rounded-md text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors"
-            >
-              Open release page
-            </button>
-          </div>
+          <UpdateActions
+            client={client}
+            rowClassName="flex items-center gap-2"
+            leadingAction={checkButton}
+          />
         </div>
       ) : update.error ? (
         // A failed check (check_failed etc. — code surfaced verbatim from

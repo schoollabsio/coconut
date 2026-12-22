@@ -27,12 +27,19 @@ func (e *Engine) startLoginHelperLocked() error {
 	agentDir := filepath.Join(e.cfg.ConfigDir, "agent")
 	env := pilogin.MergedEnv([]string{"COCONUT_AGENT_DIR=" + agentDir})
 
-	client, cmd, err := pilogin.StartProcess(binary, env)
+	// Construction goes through the EngineConfig seam (issue #192); the
+	// package factory is reached only via defaultLoginHelperClient when no
+	// factory is injected.
+	newClient := defaultLoginHelperClient
+	if e.cfg.LoginHelperFactory != nil {
+		newClient = e.cfg.LoginHelperFactory
+	}
+	client, proc, err := newClient(binary, env)
 	if err != nil {
 		return fmt.Errorf("login helper: %w", err)
 	}
 	e.loginClient = client
-	e.loginProc = cmd.Process
+	e.loginProc = proc
 
 	// Pump helper events (notify / prompt / ready) into the actor.
 	go func() {

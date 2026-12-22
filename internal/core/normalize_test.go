@@ -21,7 +21,7 @@ func feedNorm(e *Engine, typ, raw string) {
 // message_end with no text blocks) must not surface an empty chat bubble.
 func TestToolCallOnlyTurnEmitsNoMessage(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestEndStreamDropsEmptyText(t *testing.T) {
 // stream did; only truly contentless turns are dropped.
 func TestEndStreamKeepsReasoningOnlyTurn(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestEndStreamKeepsReasoningOnlyTurn(t *testing.T) {
 // promotes the captured args into the content doc; an errored call does not.
 func TestShowContentPromotion(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestShowContentPromotion(t *testing.T) {
 // content doc carries it through; without it, defaults to "markdown".
 func TestShowContentFormat(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestShowContentFileMode(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestShowContentFileMode(t *testing.T) {
 // run mid-dialog) auto-dismisses the approval — no zombies.
 func TestToolEndDismissesPendingApproval(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestToolEndDismissesPendingApproval(t *testing.T) {
 // …and the normal approve-then-finish path must NOT double-resolve.
 func TestApprovedToolEndDoesNotDoubleResolve(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestApprovedToolEndDoesNotDoubleResolve(t *testing.T) {
 // the human-readable description — not just the truncated command label.
 func TestWhitelistedRunCapturesWhatWhy(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestWhitelistedRunCapturesWhatWhy(t *testing.T) {
 // on the ToolCall so the frontend grouper can collapse calls into groups.
 func TestNormalizeToolCallGroupLabel(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestNormalizeToolCallGroupLabel(t *testing.T) {
 // ephemeral, the final text is authoritative).
 func TestToolEndStoresOutput(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestToolEndStoresOutput(t *testing.T) {
 // truncation note.
 func TestToolEndOutputBlocksAndCap(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,5 +449,45 @@ func TestToolEndOutputBlocksAndCap(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "… [output truncated]") {
 		t.Fatalf("Output should carry the truncation note, got tail %q", out[len(out)-40:])
+	}
+}
+
+// steps are agent-written breakdown data independent of a rationale: they
+// must be parsed even when the tool args carry no `why`. (Issue #189: the
+// transcript rebuild used to gate steps on why being present; the shared
+// extractToolArgs implementation parses steps unconditionally, and both
+// paths must agree.)
+func TestExtractToolArgsStepsWithoutWhy(t *testing.T) {
+	info := extractToolArgs("todo_write", map[string]any{
+		"steps": []any{"first step", "", 42, "third step"},
+	})
+	if info.Why != "" {
+		t.Errorf("Why = %q, want empty (no why in args)", info.Why)
+	}
+	want := []string{"first step", "third step"}
+	if len(info.Steps) != len(want) || info.Steps[0] != want[0] || info.Steps[1] != want[1] {
+		t.Fatalf("Steps = %v, want %v (steps must parse without a why)", info.Steps, want)
+	}
+}
+
+// The live event path must surface the same steps when `why` is absent.
+func TestNormalizeStepsParsedWithoutWhy(t *testing.T) {
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	feedNorm(engine, "tool_execution_start", `{"toolCallId":"tc1","toolName":"todo_write","args":{"steps":["step one","step two"]}}`)
+
+	if len(engine.state.toolCalls) != 1 {
+		t.Fatalf("expected 1 tool call, got %d", len(engine.state.toolCalls))
+	}
+	call := engine.state.toolCalls[0]
+	if len(call.Steps) != 2 || call.Steps[0] != "step one" || call.Steps[1] != "step two" {
+		t.Errorf("Steps = %v, want [step one step two] even without a why", call.Steps)
+	}
+	if call.Why != "" {
+		t.Errorf("Why = %q, want empty", call.Why)
 	}
 }

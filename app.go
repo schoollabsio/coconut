@@ -12,6 +12,7 @@ import (
 
 	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/core"
+	"github.com/jschool/coconut/internal/coreupdate"
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
 	"github.com/jschool/coconut/internal/update"
@@ -75,6 +76,10 @@ func (a *App) attach(w application.Window, boot *core.BootSpec) {
 			}
 		},
 		UpdatePublicKeys: update.PublicKeys,
+		// Updater is the engine's update-flow seam (#193): the production
+		// adapter wrapping internal/update. All seam fields nil →
+		// internal/update's production defaults.
+		Updater: &coreupdate.Updater{},
 	})
 	if err != nil {
 		log.Printf("coconut: engine init failed: %v", err)

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -51,11 +52,7 @@ func (e *Engine) cmdCustomProviderList(cmd protocol.Command, respond chan []byte
 		providers = append(providers, info)
 	}
 
-	builtin := make([]string, 0, len(knownProviderEnv))
-	for id := range knownProviderEnv {
-		builtin = append(builtin, id)
-	}
-	sort.Strings(builtin)
+	builtin := piadapter.KnownProviderIDs()
 
 	respond <- respondOK(cmd, protocol.CustomProviderListResult{
 		Providers:  providers,

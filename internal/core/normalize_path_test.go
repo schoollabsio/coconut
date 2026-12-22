@@ -47,7 +47,7 @@ func TestCanonicalWorkspacePath(t *testing.T) {
 	}
 	outside = evalLink(t, outside)
 
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir()})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCanonicalWorkspacePathDanglingSymlink(t *testing.T) {
 	}
 	outside = evalLink(t, outside)
 
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir()})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestProposeEditApprovalDanglingSymlink(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestIsInsideWorkspace(t *testing.T) {
 	}
 	outside = evalLink(t, outside)
 
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir()})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestProposeEditApprovalInWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestProposeEditApprovalCanonicalizesOutsideWorkspace(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}

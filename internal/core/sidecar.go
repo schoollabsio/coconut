@@ -79,12 +79,14 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 		return
 	}
 
-	env := piadapter.MergedEnv(spec.Env)
-	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
-		Binary: spec.Binary,
-		Args:   spec.Args,
-		Dir:    spec.Dir,
-	}, env)
+	// Construction goes through the EngineConfig seam (issue #192); the
+	// package factory is reached only via defaultSidecarClient when no
+	// factory is injected.
+	newClient := defaultSidecarClient
+	if e.cfg.SidecarFactory != nil {
+		newClient = e.cfg.SidecarFactory
+	}
+	client, proc, err := newClient(spec)
 	if err != nil {
 		if done != nil {
 			done(err)
@@ -93,7 +95,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	}
 
 	e.pi = client
-	e.piProc = cmd.Process
+	e.piProc = proc
 	e.piUp = true
 
 	// Pump pi events into the actor.
@@ -485,7 +487,8 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 }
 
 // extractToolArgs builds a toolStartInfo from a tool execution's args
-// map, mirroring the inline extraction in normalize.go.
+// map. It is the single shared args→toolStartInfo implementation, used
+// by both the live event flow and the transcript rebuild.
 func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 	info := toolStartInfo{ToolName: toolName, Args: args}
 	if v, ok := args["path"].(string); ok {
@@ -506,16 +509,16 @@ func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 	if v, ok := args["what"].(string); ok {
 		info.What = v
 	}
-	if v, ok := args["why"].(string); ok {
-		if raw, ok := args["steps"].([]any); ok {
-			steps := make([]string, 0, len(raw))
-			for _, item := range raw {
-				if s, ok := item.(string); ok && s != "" {
-					steps = append(steps, s)
-				}
+	if raw, ok := args["steps"].([]any); ok {
+		steps := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && s != "" {
+				steps = append(steps, s)
 			}
-			info.Steps = steps
 		}
+		info.Steps = steps
+	}
+	if v, ok := args["why"].(string); ok {
 		info.Why = v
 	}
 	if v, ok := args["groupLabel"].(string); ok {
@@ -596,7 +599,7 @@ func (e *Engine) stopSidecarLocked() {
 // ignored: stopSidecarLocked clears e.pi before waiting, and a newer
 // startSidecarLocked installs a different client, so an intentionally
 // stopped or already-replaced sidecar can never trigger a restart here.
-func (e *Engine) onSidecarGone(client *piadapter.Client, err error) {
+func (e *Engine) onSidecarGone(client SidecarClient, err error) {
 	if client != e.pi {
 		return
 	}
@@ -665,10 +668,12 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, session
 	}
 
 	return piadapter.BuildLaunchSpec(piadapter.SidecarSettings{
-		Provider:         s.Provider,
-		Model:            s.Model,
-		APIKey:           sidecarAPIKey(s),
-		APIKeyEnv:        sidecarKeyEnvVars(s),
+		Provider: s.Provider,
+		Model:    s.Model,
+		APIKey:   sidecarAPIKey(s),
+		// APIKeyEnv intentionally unset: piadapter resolves the env var names
+		// from its canonical provider table (with the conventional fallback
+		// for custom providers).
 		BashWhitelist:    s.BashWhitelist,
 		AgentEnvFile:     filepath.Join(filepath.Dir(sessionDir), "env"),
 		SystemPromptFile: filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
@@ -684,14 +689,6 @@ func sidecarAPIKey(s Settings) string {
 		return ""
 	}
 	return s.APIKey
-}
-
-// sidecarKeyEnvVars resolves the env var names pi reads the key from.
-func sidecarKeyEnvVars(s Settings) []string {
-	if names, known := knownProviderEnv[s.Provider]; known && len(names) > 0 {
-		return names
-	}
-	return nil // piadapter falls back to its convention
 }
 
 // prepareSidecarConfig materializes the sidecar's isolated config dir from
