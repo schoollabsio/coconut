@@ -128,16 +128,28 @@ in a second one.
     like their unquoted forms, and on the **basename** of the leading token,
     so path-qualified spellings (`/usr/bin/find . -delete`,
     `/usr/bin/git branch -D victim`) gate exactly like their bare forms.
-    Git **global options** (`-C <dir>`, `--git-dir=<dir>`, `--work-tree=<dir>`,
-    `--no-pager`, …) are skipped before the subcommand is resolved, so
-    `git -C /tmp diff --output=<file>` gates exactly like
-    `git diff --output=<file>`; an unrecognized leading git option gates
-    instead of falling through to extras. `-c <k=v>` and `--config-env` are
-    **always gated**: they inject config that can make a "read-only"
-    subcommand execute an external program (`core.fsmonitor`,
-    `diff.external`, `core.pager`), so every use of them takes the approval
-    dialog (conservative false positive for `git -c core.pager=cat diff
-    --stat`). `git show`/`git log` additionally accept HEAD-relative refs
+    Git **global options** that are config/repository-independent
+    (`--no-pager`, `--paginate`, `--no-optional-locks`, …, plus
+    `--namespace=<name>` and `--super-prefix=<path>`) are skipped before the
+    subcommand is resolved, so `git --no-pager diff --output=<file>` gates
+    exactly like `git diff --output=<file>`; an unrecognized leading git
+    option gates instead of falling through to extras. `-c <k=v>`,
+    `--config-env`, and the repository/config-relocating `-C <dir>`,
+    `--git-dir=<dir>`, and `--work-tree=<dir>` are **always gated** (like
+    unrecognized options, they never skip the approval dialog):
+    - `-c`/`--config-env` inject config that can make a "read-only"
+      subcommand execute an external program (`core.fsmonitor`,
+      `diff.external`, `core.pager`), so every use of them takes the
+      approval dialog (conservative false positive for
+      `git -c core.pager=cat diff --stat`).
+    - `-C <dir>` runs as if git started in `<dir>`, and `--git-dir=<dir>` /
+      `--work-tree=<dir>` point git at a repository/working tree — git then
+      reads that directory's `config`, whose `core.fsmonitor` /
+      `diff.external` keys likewise execute an external program. A repo can
+      ship a differently-named copy of a real `.git` (e.g. `fixture-git/`)
+      as tracked files, so `git --git-dir=fixture-git status` would run
+      attacker config under a benign whitelisted command (#214); every use
+      of these options reaches the approval dialog instead. `git show`/`git log` additionally accept HEAD-relative refs
     (`HEAD`, `HEAD~1`, …); `git status HEAD` / `git diff HEAD~1` still gate
     (conservative false positives). Tokens carrying **shell expansion** syntax
     (`$VAR`, `${...}`, `{a,b}`) in curated `find` or `git` arguments —
@@ -160,7 +172,8 @@ in a second one.
   default-allowlisted commands, whether plain (`find . -exec …`),
   quoted/escaped (`find . "-exec" …`), path-qualified
   (`/usr/bin/git branch -D victim`), or preceded by git global options
-  (`git -C /tmp diff --output=<file>`). **Known exec wrappers are never
+  (`git --no-pager diff --output=<file>`; the relocating `-C`/`--git-dir`/
+  `--work-tree` forms gate outright as always-gated options). **Known exec wrappers are never
   whitelisted at all** — not even under `*`: shells (`sh`/`bash`/`zsh`/`dash`/
   `ksh`/`fish`/… including `-c` strings), interpreters (`python3 -c`,
   `perl -e`, `awk`, `node -e`, `ruby -e`, …), command runners (`exec`,
