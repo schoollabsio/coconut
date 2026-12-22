@@ -3,6 +3,7 @@ package piadapter
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -103,9 +104,18 @@ func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensi
 		env = append(env, "COCONUT_SYSTEM_PROMPT_FILE="+s.SystemPromptFile)
 	}
 	if s.APIKey != "" {
+		// Injection order: an explicit APIKeyEnv always wins; otherwise the
+		// canonical provider table decides (nil names = ambient credentials,
+		// so nothing is injected); unknown/custom providers fall back to the
+		// conventional UPPER_SNAKE(provider)_API_KEY name.
 		names := s.APIKeyEnv
 		if len(names) == 0 {
-			names = providerKeyEnvVars(s.Provider)
+			if knownNames, known := ProviderEnvVars(s.Provider); known {
+				names = knownNames
+			} else {
+				upper := strings.ToUpper(strings.ReplaceAll(s.Provider, "-", "_"))
+				names = []string{upper + "_API_KEY"}
+			}
 		}
 		for _, name := range names {
 			env = append(env, name+"="+s.APIKey)
@@ -115,29 +125,70 @@ func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensi
 	return LaunchSpec{Binary: binary, Args: args, Env: env, Dir: workspace}
 }
 
-// providerKeyEnvVars maps a provider to the env vars pi reads its key
-// from. Multiple candidates are all set (cheap and harmless).
-func providerKeyEnvVars(provider string) []string {
-	switch strings.ToLower(provider) {
-	case "anthropic":
-		return []string{"ANTHROPIC_API_KEY"}
-	case "openai":
-		return []string{"OPENAI_API_KEY"}
-	case "google", "gemini":
-		return []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}
-	case "openrouter":
-		return []string{"OPENROUTER_API_KEY"}
-	case "groq":
-		return []string{"GROQ_API_KEY"}
-	case "mistral":
-		return []string{"MISTRAL_API_KEY"}
-	case "xai":
-		return []string{"XAI_API_KEY"}
-	default:
-		// Unknown/custom provider: try the conventional name too.
-		upper := strings.ToUpper(strings.ReplaceAll(provider, "-", "_"))
-		return []string{upper + "_API_KEY"}
+// providerEnvVars is the single table mapping pi's built-in provider ids to
+// the env vars pi checks for credentials (mirrors pi-ai's env-api-keys). The
+// LAST entry is the canonical API-key variable. A nil slice means the
+// provider uses ambient credentials (e.g. AWS) — no env var is injected.
+var providerEnvVars = map[string][]string{
+	"anthropic":                  {"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	"github-copilot":             {"COPILOT_GITHUB_TOKEN"},
+	"openai":                     {"OPENAI_API_KEY"},
+	"azure-openai-responses":     {"AZURE_OPENAI_API_KEY"},
+	"openai-codex":               {"OPENAI_CODEX_API_KEY"},
+	"google":                     {"GEMINI_API_KEY"},
+	"google-vertex":              {"GOOGLE_CLOUD_API_KEY"},
+	"groq":                       {"GROQ_API_KEY"},
+	"cerebras":                   {"CEREBRAS_API_KEY"},
+	"xai":                        {"XAI_API_KEY"},
+	"deepseek":                   {"DEEPSEEK_API_KEY"},
+	"nvidia":                     {"NVIDIA_API_KEY"},
+	"openrouter":                 {"OPENROUTER_API_KEY"},
+	"mistral":                    {"MISTRAL_API_KEY"},
+	"huggingface":                {"HF_TOKEN"},
+	"fireworks":                  {"FIREWORKS_API_KEY"},
+	"together":                   {"TOGETHER_API_KEY"},
+	"baseten":                    {"BASETEN_API_KEY"},
+	"opencode":                   {"OPENCODE_API_KEY"},
+	"opencode-go":                {"OPENCODE_API_KEY"},
+	"kimi-coding":                {"KIMI_API_KEY"},
+	"zai":                        {"ZAI_API_KEY"},
+	"zai-coding-cn":              {"ZAI_CODING_CN_API_KEY"},
+	"minimax":                    {"MINIMAX_API_KEY"},
+	"minimax-cn":                 {"MINIMAX_CN_API_KEY"},
+	"moonshotai":                 {"MOONSHOT_API_KEY"},
+	"moonshotai-cn":              {"MOONSHOT_API_KEY"},
+	"radius":                     {"RADIUS_API_KEY"},
+	"vercel-ai-gateway":          {"AI_GATEWAY_API_KEY"},
+	"ant-ling":                   {"ANT_LING_API_KEY"},
+	"cloudflare-workers-ai":      {"CLOUDFLARE_API_KEY"},
+	"cloudflare-ai-gateway":      {"CLOUDFLARE_API_KEY"},
+	"qwen-token-plan":            {"QWEN_TOKEN_PLAN_API_KEY"},
+	"qwen-token-plan-cn":         {"QWEN_TOKEN_PLAN_CN_API_KEY"},
+	"qwen-token-plan-individual": {"QWEN_TOKEN_PLAN_API_KEY"},
+	"xiaomi":                     {"XIAOMI_API_KEY"},
+	"xiaomi-token-plan-cn":       {"XIAOMI_TOKEN_PLAN_CN_API_KEY"},
+	"xiaomi-token-plan-ams":      {"XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
+	"xiaomi-token-plan-sgp":      {"XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
+	"amazon-bedrock":             nil, // ambient AWS credentials
+}
+
+// ProviderEnvVars returns the env var names pi checks for the provider's
+// credentials. The last entry is the canonical key variable. known is false
+// for non-built-in (custom) providers; a nil slice with known true means the
+// provider uses ambient credentials and no env var is injected.
+func ProviderEnvVars(provider string) (names []string, known bool) {
+	names, known = providerEnvVars[provider]
+	return names, known
+}
+
+// KnownProviderIDs returns pi's built-in provider ids, sorted.
+func KnownProviderIDs() []string {
+	out := make([]string, 0, len(providerEnvVars))
+	for id := range providerEnvVars {
+		out = append(out, id)
 	}
+	sort.Strings(out)
+	return out
 }
 
 // MergedEnv returns os.Environ() overlaid with extra (extra wins).
