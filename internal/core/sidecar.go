@@ -70,7 +70,15 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	e.state.agentSlug = agentSlug
 	e.state.agentName = agent.Name
 	_ = saveState(e.cfg.ConfigDir, e.state.app)
-	spec := buildLaunchSpec(e.cfg, s, agent.Name, e.state.workspacePath, sessionDir)
+	// Issue #213: the per-agent env file lives in the app config dir (keyed by
+	// workspace + slug), never inside the workspace. Pre-create its directory
+	// (0700) so the file's home is app-owned before the sidecar starts; a
+	// failure here is not fatal — the extension creates the directory when it
+	// writes an approved env, and without an env file no env is applied (R4).
+	if envFile, err := AgentEnvFile(e.cfg.ConfigDir, e.state.workspacePath, agentSlug); err == nil {
+		_ = os.MkdirAll(filepath.Dir(envFile), 0o700)
+	}
+	spec := buildLaunchSpec(e.cfg, s, agent.Name, e.state.workspacePath, agentSlug, sessionDir)
 	if err := prepareSidecarConfig(e.cfg.ConfigDir, s); err != nil {
 		if done != nil {
 			done(err)
@@ -639,13 +647,19 @@ func (e *Engine) onSidecarGone(client SidecarClient, err error) {
 // launch spec assembly (incl. the fakepi dev seam)
 // ---------------------------------------------------------------------------
 
-func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, sessionDir string) piadapter.LaunchSpec {
+func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) piadapter.LaunchSpec {
 	agentDir := filepath.Join(cfg.ConfigDir, "agent")
 
 	binary := os.Getenv("COCONUT_PI_BINARY")
 	if binary == "" {
 		binary = piadapter.ResolveBinary(cfg.SelfPath)
 	}
+
+	// Issue #213: the agent env file is app-managed in the config dir, keyed by
+	// workspace + agent slug — never inside the (potentially untrusted)
+	// workspace. If the path cannot be resolved, COCONUT_AGENT_ENV is omitted
+	// entirely (fail closed: the extension then applies no persisted env).
+	agentEnvFile, _ := AgentEnvFile(cfg.ConfigDir, workspace, agentSlug)
 
 	// fakepi development seam: COCONUT_PI_BINARY points at a fakepi
 	// build; it takes -scenario instead of pi's flags.
@@ -654,15 +668,18 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, session
 		if sc := os.Getenv("COCONUT_PI_SCENARIO"); sc != "" {
 			args = append(args, "-scenario", sc)
 		}
+		env := []string{
+			"COCONUT_SYSTEM_PROMPT_FILE=" + filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
+			"COCONUT_FAKEPI_TRANSCRIPT_DIR=" + sessionDir,
+		}
+		if agentEnvFile != "" {
+			env = append([]string{"COCONUT_AGENT_ENV=" + agentEnvFile}, env...)
+		}
 		return piadapter.LaunchSpec{
 			Binary: binary,
 			Args:   args,
 			Dir:    workspace,
-			Env: []string{
-				"COCONUT_AGENT_ENV=" + filepath.Join(filepath.Dir(sessionDir), "env"),
-				"COCONUT_SYSTEM_PROMPT_FILE=" + filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
-				"COCONUT_FAKEPI_TRANSCRIPT_DIR=" + sessionDir,
-			},
+			Env:    env,
 		}
 	}
 
@@ -674,7 +691,7 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, session
 		// from its canonical provider table (with the conventional fallback
 		// for custom providers).
 		BashWhitelist:    s.BashWhitelist,
-		AgentEnvFile:     filepath.Join(filepath.Dir(sessionDir), "env"),
+		AgentEnvFile:     agentEnvFile,
 		SystemPromptFile: filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
 		SessionName:      agentName,
 	}, workspace, agentDir, sessionDir, cfg.ExtensionPath, binary)

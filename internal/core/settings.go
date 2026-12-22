@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"os"
@@ -23,6 +24,71 @@ func ConfigDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "coconut"), nil
+}
+
+// ---------------------------------------------------------------------------
+// Per-agent env file location (issue #213)
+// ---------------------------------------------------------------------------
+
+// AgentEnvFile returns the app-managed per-agent env file inside the app
+// config dir, keyed by workspace + agent slug:
+//
+//	<configDir>/agents/<workspaceKey>/<slug>/env
+//
+// The env file must NEVER live inside the (potentially untrusted) workspace:
+// a hostile repository could commit one there, and the run tool applies it to
+// whitelisted commands that never show an approval dialog (#213). The path is
+// deterministic — the same workspace + slug always map to the same file — and
+// fails closed: an empty config dir, an unresolvable workspace path, or an
+// empty slug yields an error and NO path (callers then omit the env entirely).
+func AgentEnvFile(configDir, workspace, slug string) (string, error) {
+	if configDir == "" {
+		return "", fmt.Errorf("agent env: no config dir")
+	}
+	if slug == "" {
+		return "", fmt.Errorf("agent env: empty agent slug")
+	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return "", fmt.Errorf("agent env: workspace path: %w", err)
+	}
+	key := workspaceEnvKey(abs)
+	// sanitizeEnvKeyComponent never returns "" (degenerate names collapse to
+	// "workspace"), so the slug always yields a usable path component.
+	name := sanitizeEnvKeyComponent(slug)
+	return filepath.Join(configDir, "agents", key, name, "env"), nil
+}
+
+// workspaceEnvKey builds the per-workspace directory name: a filesystem-safe
+// basename plus a hash of the cleaned absolute path, so two workspaces with
+// the same directory name never share an env file.
+func workspaceEnvKey(absWorkspace string) string {
+	base := sanitizeEnvKeyComponent(filepath.Base(absWorkspace))
+	if base == "" {
+		base = "workspace"
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absWorkspace))))
+	return fmt.Sprintf("%s-%x", base, sum[:6])
+}
+
+// sanitizeEnvKeyComponent maps a path component to a safe directory/file
+// name: only [A-Za-z0-9._-] survive, everything else becomes "-". Degenerate
+// results (".", "..", dot-only names) collapse to "workspace".
+func sanitizeEnvKeyComponent(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := b.String()
+	if out == "" || strings.Trim(out, ".") == "" {
+		return "workspace"
+	}
+	return out
 }
 
 // DefaultBashWhitelist mirrors the extension's read-only defaults; the
