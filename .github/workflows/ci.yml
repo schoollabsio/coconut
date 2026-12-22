@@ -43,13 +43,35 @@ jobs:
         run: go test ./internal/... ./cmd/...
 
   frontend:
-    name: Frontend (lint / test / coverage ratchet)
+    name: Frontend (lint / build / test / coverage ratchet)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+
+      # Toolchain provisioning for the build / type-check step below (#181).
+      # `npm run build` first runs the prebuild hook (ensure-bindings.mjs),
+      # which regenerates the untracked frontend/bindings/ via the wails v3
+      # CLI; that generator compiles the root Go package against the native
+      # webview stack, so the Go toolchain and the native pkg-config libs
+      # must be in place before the build step runs.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: install native toolchain packages
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+      # Pinned to the wails v3 CLI version documented in README ## Develop
+      # (no CLI version changes — the wails bump is #146's scope).
+      - name: install wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.19
+
+      - name: add GOPATH/bin to PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@v4
         with:
@@ -60,6 +82,14 @@ jobs:
       # Lockfile-checked install (fails if package-lock.json is out of sync).
       - name: npm ci
         run: npm ci
+
+      # Build / type-check gate (#181): the prebuild hook regenerates
+      # frontend/bindings/ via the wails CLI (provisioned above), then
+      # `tsc --noEmit && vite build`. Without this step, type errors in
+      # frontend/src/backend.ts (the only source file that hard-requires the
+      # generated bindings) were invisible to the CI gate.
+      - name: build (tsc --noEmit + vite build)
+        run: npm run build
 
       - name: lint
         run: npm run lint
