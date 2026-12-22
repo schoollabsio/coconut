@@ -80,6 +80,24 @@ type EngineConfig struct {
 	// subprocess.
 	SidecarFactory     SidecarFactory
 	LoginHelperFactory LoginHelperFactory
+
+	// LaunchSpecBuilder is the optional resolution+assembly seam for the
+	// sidecar launch spec (issue #224). When nil, startSidecarLocked uses
+	// buildLaunchSpec (sidecar.go) — today's production path, honoring
+	// COCONUT_PI_BINARY / COCONUT_PI_SCENARIO through the concrete piadapter
+	// resolution+assembly. Tests may inject a builder that returns a
+	// sentinel spec, bypassing every concrete resolution and assembly call
+	// before the SidecarFactory seam is consulted.
+	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, sessionDir string) piadapter.LaunchSpec
+
+	// LoginHelperResolver is the optional resolution seam for the login
+	// helper's binary/env (issue #224). When nil, startLoginHelperLocked
+	// uses defaultLoginHelperResolver (clients.go) — today's production
+	// path, honoring COCONUT_LOGIN_HELPER through the concrete pilogin
+	// resolution. Tests may inject a resolver that returns sentinel
+	// binary/env, so the LoginHelperFactory seam is reached with zero
+	// concrete resolution and no env-var reads.
+	LoginHelperResolver func(cfg EngineConfig) (binary string, env []string)
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the

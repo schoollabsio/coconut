@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/jschool/coconut/internal/piadapter"
@@ -90,4 +91,16 @@ func defaultLoginHelperClient(binary string, env []string) (LoginHelperClient, *
 		return nil, nil, err
 	}
 	return client, cmd.Process, nil
+}
+
+// defaultLoginHelperResolver is the nil-resolver wiring for
+// EngineConfig's LoginHelperResolver (issue #224): today's production
+// path, moved verbatim out of startLoginHelperLocked (auth.go). It honors
+// COCONUT_LOGIN_HELPER via pilogin.ResolveLoginHelper and injects the
+// shared agent dir into the helper's env via pilogin.MergedEnv.
+func defaultLoginHelperResolver(cfg EngineConfig) (string, []string) {
+	binary := pilogin.ResolveLoginHelper(cfg.SelfPath)
+	agentDir := filepath.Join(cfg.ConfigDir, "agent")
+	env := pilogin.MergedEnv([]string{"COCONUT_AGENT_DIR=" + agentDir})
+	return binary, env
 }

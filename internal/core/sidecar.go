@@ -70,7 +70,15 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	e.state.agentSlug = agentSlug
 	e.state.agentName = agent.Name
 	_ = saveState(e.cfg.ConfigDir, e.state.app)
-	spec := buildLaunchSpec(e.cfg, s, agent.Name, e.state.workspacePath, sessionDir)
+	// Resolution+assembly goes through the EngineConfig seam (issue #224);
+	// the concrete buildLaunchSpec wiring is reached only when no builder
+	// is injected. The assembled spec then feeds the #192 SidecarFactory
+	// seam below.
+	buildSpec := buildLaunchSpec
+	if e.cfg.LaunchSpecBuilder != nil {
+		buildSpec = e.cfg.LaunchSpecBuilder
+	}
+	spec := buildSpec(e.cfg, s, agent.Name, e.state.workspacePath, sessionDir)
 	if err := prepareSidecarConfig(e.cfg.ConfigDir, s); err != nil {
 		if done != nil {
 			done(err)
