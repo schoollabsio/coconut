@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/core"
 	"github.com/jschool/coconut/internal/coreupdate"
 	"github.com/jschool/coconut/internal/piadapter"
@@ -348,25 +346,12 @@ func selfPath() string {
 	return p
 }
 
-// resolveExtensionPath locates pi-extension/coconut.ts:
-//  1. COCONUT_EXTENSION env override
-//  2. next to the resolved sidecar binary (packaged builds)
-//  3. walking up from the executable — covers build/bin/coconut and
-//     bin/<name>.dev.app/Contents/MacOS/coconut alike
+// resolveExtensionPath locates pi-extension/coconut.ts. The branch
+// logic (COCONUT_EXTENSION override → packaged sibling of the resolved
+// sidecar → bounded walk-up from the executable → "coconut.ts" last
+// resort) lives in piadapter.ResolveExtensionPath so CI (which only
+// builds ./internal/... ./cmd/...) can pin it; this is the anchor
+// wiring.
 func resolveExtensionPath() string {
-	if p := os.Getenv("COCONUT_EXTENSION"); p != "" {
-		return p
-	}
-	if bin := piadapter.ResolveBinary(selfPath()); bin != "pi" {
-		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
-		if bundled.RegularFile(p) {
-			return p
-		}
-	}
-	if exe := selfPath(); exe != "" {
-		if got := bundled.FindBundledAsset(exe, "", []string{"pi-extension", "coconut.ts"}); got != "" {
-			return got
-		}
-	}
-	return "coconut.ts" // last resort; pi will error visibly
+	return piadapter.ResolveExtensionPath(selfPath())
 }

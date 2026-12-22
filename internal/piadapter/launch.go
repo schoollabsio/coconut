@@ -2,6 +2,7 @@ package piadapter
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -42,6 +43,36 @@ func ResolveBinary(selfPath string) string {
 		}
 	}
 	return "pi" // PATH fallback
+}
+
+// ResolveExtensionPath locates pi-extension/coconut.ts, anchored on
+// selfPath (typically the app's own executable path):
+//  1. COCONUT_EXTENSION env override
+//  2. next to the resolved sidecar binary (packaged builds): when
+//     ResolveBinary finds a bundled coconut-pi, coconut-extension.ts
+//     beside that binary wins over the walk-up
+//  3. walking up from the executable — covers build/bin/coconut and
+//     bin/<name>.dev.app/Contents/MacOS/coconut alike
+//
+// Extracted verbatim from the root package's resolveExtensionPath so
+// the branch logic is unit-testable in a package CI builds and tests
+// (the root package needs wails native deps + the frontend/dist embed).
+func ResolveExtensionPath(selfPath string) string {
+	if p := os.Getenv("COCONUT_EXTENSION"); p != "" {
+		return p
+	}
+	if bin := ResolveBinary(selfPath); bin != "pi" {
+		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
+		if bundled.RegularFile(p) {
+			return p
+		}
+	}
+	if selfPath != "" {
+		if got := bundled.FindBundledAsset(selfPath, "", []string{"pi-extension", "coconut.ts"}); got != "" {
+			return got
+		}
+	}
+	return "coconut.ts" // last resort; pi will error visibly
 }
 
 // BuildLaunchSpec assembles the sidecar invocation:
