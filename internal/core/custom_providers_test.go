@@ -3,11 +3,15 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
 )
@@ -30,7 +34,7 @@ func TestDiscoverModelsOpenAIWrapped(t *testing.T) {
 		BaseURL: srv.URL + "/v1",
 		API:     "openai-completions",
 		APIKey:  "sk-test",
-	})
+	}, discoveryClient(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +64,7 @@ func TestDiscoverModelsBareArray(t *testing.T) {
 	models, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 		BaseURL: srv.URL, // no key, no /v1 suffix
 		API:     "openai-responses",
-	})
+	}, discoveryClient(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +81,7 @@ func TestDiscoverModelsRejectsUnsupportedAPI(t *testing.T) {
 	_, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 		BaseURL: srv.URL,
 		API:     "anthropic-messages",
-	})
+	}, discoveryClient(nil))
 	if err == nil {
 		t.Fatal("expected error for anthropic-messages")
 	}
@@ -94,7 +98,7 @@ func TestDiscoverModelsHTTPErrors(t *testing.T) {
 
 	if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 		BaseURL: srv.URL, API: "openai-completions",
-	}); err == nil {
+	}, discoveryClient(nil)); err == nil {
 		t.Fatal("expected error on 401")
 	}
 }
@@ -102,7 +106,7 @@ func TestDiscoverModelsHTTPErrors(t *testing.T) {
 func TestDiscoverModelsBadBaseURL(t *testing.T) {
 	_, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 		BaseURL: "notaurl", API: "openai-completions",
-	})
+	}, discoveryClient(nil))
 	if err == nil {
 		t.Fatal("expected error for invalid base URL")
 	}
@@ -130,13 +134,175 @@ func TestDiscoverModelsAuthHeaderFlag(t *testing.T) {
 			defer srv.Close()
 			if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 				BaseURL: srv.URL, API: "openai-completions", APIKey: "sk-test", AuthHeader: tc.flag,
-			}); err == nil {
+			}, discoveryClient(nil)); err == nil {
 				t.Fatal("empty listing should error, keeping the request observable")
 			}
 			if gotAuth != tc.want {
 				t.Errorf("Authorization = %q, want %q", gotAuth, tc.want)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// injectable HTTP seam (issue #194): stub transport, no live httptest server
+// ---------------------------------------------------------------------------
+
+// stubTransport is an in-memory http.RoundTripper: discovery runs against
+// it directly, with no listening server involved.
+type stubTransport struct {
+	status  int
+	body    string
+	err     error
+	got     *http.Request
+	calls   int
+}
+
+func (s *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.calls++
+	s.got = r
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &http.Response{
+		StatusCode: s.status,
+		Status:     http.StatusText(s.status),
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(s.body)),
+	}, nil
+}
+
+func TestDiscoverModelsInjectsHTTPClient(t *testing.T) {
+	// The seam works with a stub transport: no server, no sockets. Same
+	// endpoint derivation, bearer rule, custom Headers map and
+	// dedupe/sort/parse as the live path.
+	stub := &stubTransport{
+		status: http.StatusOK,
+		body:   `{"data":[{"id":"zephyr"},{"id":"alpha"},{"id":"alpha"}]}`,
+	}
+	client := &http.Client{Transport: stub}
+	models, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: "https://provider.test/v1",
+		API:     "openai-completions",
+		APIKey:  "sk-stub",
+		Headers: map[string]string{"X-Tenant": "blue"},
+	}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.calls != 1 {
+		t.Fatalf("stub calls = %d, want 1", stub.calls)
+	}
+	if stub.got == nil || stub.got.URL.String() != "https://provider.test/v1/models" {
+		t.Fatalf("URL = %+v, want https://provider.test/v1/models", stub.got)
+	}
+	if stub.got.Header.Get("Authorization") != "Bearer sk-stub" {
+		t.Errorf("Authorization = %q", stub.got.Header.Get("Authorization"))
+	}
+	if stub.got.Header.Get("X-Tenant") != "blue" {
+		t.Errorf("X-Tenant = %q, want blue", stub.got.Header.Get("X-Tenant"))
+	}
+	if len(models) != 2 || models[0].ID != "alpha" || models[1].ID != "zephyr" {
+		t.Fatalf("models = %+v, want deduped+sorted alpha,zephyr", models)
+	}
+	for _, m := range models {
+		if m.Reasoning {
+			t.Errorf("discovered model %q must have reasoning:false", m.ID)
+		}
+	}
+}
+
+func TestDiscoverModelsInjectedAuthHeaderFlag(t *testing.T) {
+	// authHeader:false must suppress the bearer through the seam too.
+	for _, tc := range []struct {
+		name string
+		flag *bool
+		want string
+	}{
+		{"unset sends bearer", nil, "Bearer sk-stub"},
+		{"explicit true sends bearer", boolPtr(true), "Bearer sk-stub"},
+		{"false suppresses bearer", boolPtr(false), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubTransport{status: http.StatusOK, body: `[]`}
+			if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+				BaseURL: "https://provider.test", API: "openai-completions",
+				APIKey: "sk-stub", AuthHeader: tc.flag,
+			}, &http.Client{Transport: stub}); err == nil {
+				t.Fatal("empty listing should error, keeping the request observable")
+			}
+			if stub.got.Header.Get("Authorization") != tc.want {
+				t.Errorf("Authorization = %q, want %q", stub.got.Header.Get("Authorization"), tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscoverModelsInjectedHTTPErrors(t *testing.T) {
+	// Transport-level failure propagates as a discovery error.
+	stub := &stubTransport{err: errors.New("dial exploded")}
+	if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: "https://provider.test", API: "openai-completions",
+	}, &http.Client{Transport: stub}); err == nil || !strings.Contains(err.Error(), "dial exploded") {
+		t.Fatalf("err = %v, want wrapped transport error", err)
+	}
+	// Non-200 response propagates with status + truncated body.
+	stub = &stubTransport{status: http.StatusUnauthorized, body: "nope"}
+	if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
+		BaseURL: "https://provider.test", API: "openai-completions",
+	}, &http.Client{Transport: stub}); err == nil || !strings.Contains(err.Error(), "Unauthorized") {
+		t.Fatalf("err = %v, want 401 Unauthorized discovery error", err)
+	}
+}
+
+func TestDiscoveryClientSeamDefaults(t *testing.T) {
+	// nil falls back to the historical default (15s timeout); an injected
+	// client is returned verbatim (identity, not a rebuilt default).
+	def := discoveryClient(nil)
+	if def == nil || def.Timeout != discoveryTimeout {
+		t.Fatalf("discoveryClient(nil) = %+v, want timeout %s", def, discoveryTimeout)
+	}
+	injected := &http.Client{Timeout: time.Second}
+	if got := discoveryClient(injected); got != injected {
+		t.Fatalf("discoveryClient(injected) = %p, want %p", got, injected)
+	}
+}
+
+func TestCmdCustomProviderDiscoverOffActorUsesInjectedClient(t *testing.T) {
+	// The off-actor path is wired to EngineConfig.HTTPClient: discovery
+	// runs through the stub transport with no live server.
+	dir := t.TempDir()
+	stub := &stubTransport{status: http.StatusOK, body: `[{"id":"m-stub"}]`}
+	e, err := NewEngine(EngineConfig{
+		ConfigDir:  dir,
+		Emit:       func(any) {},
+		HTTPClient: &http.Client{Transport: stub},
+		Updater:    noopUpdater{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(protocol.CustomProviderDiscoverPayload{
+		BaseURL: "https://provider.test/v1", API: "openai-responses",
+	})
+	respBytes := e.handleCustomProviderDiscoverOffActor(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload})
+	var resp protocol.CommandResponse
+	if err := json.Unmarshal(respBytes, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK {
+		t.Fatalf("discover via injected client failed: %+v", resp.Error)
+	}
+	var result protocol.CustomProviderDiscoverResult
+	pb, _ := json.Marshal(resp.Payload)
+	if err := json.Unmarshal(pb, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Models) != 1 || result.Models[0].ID != "m-stub" {
+		t.Fatalf("models = %+v", result.Models)
+	}
+	if stub.got == nil || stub.got.URL.Path != "/v1/models" {
+		t.Fatalf("stub request = %+v, want path /v1/models", stub.got)
 	}
 }
 
@@ -185,7 +351,7 @@ providers:
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +496,7 @@ providers:
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +579,7 @@ bashWhitelist: [ls]
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(yamlText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}})
+	e, err := NewEngine(EngineConfig{ConfigDir: dir, Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}

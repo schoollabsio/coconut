@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
-	"github.com/jschool/coconut/internal/update"
 )
 
 // EngineConfig wires the engine to its environment. Emit is invoked on
@@ -57,6 +57,29 @@ type EngineConfig struct {
 	CurrentVersion   string
 	Quit             func()
 	UpdatePublicKeys []string
+
+	// Updater is the engine's injectable seam into the update flows
+	// (#193): REQUIRED — app.go wires the production adapter
+	// (internal/coreupdate, wrapping internal/update); tests inject
+	// in-memory stubs. NewEngine fails closed on a nil Updater, and the
+	// engine never calls internal/update's flow functions directly.
+	Updater Updater
+
+	// HTTPClient is the optional injectable HTTP seam for model discovery
+	// (issue #194). When nil, discovery uses the historical default:
+	// &http.Client{Timeout: discoveryTimeout}. Tests may inject a client
+	// with a stub transport to exercise discovery without a live server.
+	HTTPClient *http.Client
+
+	// SidecarFactory / LoginHelperFactory are the optional construction
+	// seams for the engine's two low-level clients (issue #192). When nil,
+	// the engine uses the default wiring (defaultSidecarClient /
+	// defaultLoginHelperClient in clients.go), so the production attach
+	// path in app.go is unchanged. Tests may inject in-process fakes that
+	// bypass COCONUT_PI_BINARY / COCONUT_LOGIN_HELPER and never spawn a
+	// subprocess.
+	SidecarFactory     SidecarFactory
+	LoginHelperFactory LoginHelperFactory
 }
 
 // Engine is the backend orchestrator. All state mutation happens on the
@@ -78,7 +101,7 @@ type Engine struct {
 	seq   uint64
 
 	// sidecar
-	pi     *piadapter.Client
+	pi     SidecarClient
 	piProc *os.Process
 	piUp   bool
 
@@ -88,7 +111,7 @@ type Engine struct {
 
 	// login helper (auth flows; spawned on demand, shares the sidecar's
 	// agent dir for auth.json / models.json)
-	loginClient *pilogin.Client
+	loginClient LoginHelperClient
 	loginProc   *os.Process
 
 	// in-flight login (at most one)
@@ -99,10 +122,10 @@ type Engine struct {
 	helperContCounter int64
 	helperConts       map[int64]func(resp pilogin.Response, err error)
 
-	// update.* test seams (package-internal; nil → internal/update's
-	// production defaults). See update.go.
-	updateSpawn       func(pid int, targetApp, stagedBundle, configDir string) error
-	updateOpenBrowser func(url string) error
+	// updater is the injected update-flow dependency (#193, from
+	// EngineConfig.Updater — never nil; NewEngine fails closed). See
+	// update.go.
+	updater Updater
 
 	// stream coalescing (docs/plans/PLAN.md §10.1)
 	pendingStreams map[string]any
@@ -129,9 +152,11 @@ type piEventInput struct{ ev piadapter.Event }
 
 // piGoneInput carries the sidecar client that exited, so the actor can
 // ignore exits from sidecars that were already intentionally stopped or
-// replaced (see onSidecarGone).
+// replaced (see onSidecarGone). The client is compared by identity
+// against the engine's current one: interface comparison preserves the
+// *piadapter.Client pointer semantics the guard was written against.
 type piGoneInput struct {
-	client *piadapter.Client
+	client SidecarClient
 	err    error
 }
 
@@ -167,6 +192,9 @@ func (windowStateInput) coreInput() {}
 
 // NewEngine loads settings and prepares state; no sidecar yet.
 func NewEngine(cfg EngineConfig) (*Engine, error) {
+	if cfg.Updater == nil {
+		return nil, errors.New("core: EngineConfig.Updater is required (#193)")
+	}
 	if cfg.ConfigDir == "" {
 		dir, err := ConfigDir()
 		if err != nil {
@@ -183,6 +211,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 
 	e := &Engine{
 		cfg:            cfg,
+		updater:        cfg.Updater,
 		bootSpec:       cfg.Boot,
 		inbox:          make(chan input, 256),
 		done:           make(chan struct{}),
@@ -217,7 +246,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	// network at boot; sibling windows share the cache file. The slice
 	// is always present (defaults to available:false until a check
 	// runs) and is NOT reset by resetAgent.
-	if cached, ok := update.CachedResult(cfg.ConfigDir, cfg.CurrentVersion); ok {
+	if cached, ok := e.updater.Cached(cfg.ConfigDir, cfg.CurrentVersion); ok {
 		e.state.update = cached
 	} else {
 		e.state.update = protocol.UpdateCheckResult{CurrentVersion: cfg.CurrentVersion}

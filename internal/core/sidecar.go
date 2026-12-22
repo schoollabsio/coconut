@@ -76,12 +76,14 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 		return
 	}
 
-	env := piadapter.MergedEnv(spec.Env)
-	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
-		Binary: spec.Binary,
-		Args:   spec.Args,
-		Dir:    spec.Dir,
-	}, env)
+	// Construction goes through the EngineConfig seam (issue #192); the
+	// package factory is reached only via defaultSidecarClient when no
+	// factory is injected.
+	newClient := defaultSidecarClient
+	if e.cfg.SidecarFactory != nil {
+		newClient = e.cfg.SidecarFactory
+	}
+	client, proc, err := newClient(spec)
 	if err != nil {
 		if done != nil {
 			done(err)
@@ -90,7 +92,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	}
 
 	e.pi = client
-	e.piProc = cmd.Process
+	e.piProc = proc
 	e.piUp = true
 
 	// Pump pi events into the actor.
@@ -257,7 +259,7 @@ func (e *Engine) stopSidecarLocked() {
 // ignored: stopSidecarLocked clears e.pi before waiting, and a newer
 // startSidecarLocked installs a different client, so an intentionally
 // stopped or already-replaced sidecar can never trigger a restart here.
-func (e *Engine) onSidecarGone(client *piadapter.Client, err error) {
+func (e *Engine) onSidecarGone(client SidecarClient, err error) {
 	if client != e.pi {
 		return
 	}

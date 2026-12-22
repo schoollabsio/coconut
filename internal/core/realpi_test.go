@@ -63,6 +63,7 @@ func TestRealPiApprovalProbe(t *testing.T) {
 		ConfigDir:     configDir,
 		ExtensionPath: filepath.Join(root, "pi-extension", "coconut.ts"),
 		Emit:          collector.emit,
+		Updater:       noopUpdater{},
 	})
 	if err != nil {
 		t.Fatal(err)

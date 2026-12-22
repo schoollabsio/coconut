@@ -2,24 +2,94 @@
 // Engine.HandleCommand (the workspace.pick pattern), the actor-side
 // update-slice write + sequenced update.available emission, and the
 // post-install quit scheduling. Together with NewEngine's cache seeding,
-// this is the only place internal/core talks to internal/update.
+// this is the only place internal/core reaches the update flows — and,
+// since #193, it reaches them ONLY through the injectable Updater
+// interface (EngineConfig.Updater, wired by app.go to the production
+// adapter in internal/coreupdate that wraps internal/update). The sole
+// internal/update symbol still referenced here is update.ErrorCode, the
+// in-envelope failure-code classifier; none of the four flow functions
+// (CachedResult / CheckWithMeta / Install / OpenReleasePage) are called
+// from internal/core.
 package core
 
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
 	"github.com/jschool/coconut/internal/update"
 )
 
-// updateAPIURLOverride redirects the releases/latest endpoint for tests
-// (mirroring COCONUT_CONFIG_DIR's dev/test override); empty in
-// production → the internal/update default.
-func updateAPIURLOverride() string {
-	return os.Getenv("COCONUT_UPDATE_API_URL")
+// Updater is the engine's seam into the update flows (#193). The engine
+// depends only on this interface; the production implementation (set by
+// app.go via EngineConfig.Updater) wraps internal/update, and tests
+// inject in-memory stubs — no process-global env var, no package-internal
+// function fields, no concrete package-level calls.
+//
+// Implementations must preserve internal/update's in-band failure
+// discipline: domain failures travel as error values carrying an
+// *update.Error (classified in-envelope via update.ErrorCode) or as
+// result payloads with Available:false — the engine maps Go errors to
+// in-envelope responses and never emits an event for a failed check.
+type Updater interface {
+	// Cached is the boot-time cache-read (shared with the check flow's
+	// cache path): the cached verdict iff the cache is fresh and
+	// current-version-matched. NewEngine seeds domainState.update with
+	// it; ok is false for a missing, stale, or version-mismatched cache.
+	Cached(configDir, currentVersion string) (protocol.UpdateCheckResult, bool)
+
+	// Check runs one update check. Force bypasses a fresh cache. The
+	// outcome reports whether the verdict was cache-served (pinned: a
+	// cache-served check emits no update.available event).
+	Check(ctx context.Context, in UpdateCheckInput) (UpdateCheckOutcome, error)
+
+	// Install downloads, verifies and stages the latest signed release
+	// and spawns the detached helper. On success the engine schedules
+	// the post-install quit AFTER the response; on failure it
+	// best-effort calls OpenRelease.
+	Install(ctx context.Context, in UpdateInstallInput) (protocol.UpdateInstallResult, error)
+
+	// OpenRelease opens the cached release page in the user's browser
+	// (url "" → the cached verdict's release URL). A missing/corrupt
+	// cache yields an in-envelope error (invalid_url) and the page is
+	// never opened. Returns the resolved URL.
+	OpenRelease(configDir, url string) (string, error)
+}
+
+// UpdateCheckInput carries the engine's per-call inputs for one
+// update.check.
+type UpdateCheckInput struct {
+	// ConfigDir is the shared config dir (the update cache lives there).
+	ConfigDir string
+	// CurrentVersion is the stamped main.version ("dev" → not a release,
+	// a conservative no-op the implementation owns).
+	CurrentVersion string
+	// Force bypasses a fresh cache and refetches (bypassCache).
+	Force bool
+}
+
+// UpdateCheckOutcome is what Updater.Check returns: the result plus the
+// cache-served-ness the routing needs (pinned: "a cache-served check
+// emits no event" — only a FRESH strictly-newer verdict may emit).
+type UpdateCheckOutcome struct {
+	Result          protocol.UpdateCheckResult
+	ServedFromCache bool
+}
+
+// UpdateInstallInput carries the engine's per-call inputs for one
+// update.install.
+type UpdateInstallInput struct {
+	// ConfigDir is the shared config dir (the helper log lives there).
+	ConfigDir string
+	// CurrentVersion is the stamped main.version (recorded, not compared).
+	CurrentVersion string
+	// Executable is the running binary path (os.Executable()).
+	Executable string
+	// PublicKeys is the accepted minisign public-key list (#101's
+	// artifact, injected by app.go via EngineConfig.UpdatePublicKeys);
+	// an empty or undecodable list fails closed (verification_failed).
+	PublicKeys []string
 }
 
 // updateCheckedInput carries a computed check result to the actor: the
@@ -27,7 +97,7 @@ func updateAPIURLOverride() string {
 // needs the actor's seq space.
 type updateCheckedInput struct {
 	cmd     protocol.Command
-	outcome update.CheckOutcome
+	outcome UpdateCheckOutcome
 	respond chan []byte
 }
 
@@ -46,11 +116,10 @@ func (e *Engine) handleUpdateCheckOffActor(cmd protocol.Command, ctx context.Con
 			return respondErr(cmd, "bad_payload", "update.check needs {bypassCache?}")
 		}
 	}
-	outcome, err := update.CheckWithMeta(ctx, update.CheckConfig{
-		CurrentVersion: e.cfg.CurrentVersion,
+	outcome, err := e.updater.Check(ctx, UpdateCheckInput{
 		ConfigDir:      e.cfg.ConfigDir,
+		CurrentVersion: e.cfg.CurrentVersion,
 		Force:          req.BypassCache,
-		APIURL:         updateAPIURLOverride(),
 	})
 	if err != nil {
 		// Reserved for programmer errors; domain failures travel
@@ -83,16 +152,14 @@ func (e *Engine) onUpdateChecked(v updateCheckedInput) {
 // opens nothing — see the D10-vs-acceptance contradiction flagged on
 // PR #139).
 func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.Context) []byte {
-	result, err := update.Install(ctx, update.InstallConfig{
-		CurrentVersion: e.cfg.CurrentVersion,
+	result, err := e.updater.Install(ctx, UpdateInstallInput{
 		ConfigDir:      e.cfg.ConfigDir,
+		CurrentVersion: e.cfg.CurrentVersion,
 		Executable:     e.cfg.SelfPath,
 		// PublicKeys is #101's artifact (internal/update/publickey.go),
 		// injected by app.go via EngineConfig.UpdatePublicKeys. An empty
 		// or undecodable list fails closed (verification_failed).
-		PublicKeys:  e.cfg.UpdatePublicKeys,
-		APIURL:      updateAPIURLOverride(),
-		SpawnHelper: e.updateSpawn, // nil → internal/update's real spawn
+		PublicKeys: e.cfg.UpdatePublicKeys,
 	})
 	if err != nil {
 		e.autoOpenReleasePage()
@@ -119,7 +186,7 @@ func (e *Engine) handleUpdateInstallOffActor(cmd protocol.Command, ctx context.C
 // snapshot's update slice, not from this response). No actor
 // involvement.
 func (e *Engine) handleUpdateOpenReleaseOffActor(cmd protocol.Command) []byte {
-	if _, err := update.OpenReleasePage(e.cfg.ConfigDir, "", e.updateOpenBrowser); err != nil {
+	if _, err := e.updater.OpenRelease(e.cfg.ConfigDir, ""); err != nil {
 		return respondErr(cmd, update.ErrorCode(err), err.Error())
 	}
 	return respondOK(cmd, map[string]any{})
@@ -130,6 +197,6 @@ func (e *Engine) handleUpdateOpenReleaseOffActor(cmd protocol.Command) []byte {
 // erroring command path.
 func (e *Engine) autoOpenReleasePage() {
 	go func() {
-		_, _ = update.OpenReleasePage(e.cfg.ConfigDir, "", e.updateOpenBrowser)
+		_, _ = e.updater.OpenRelease(e.cfg.ConfigDir, "")
 	}()
 }

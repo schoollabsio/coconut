@@ -260,3 +260,90 @@ func (e *Engine) cmdContentSelect(cmd protocol.Command, respond chan []byte) {
 	e.emitEvent(protocol.EvContentUpdated, e.state.content, cmd.ID)
 	respond <- respondOK(cmd, e.state.content)
 }
+
+// showContentMaxBytes caps file-mode renders (the panel displays the whole
+// document; the extension enforces the same limit).
+const showContentMaxBytes = 4 << 20
+
+// promoteShowContent turns a completed show_content call into the panel's
+// content doc and persists it into the agent's content library. Actor-only.
+//
+// Mode A (path+content): the composed document comes from the tool args.
+// Mode B (file): the backend reads the file off disk itself, so the file's
+// contents never pass through the model's context; a snapshot copy lands in
+// the library (deduped by name). Relative paths resolve against the
+// workspace (pi's session cwd).
+//
+// Display is ungated by design and stays best-effort: even when the library
+// write is refused (#148 containment guard), the document still renders.
+// The guard is what the write is NOT allowed to lose: with a symlinked
+// content dir (or any ancestor component) nothing is written or read
+// outside the workspace, and the refusal is surfaced as an error.
+func (e *Engine) promoteShowContent(info toolStartInfo) {
+	format := contentFormat(info.Format)
+	if info.File != "" {
+		path := info.File
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(e.state.workspacePath, path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			e.notify("error", "show_content: cannot read "+info.File)
+			return
+		}
+		if len(data) > showContentMaxBytes {
+			e.notify("error", "show_content: "+info.File+" is too large to display")
+			return
+		}
+		// Containment guard (#148) BEFORE any library filesystem access:
+		// the dedupe scan reads and the snapshot write persist both go
+		// through the verified content-dir descriptor, so neither can
+		// touch a symlink target outside the workspace.
+		root, err := e.openContentLibraryRootLocked()
+		name := contentEntryName(info.File, format)
+		if err != nil {
+			e.notify("error", "content library: "+err.Error())
+			// Rescan too, for consistency with the write-error path below:
+			// the panel list should reflect disk state on either failure.
+			e.rescanContentLibraryLocked()
+			e.renderShowContentDoc(name, string(data), contentFormatForName(name), info.File)
+			return
+		}
+		name = dedupeContentName(root, name, data)
+		if err := writeContentEntryLocked(root, name, string(data)); err != nil {
+			e.notify("error", "content library: "+err.Error())
+		}
+		root.Close()
+		e.rescanContentLibraryLocked()
+		e.renderShowContentDoc(name, string(data), contentFormatForName(name), info.File)
+		return
+	}
+	if info.Path != "" {
+		name := contentEntryName(info.Path, format)
+		e.persistContentLocked(name, info.Content)
+		e.rescanContentLibraryLocked()
+		e.renderShowContentDoc(name, info.Content, format, "")
+	}
+}
+
+// renderShowContentDoc stores the in-memory content doc and emits
+// content.updated. Best-effort display tail of promoteShowContent: runs
+// whether or not the library write succeeded (the write is best-effort by
+// design; the display is the channel's whole point). Actor-only.
+func (e *Engine) renderShowContentDoc(name, content, format, sourcePath string) {
+	doc := &protocol.ContentDoc{Path: name, Content: content, Format: format, UpdatedAt: nowMs()}
+	if sourcePath != "" {
+		doc.SourcePath = sourcePath
+	}
+	e.state.content = doc
+	e.emitEvent(protocol.EvContentUpdated, doc, "")
+}
+
+// contentFormat returns the display format, defaulting to "markdown"
+// when the agent didn't specify one.
+func contentFormat(f string) string {
+	if f == "html" {
+		return "html"
+	}
+	return "markdown"
+}

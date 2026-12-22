@@ -34,6 +34,18 @@ func IsDiscoverableAPI(api string) bool { return discoverableAPIs[api] }
 // discoveryTimeout bounds the models listing request.
 const discoveryTimeout = 15 * time.Second
 
+// discoveryClient is the injectable HTTP seam for model discovery
+// (issue #194): the HTTP client used by discoverModels comes from the
+// caller — typically EngineConfig.HTTPClient — instead of being
+// constructed inline. A nil client falls back to the historical
+// default: &http.Client{Timeout: discoveryTimeout}.
+func discoveryClient(injected *http.Client) *http.Client {
+	if injected != nil {
+		return injected
+	}
+	return &http.Client{Timeout: discoveryTimeout}
+}
+
 // discoverModels fetches the model ids an OpenAI-compatible endpoint
 // exposes: `GET {baseUrl}/models` with an optional bearer token. The
 // response is expected in the OpenAI shape `{"data": [{"id": ...}]}`; a
@@ -44,7 +56,9 @@ const discoveryTimeout = 15 * time.Second
 // false — mirroring the sidecar, which honors authHeader:false by omitting
 // the Authorization header when materializing models.json (a provider that
 // deliberately disables the header must not get one during discovery).
-func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayload) ([]protocol.AuthModel, error) {
+// The HTTP client is injected (see discoveryClient): nil selects the
+// default 15s-timeout client, tests may inject a stub transport.
+func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayload, client *http.Client) ([]protocol.AuthModel, error) {
 	if !discoverableAPIs[p.API] {
 		return nil, fmt.Errorf("api %q does not support automatic discovery — add models manually", p.API)
 	}
@@ -64,8 +78,7 @@ func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayloa
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: discoveryTimeout}
-	resp, err := client.Do(req)
+	resp, err := discoveryClient(client).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("discovery: GET %s: %w", endpoint, err)
 	}
