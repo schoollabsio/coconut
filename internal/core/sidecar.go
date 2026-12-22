@@ -98,22 +98,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	e.piUp = true
 
 	// Pump pi events into the actor.
-	go func() {
-		for ev := range client.Events() {
-			select {
-			case e.inbox <- piEventInput{ev: ev}:
-			case <-e.done:
-				return
-			}
-		}
-	}()
-	go func() {
-		<-client.Exited()
-		select {
-		case e.inbox <- piGoneInput{client: client, err: client.ExitErr()}:
-		case <-e.done:
-		}
-	}()
+	pumpClient(e, client, func(ev piadapter.Event) input { return piEventInput{ev: ev} }, func(err error) input { return piGoneInput{client: client, err: err} })
 
 	// Post-start: identify session, optionally restore, rebuild history.
 	e.sendPi("get_state", nil, func(resp piadapter.Response, err error) {
