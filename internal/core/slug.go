@@ -172,6 +172,20 @@ func adoptLegacySessionFile(workspace, slug string, a *agentState) error {
 	return nil
 }
 
+// ensureWorkspaceLayoutLocked applies one-shot workspace-layout maintenance
+// at an explicit lifecycle point (workspace open/bootstrap, before an
+// inventory scan). Today that is only the legacy-layout migration below.
+// It fails closed (issue #147): on any containment escape nothing is moved
+// and the skip is surfaced to the user as a warning notification.
+func (e *Engine) ensureWorkspaceLayoutLocked() {
+	if e.state.workspacePath == "" {
+		return
+	}
+	if err := migrateLegacyLayout(e.state.workspacePath); err != nil {
+		e.notify("warning", "legacy session migration skipped: "+err.Error())
+	}
+}
+
 // migrateLegacyLayout upgrades the pre-agents layout
 // (.coconut/sessions/<slug>/*.jsonl) to .coconut/agents/<slug>/sessions/.
 // Idempotent; collisions leave the legacy dir untouched.
@@ -181,7 +195,8 @@ func adoptLegacySessionFile(workspace, slug string, a *agentState) error {
 // entry's source and destination must resolve inside the resolved workspace.
 // Verification is whole-path and up front, so the migration is
 // all-or-nothing: on any escape NOTHING is renamed and nothing is removed.
-// The caller (scanAgentsLocked) surfaces a returned error to the user.
+// The caller (ensureWorkspaceLayoutLocked) surfaces a returned error to the
+// user.
 // Absent .coconut or .coconut/sessions means there is no legacy layout to
 // migrate — a silent no-op, as before.
 func migrateLegacyLayout(workspace string) error {

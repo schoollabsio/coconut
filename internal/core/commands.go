@@ -25,6 +25,7 @@ func (e *Engine) routeCommand(cmd protocol.Command, respond chan []byte) {
 	case protocol.CmdAgentReset:
 		e.cmdAgentReset(cmd, respond)
 	case protocol.CmdAgentList:
+		e.ensureWorkspaceLayoutLocked()
 		respond <- respondOK(cmd, map[string]any{"agents": e.scanAgentsLocked()})
 	case protocol.CmdAgentPromptGet:
 		e.cmdAgentPromptGet(cmd, respond)
@@ -326,6 +327,11 @@ func (e *Engine) cmdWorkspaceSet(cmd protocol.Command, respond chan []byte) {
 	e.state.workspacePath = p.Path
 	e.state.app.WorkspacePath = p.Path
 	_ = saveState(e.cfg.ConfigDir, e.state.app)
+
+	// Apply one-shot workspace-layout migration at the lifecycle point
+	// (workspace open) before inventorying (issue #223: the scan itself is
+	// a pure read).
+	e.ensureWorkspaceLayoutLocked()
 
 	// Inventory existing agents: when any exist, the frontend asks the user
 	// which agent/session to open (agent.open) instead of auto-starting.

@@ -18,17 +18,15 @@ import (
 // session_info.name → humanized slug.
 // ---------------------------------------------------------------------------
 
-// scanAgentsLocked inventories the current workspace. Actor-only (mutates
-// nothing, but reads e.state).
+// scanAgentsLocked inventories the current workspace. Actor-only PURE READ:
+// it reads e.state and the workspace disk but mutates nothing (no
+// MkdirAll/Rename/Remove) and emits no notifications. Layout maintenance is
+// the caller's job — ensureWorkspaceLayoutLocked (slug.go) runs the one-shot
+// legacy migration at explicit lifecycle points before a scan.
 func (e *Engine) scanAgentsLocked() []protocol.AgentSummary {
 	workspace := e.state.workspacePath
 	if workspace == "" {
 		return nil
-	}
-	// Legacy-layout migration fails closed (issue #147): on any containment
-	// escape nothing is moved and the skip is surfaced to the user.
-	if err := migrateLegacyLayout(workspace); err != nil {
-		e.notify("warning", "legacy session migration skipped: "+err.Error())
 	}
 	ws := e.state.app.ws(workspace)
 

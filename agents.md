@@ -457,7 +457,9 @@ move is deferred to the next sidecar launch (`pendingSlug`, applied by
 transcript's absolute path — a mid-session move risks compaction splitting
 the transcript. Legacy transcripts outside the workspace are adopted (moved
 in) at launch; the pre-agents `.coconut/sessions/<slug>/` layout migrates
-into `agents/<slug>/sessions/` on scan. `.coconut/.gitignore` (`*`) keeps
+into `agents/<slug>/sessions/` when the workspace is opened (`workspace.set`
+/ `agent.list`, via `ensureWorkspaceLayoutLocked`, before the inventory
+scan). `.coconut/.gitignore` (`*`) keeps
 transcripts out of accidental commits.
 
 `scanAgentsLocked` (`agents.go`) inventories the workspace for the picker:

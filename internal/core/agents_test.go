@@ -48,9 +48,6 @@ func TestScanAgents(t *testing.T) {
 	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "b.jsonl"), "Frontend", "add a test", true)
 	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "empty.jsonl"), "Frontend", "", false)
 
-	// Legacy pre-agents layout migrates into agents/ on scan.
-	writeFakeSession(t, filepath.Join(workspace, ".coconut", "sessions", "legacy-bot", "old.jsonl"), "Legacy Bot", "hello from the past", true)
-
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
@@ -64,8 +61,8 @@ func TestScanAgents(t *testing.T) {
 	ws.agent("frontend").LastSessionFile = filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl")
 
 	agents := engine.scanAgentsLocked()
-	if len(agents) != 2 {
-		t.Fatalf("expected 2 agents (frontend + migrated legacy-bot), got %d: %+v", len(agents), agents)
+	if len(agents) != 1 {
+		t.Fatalf("expected 1 agent (frontend), got %d: %+v", len(agents), agents)
 	}
 
 	front := agents[0] // current first
@@ -81,16 +78,94 @@ func TestScanAgents(t *testing.T) {
 	if front.Sessions[0].Preview == "" || front.Sessions[0].StartedAt == "" {
 		t.Fatalf("session missing preview/startedAt: %+v", front.Sessions[0])
 	}
+}
 
-	legacy := agents[1]
-	if legacy.Slug != "legacy-bot" || legacy.Name != "Legacy Bot" || len(legacy.Sessions) != 1 {
-		t.Fatalf("legacy migration wrong: %+v", legacy)
+// TestScanAgentsIsPureRead (issue #223): scanAgentsLocked never migrates or
+// mutates anything — with a legacy pre-agents layout and no .coconut/agents,
+// it returns the pure inventory (empty), leaves the filesystem untouched and
+// emits no notifications. Migration coverage lives at the lifecycle point
+// (ensureWorkspaceLayoutLocked) instead.
+func TestScanAgentsIsPureRead(t *testing.T) {
+	workspace := t.TempDir()
+
+	// Legacy pre-agents layout, no .coconut/agents/ at all.
+	legacyDir := filepath.Join(workspace, ".coconut", "sessions", "legacy-bot")
+	writeFakeSession(t, filepath.Join(legacyDir, "old.jsonl"), "Legacy Bot", "hello from the past", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 0 {
+		t.Fatalf("pure scan must not discover the unmigrated legacy agent, got %+v", agents)
+	}
+
+	// No notifications emitted from a pure read.
+	for _, raw := range collector.envs {
+		var head struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &head); err == nil && head.Type == "event" && head.Name == protocol.EvNotification {
+			t.Fatalf("scan must not emit notifications, got %s", raw)
+		}
+	}
+
+	// Filesystem unchanged: legacy tree intact, no agents/ created.
+	if !fileExists(filepath.Join(legacyDir, "old.jsonl")) {
+		t.Fatal("legacy session was moved/removed by the scan")
+	}
+	if !dirExists(legacyDir) {
+		t.Fatal("legacy sessions dir was removed by the scan")
+	}
+	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
+		t.Fatal("scan must not create .coconut/agents")
+	}
+}
+
+// TestEnsureWorkspaceLayoutLockedMigrates: the legacy migration runs at the
+// explicit lifecycle point (issue #223), not during the scan.
+func TestEnsureWorkspaceLayoutLockedMigrates(t *testing.T) {
+	workspace := t.TempDir()
+	writeFakeSession(t, filepath.Join(workspace, ".coconut", "sessions", "legacy-bot", "old.jsonl"), "Legacy Bot", "hello from the past", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	engine.ensureWorkspaceLayoutLocked()
+
+	// No warning on a clean migration.
+	if _, _, ok := collector.find(t, func(envType, name string, _ json.RawMessage) bool {
+		return envType == "event" && name == protocol.EvNotification
+	}); ok {
+		t.Fatal("clean migration must not surface a warning")
+	}
+
+	// The legacy tree moved into the agents layout, legacy root removed.
+	if !fileExists(filepath.Join(sessionsDirFor(workspace, "legacy-bot"), "old.jsonl")) {
+		t.Fatal("legacy session not moved into agents layout")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "sessions")) {
 		t.Fatal("legacy sessions root should be gone after migration")
 	}
-	if legacy.Sessions[0].Preview != "hello from the past" {
-		t.Fatalf("preview = %q", legacy.Sessions[0].Preview)
+
+	// The subsequent scan now sees the migrated agent.
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 1 || agents[0].Slug != "legacy-bot" || len(agents[0].Sessions) != 1 {
+		t.Fatalf("scan after migration wrong: %+v", agents)
+	}
+	if agents[0].Sessions[0].Preview != "hello from the past" {
+		t.Fatalf("preview = %q", agents[0].Sessions[0].Preview)
 	}
 }
 
