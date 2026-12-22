@@ -55,6 +55,45 @@ func TestFindBundledAssetWalkUpFindsNestedDevPath(t *testing.T) {
 	}
 }
 
+// The walk-up is bounded to 6 levels: it checks the anchor's dir plus
+// 5 ancestors and never looks beyond. Pinning both sides of the bound:
+// an asset in the LAST checked dir (level 6, counting the anchor's dir
+// as level 1) is found, while an asset one level past it (level 7) is
+// NOT.
+func TestFindBundledAssetWalkUpBound(t *testing.T) {
+	base := t.TempDir()
+	// Anchor chain base/l1/.../l6/<exe>: the walk-up checks l6, l5,
+	// l4, l3, l2, l1 (6 dirs) and never reaches base.
+	anchor := filepath.Join(base, "l1", "l2", "l3", "l4", "l5", "l6", "coconut")
+	if err := os.MkdirAll(filepath.Dir(anchor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, anchor)
+
+	dev := []string{"build", "sidecar", "coconut-login"}
+
+	// Level 6 (last checked dir): found.
+	atBound := filepath.Join(base, "l1", "build", "sidecar", "coconut-login")
+	mustWrite(t, atBound)
+	got := FindBundledAsset(anchor, "", dev)
+	want := atBound
+	if abs, err := filepath.Abs(want); err == nil {
+		want = abs
+	}
+	if got != want {
+		t.Fatalf("FindBundledAsset = %q, want the level-6 asset %q", got, want)
+	}
+
+	// Level 7 (one past the bound): NOT found.
+	if err := os.Remove(atBound); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(base, "build", "sidecar", "coconut-login"))
+	if got := FindBundledAsset(anchor, "", dev); got != "" {
+		t.Fatalf("FindBundledAsset = %q, want %q (asset 7 levels up must be out of reach)", got, "")
+	}
+}
+
 // Neither the packaged sibling nor the walk-up matches: "".
 func TestFindBundledAssetNothingMatches(t *testing.T) {
 	dir := t.TempDir()
