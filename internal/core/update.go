@@ -79,7 +79,11 @@ func failureCode(err error) string {
 // payloads with Available:false — the engine maps Go errors to
 // in-envelope responses and never emits an event for a failed check. A
 // failure that is not a *UpdateError maps to the pinned "check_failed"
-// code.
+// code. The two halves are independent: the envelope message is the
+// error's own Error() string, verbatim, and the code is classified off
+// the chain — so an implementation that grafts its code onto an existing
+// error must keep that error's message and chain intact rather than
+// rebuilding (and re-prefixing) the message from the code's fields.
 type Updater interface {
 	// Cached is the boot-time cache-read (shared with the check flow's
 	// cache path): the cached verdict iff the cache is fresh and
