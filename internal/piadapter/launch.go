@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jschool/coconut/internal/bundled"
+	"github.com/jschool/coconut/internal/jsonlclient"
 )
 
 // LaunchSpec captures everything needed to start the sidecar for a
@@ -36,30 +39,41 @@ type SidecarSettings struct {
 // directory work), else "pi" from PATH (development fallback).
 func ResolveBinary(selfPath string) string {
 	if selfPath != "" {
-		dir := filepath.Dir(selfPath)
-		if p := filepath.Join(dir, "coconut-pi"); fileIsRegular(p) {
-			return p // packaged: next to app binary
-		}
-		for i := 0; i < 6; i++ {
-			if p := filepath.Join(dir, "build", "sidecar", "coconut-pi"); fileIsRegular(p) {
-				if abs, err := filepath.Abs(p); err == nil {
-					return abs
-				}
-				return p
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
+		if p := bundled.FindBundledAsset(selfPath, "coconut-pi", []string{"build", "sidecar", "coconut-pi"}); p != "" {
+			return p
 		}
 	}
 	return "pi" // PATH fallback
 }
 
-func fileIsRegular(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
+// ResolveExtensionPath locates pi-extension/coconut.ts, anchored on
+// selfPath (typically the app's own executable path):
+//  1. COCONUT_EXTENSION env override
+//  2. next to the resolved sidecar binary (packaged builds): when
+//     ResolveBinary finds a bundled coconut-pi, coconut-extension.ts
+//     beside that binary wins over the walk-up
+//  3. walking up from the executable — covers build/bin/coconut and
+//     bin/<name>.dev.app/Contents/MacOS/coconut alike
+//
+// Extracted verbatim from the root package's resolveExtensionPath so
+// the branch logic is unit-testable in a package CI builds and tests
+// (the root package needs wails native deps + the frontend/dist embed).
+func ResolveExtensionPath(selfPath string) string {
+	if p := os.Getenv("COCONUT_EXTENSION"); p != "" {
+		return p
+	}
+	if bin := ResolveBinary(selfPath); bin != "pi" {
+		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
+		if bundled.RegularFile(p) {
+			return p
+		}
+	}
+	if selfPath != "" {
+		if got := bundled.FindBundledAsset(selfPath, "", []string{"pi-extension", "coconut.ts"}); got != "" {
+			return got
+		}
+	}
+	return "coconut.ts" // last resort; pi will error visibly
 }
 
 // BuildLaunchSpec assembles the sidecar invocation:
@@ -191,26 +205,8 @@ func KnownProviderIDs() []string {
 	return out
 }
 
-// MergedEnv returns os.Environ() overlaid with extra (extra wins).
+// MergedEnv returns os.Environ() overlaid with extra (duplicates removed,
+// extra wins).
 func MergedEnv(extra []string) []string {
-	base := os.Environ()
-	override := map[string]string{}
-	for _, kv := range extra {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			override[kv[:i]] = kv
-		}
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	for _, kv := range base {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			if _, replaced := override[kv[:i]]; replaced {
-				continue
-			}
-		}
-		out = append(out, kv)
-	}
-	for _, kv := range override {
-		out = append(out, kv)
-	}
-	return out
+	return jsonlclient.MergedEnv(os.Environ(), extra)
 }
