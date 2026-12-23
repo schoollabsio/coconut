@@ -21,7 +21,7 @@ func TestAgentEnvFileIsConfigDirKeyedByWorkspaceAndSlug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(configDir, "agents", workspaceEnvKey(workspace), "primary", "env")
+	want := filepath.Join(configDir, "agents", workspaceEnvKey(workspace), slugEnvKey("primary"), "env")
 	if got != want {
 		t.Fatalf("AgentEnvFile = %q, want %q", got, want)
 	}
@@ -42,6 +42,21 @@ func TestAgentEnvFileIsConfigDirKeyedByWorkspaceAndSlug(t *testing.T) {
 	otherSlug, err := AgentEnvFile(configDir, workspace, "helper")
 	if err != nil || otherSlug == got {
 		t.Fatalf("slug keying collision: %q == %q (err %v)", got, otherSlug, err)
+	}
+
+	// Slugs whose SANITIZED spellings collide still get distinct files: the
+	// slug key carries a hash, so "my agent" and "my-agent" never share an
+	// env file (cross-agent env leakage, review finding #3).
+	spaced, err := AgentEnvFile(configDir, workspace, "my agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashed, err := AgentEnvFile(configDir, workspace, "my-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spaced == dashed {
+		t.Fatalf("slug sanitization collision: %q == %q", spaced, dashed)
 	}
 
 	// The path is always inside the config dir and never inside the workspace.
@@ -87,6 +102,59 @@ func envValue(env []string, key string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Review finding #5: COCONUT_AGENT_ENV is ALWAYS emitted (empty when the
+// path is unusable) on BOTH launch-spec branches, so an ambient
+// COCONUT_AGENT_ENV from the app process env can never leak through
+// MergedEnv's os.Environ overlay, and the fakepi branch applies the same
+// absolute-path check the real branch has.
+func TestBuildLaunchSpecAgentEnvFailsClosedToEmpty(t *testing.T) {
+	sessionDir := filepath.Join(t.TempDir(), "sessions")
+
+	cases := []struct {
+		name      string
+		configDir string
+		slug      string
+	}{
+		{
+			name:      "relative config dir",
+			configDir: "relative/config",
+			slug:      "primary",
+		},
+		{
+			name:      "empty slug",
+			configDir: t.TempDir(),
+			slug:      "",
+		},
+	}
+
+	for _, binary := range []string{"fakepi", "real"} {
+		for _, tc := range cases {
+			t.Run(tc.name+"/"+binary, func(t *testing.T) {
+				workspace := t.TempDir()
+				if binary == "fakepi" {
+					fake := filepath.Join(t.TempDir(), "fakepi")
+					if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("COCONUT_PI_BINARY", fake)
+				} else {
+					t.Setenv("COCONUT_PI_BINARY", "")
+				}
+				t.Setenv("COCONUT_PI_SCENARIO", "")
+
+				spec := buildLaunchSpec(EngineConfig{ConfigDir: tc.configDir}, Settings{}, "Primary", workspace, tc.slug, sessionDir)
+				got, ok := envValue(spec.Env, "COCONUT_AGENT_ENV")
+				if !ok {
+					t.Fatal("COCONUT_AGENT_ENV missing from the launch spec env: an ambient value could leak through")
+				}
+				if got != "" {
+					t.Fatalf("COCONUT_AGENT_ENV = %q, want empty (fail closed)", got)
+				}
+			})
+		}
+	}
 }
 
 func TestBuildLaunchSpecPointsAgentEnvAtConfigDir(t *testing.T) {

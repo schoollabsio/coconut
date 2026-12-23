@@ -401,6 +401,33 @@ describe("issue #213: approved env persistence still works (set_agent_env)", () 
 		expect(existsSync(marker)).toBe(false);
 	});
 
+	// Review finding #4: the sourced path is single-quote-escaped, so shell
+	// metacharacters in the env-file path ($, backticks, $(...), ") are inert —
+	// the path is sourced literally, never interpreted.
+	test("an env-file path containing shell metacharacters is sourced literally, never interpreted", async () => {
+		const workspace = makeTempDir();
+		const marker = join(workspace, "quote-pwned.marker");
+		const configDir = makeTempDir("coconut-agent-env-cfg-");
+		// A path with $(), a backtick, $VAR and double quotes in every component:
+		// with naive double-quoting, `. "${envPath}"` would EXECUTE the $(...)
+		// and expand $VAR/backticks inside the path.
+		const trickyDir = join(configDir, `ev$(touch ${marker})\`notexec\`$HOME"q`);
+		const envPath = join(trickyDir, "env");
+		mkdirSync(trickyDir, { recursive: true });
+		writeFileSync(envPath, "export COCONUT_AC3_VAR=quoted-ok\n");
+		process.env.COCONUT_AGENT_ENV = envPath;
+
+		const confirmCalls: ConfirmCall[] = [];
+		const { run } = await bootExtension(true, confirmCalls);
+		const result = await run(workspace, "echo $COCONUT_AC3_VAR");
+
+		expect(result.details.exitCode).toBe(0);
+		// The env file WAS sourced (the path resolves literally) ...
+		expect(result.content[0].text).toContain("quoted-ok");
+		// ... and the $(...) inside the PATH never executed as a command.
+		expect(existsSync(marker)).toBe(false);
+	});
+
 	test("set_agent_env refuses when COCONUT_AGENT_ENV is unset or relative", async () => {
 		const workspace = makeTempDir();
 		const confirmCalls: ConfirmCall[] = [];

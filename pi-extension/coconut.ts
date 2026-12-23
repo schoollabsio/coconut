@@ -623,7 +623,13 @@ export default function (pi: ExtensionAPI) {
 			// WITHOUT the env rather than executing unseen content (R3).
 			return command;
 		}
-		return `. "${envPath}" 2>/dev/null; ${command}`;
+		// POSIX single-quote escaping: inside single quotes the shell treats
+		// every character literally except ' itself, which we close, escape and
+		// reopen ('\''). Without this, `$`, backticks or a bare " in the path
+		// would be interpreted inside the double quotes (`. "${envPath}"`) and a
+		// path containing $(...) would execute.
+		const quotedEnvPath = `'${envPath.replace(/'/g, `'\\''`)}'`;
+		return `. ${quotedEnvPath} 2>/dev/null; ${command}`;
 	}
 
 	pi.registerTool({

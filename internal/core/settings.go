@@ -33,7 +33,12 @@ func ConfigDir() (string, error) {
 // AgentEnvFile returns the app-managed per-agent env file inside the app
 // config dir, keyed by workspace + agent slug:
 //
-//	<configDir>/agents/<workspaceKey>/<slug>/env
+//	<configDir>/agents/<workspaceKey>/<slugKey>/env
+//
+// Both key components are a sanitized rendering plus a hash of the original
+// (workspace path / slug), so distinct workspaces and distinct slugs never
+// collide onto the same directory even when their sanitized spellings are
+// identical (e.g. "my agent" vs "my-agent" → my-agent-<hash>).
 //
 // The env file must NEVER live inside the (potentially untrusted) workspace:
 // a hostile repository could commit one there, and the run tool applies it to
@@ -53,9 +58,9 @@ func AgentEnvFile(configDir, workspace, slug string) (string, error) {
 		return "", fmt.Errorf("agent env: workspace path: %w", err)
 	}
 	key := workspaceEnvKey(abs)
-	// sanitizeEnvKeyComponent never returns "" (degenerate names collapse to
-	// "workspace"), so the slug always yields a usable path component.
-	name := sanitizeEnvKeyComponent(slug)
+	// slugEnvKey never returns "" (sanitized names collapse to "workspace"),
+	// so the slug always yields a usable path component.
+	name := slugEnvKey(slug)
 	return filepath.Join(configDir, "agents", key, name, "env"), nil
 }
 
@@ -69,6 +74,16 @@ func workspaceEnvKey(absWorkspace string) string {
 	}
 	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absWorkspace))))
 	return fmt.Sprintf("%s-%x", base, sum[:6])
+}
+
+// slugEnvKey builds the per-agent directory name the same way the workspace
+// key does: a filesystem-safe rendering of the slug plus a hash of the raw
+// slug, so slugs whose sanitized spellings collide ("my agent" and "my-agent"
+// both render as "my-agent") still get distinct env files — no cross-agent
+// env leakage through a shared file.
+func slugEnvKey(slug string) string {
+	sum := sha256.Sum256([]byte(slug))
+	return fmt.Sprintf("%s-%x", sanitizeEnvKeyComponent(slug), sum[:6])
 }
 
 // sanitizeEnvKeyComponent maps a path component to a safe directory/file

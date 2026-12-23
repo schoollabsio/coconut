@@ -657,9 +657,15 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSl
 
 	// Issue #213: the agent env file is app-managed in the config dir, keyed by
 	// workspace + agent slug — never inside the (potentially untrusted)
-	// workspace. If the path cannot be resolved, COCONUT_AGENT_ENV is omitted
-	// entirely (fail closed: the extension then applies no persisted env).
+	// workspace. If the path cannot be resolved (or is not absolute),
+	// COCONUT_AGENT_ENV is passed EMPTY: the extension treats an empty value
+	// as unset and applies no persisted env (fail closed), and the explicit
+	// empty override also blocks any ambient COCONUT_AGENT_ENV from the app
+	// process env from leaking through MergedEnv.
 	agentEnvFile, _ := AgentEnvFile(cfg.ConfigDir, workspace, agentSlug)
+	if !filepath.IsAbs(agentEnvFile) {
+		agentEnvFile = ""
+	}
 
 	// fakepi development seam: COCONUT_PI_BINARY points at a fakepi
 	// build; it takes -scenario instead of pi's flags.
@@ -672,9 +678,10 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSl
 			"COCONUT_SYSTEM_PROMPT_FILE=" + filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
 			"COCONUT_FAKEPI_TRANSCRIPT_DIR=" + sessionDir,
 		}
-		if agentEnvFile != "" {
-			env = append([]string{"COCONUT_AGENT_ENV=" + agentEnvFile}, env...)
-		}
+		// Same fail-closed contract as the real branch (piadapter.
+		// BuildLaunchSpec): always emit COCONUT_AGENT_ENV, empty when the path
+		// is unusable, so an ambient value can never leak through.
+		env = append([]string{"COCONUT_AGENT_ENV=" + agentEnvFile}, env...)
 		return piadapter.LaunchSpec{
 			Binary: binary,
 			Args:   args,
