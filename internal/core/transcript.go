@@ -66,18 +66,14 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 	toolCallCounter := 0
 	for scanner.Scan() {
 		var line struct {
-			Type       string         `json:"type"`
-			ToolCallID string         `json:"toolCallId"`
-			ToolName   string         `json:"toolName"`
-			Args       map[string]any `json:"args"`
-			IsError    bool           `json:"isError"`
-			Result     struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"result"`
-			Title      string          `json:"title"`
-			MessageRaw json.RawMessage `json:"message"`
+			Type       string              `json:"type"`
+			ToolCallID string              `json:"toolCallId"`
+			ToolName   string              `json:"toolName"`
+			Args       map[string]any      `json:"args"`
+			IsError    bool                `json:"isError"`
+			Result     toolExecutionResult `json:"result"`
+			Title      string              `json:"title"`
+			MessageRaw json.RawMessage     `json:"message"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
 			continue
@@ -114,23 +110,15 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 			if !ok {
 				continue
 			}
-			if line.IsError {
-				entry.status = protocol.ToolError
-			} else {
-				entry.status = protocol.ToolDone
+			entry.status = toolResultStatus(line.IsError)
+			if !line.IsError {
 				// Restore content for the last successful show_content call.
 				if entry.tool == "show_content" && lastShowContentArgs != nil {
 					e.restoreContentFromArgs(lastShowContentArgs)
 				}
 			}
 			// Stamp the final output (authoritative text from the result).
-			var parts []string
-			for _, c := range line.Result.Content {
-				if c.Text != "" {
-					parts = append(parts, c.Text)
-				}
-			}
-			if output := strings.Join(parts, ""); output != "" {
+			if output := joinTextBlocks(line.Result.Content, "", false, true); output != "" {
 				entry.output = capToolOutput(output)
 			}
 
@@ -182,20 +170,14 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 				if !ok {
 					continue
 				}
-				var parts []string
-				for _, block := range msg.Content {
-					if block.Type == "text" && block.Text != "" {
-						parts = append(parts, block.Text)
-					}
+				blocks := make([]contentBlock, 0, len(msg.Content))
+				for _, b := range msg.Content {
+					blocks = append(blocks, contentBlock{Type: b.Type, Text: b.Text})
 				}
-				if output := strings.Join(parts, ""); output != "" {
+				if output := joinTextBlocks(blocks, "", true, true); output != "" {
 					entry.output = capToolOutput(output)
 				}
-				if msg.IsError {
-					entry.status = protocol.ToolError
-				} else {
-					entry.status = protocol.ToolDone
-				}
+				entry.status = toolResultStatus(msg.IsError)
 				continue
 			}
 			if msg.Role != "assistant" {
@@ -387,23 +369,15 @@ func parsePiMessages(data json.RawMessage) []protocol.ChatMessage {
 			out = append(out, protocol.ChatMessage{ID: "h" + itoa(n), Role: "user", Text: text})
 		case "assistant":
 			var msg struct {
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
+				Content []contentBlock `json:"content"`
 			}
 			_ = json.Unmarshal(raw, &msg)
-			var parts []string
-			for _, c := range msg.Content {
-				if c.Type == "text" && c.Text != "" {
-					parts = append(parts, c.Text)
-				}
-			}
-			if len(parts) == 0 {
+			text := joinTextBlocks(msg.Content, "\n\n", true, true)
+			if text == "" {
 				continue
 			}
 			n++
-			out = append(out, protocol.ChatMessage{ID: "h" + itoa(n), Role: "assistant", Text: strings.Join(parts, "\n\n")})
+			out = append(out, protocol.ChatMessage{ID: "h" + itoa(n), Role: "assistant", Text: text})
 		}
 	}
 	return out
@@ -417,18 +391,9 @@ func userText(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return s
 	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
+	var blocks []contentBlock
 	if err := json.Unmarshal(raw, &blocks); err == nil {
-		var parts []string
-		for _, b := range blocks {
-			if b.Type == "text" {
-				parts = append(parts, b.Text)
-			}
-		}
-		return strings.Join(parts, "\n")
+		return joinTextBlocks(blocks, "\n", true, false)
 	}
 	return ""
 }
