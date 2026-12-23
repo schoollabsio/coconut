@@ -21,6 +21,7 @@ export interface EventCtx {
   set(patch: Partial<UIState>): void
   /** Patch the agent slice (notifies listeners). */
   setAgent(patch: Partial<UIState['agent']>): void
+  /** Push a notification (notifies listeners; an empty message is a no-op). */
   pushNotification(level: Notification['level'], message: string): void
   beginAuthLogin(payload: AuthLoginStartPayload & { loginId: string }): void
   /** Re-derive the auto-approve clocks from the new pending set: arm what is
