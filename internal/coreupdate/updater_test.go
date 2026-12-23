@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -120,6 +121,79 @@ func TestInstallResolvesTargetBeforeNetwork(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Errorf("Install hit the release endpoint %d times before target resolution failed", hits)
+	}
+}
+
+// TestCheckFailureMapping pins the Check delegation's error mapping
+// (#234 review nit), which has two halves:
+//
+//  1. In-band failures (the only ones Check can hit today): all of
+//     internal/update's check-flow failures — network, malformed JSON,
+//     unparseable tag, missing assets — travel as available:false +
+//     Error code with a NIL Go error (CheckWithMeta's "reserved for
+//     programmer errors" discipline), so the delegation must pass them
+//     through untouched and the engine classifies them in-envelope.
+//  2. The Go-error branch: since CheckWithMeta never returns a non-nil
+//     error today, it is pinned directly against the shared mapError
+//     the delegation applies — a typed *update.Error maps to a
+//     *core.UpdateError carrying Code/Message/Err 1:1 with a
+//     byte-identical envelope rendering, nil maps to nil, and a
+//     non-*update.Error passes through unwrapped.
+func TestCheckFailureMapping(t *testing.T) {
+	// 1. End-to-end in-band failure: a 500 releases/latest is silent
+	// and in-band — no Go error, no partial outcome.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	u := &Updater{APIURL: srv.URL + "/latest", HTTPClient: srv.Client()}
+	out, err := u.Check(context.Background(), core.UpdateCheckInput{
+		ConfigDir:      t.TempDir(),
+		CurrentVersion: "v0.1.0",
+	})
+	if err != nil {
+		t.Fatalf("Check on a failing endpoint: got Go error %v, want the in-band discipline (nil error)", err)
+	}
+	if out.ServedFromCache {
+		t.Error("failed check was reported cache-served")
+	}
+	if out.Result.Available || out.Result.Error != update.CodeCheckFailed {
+		t.Fatalf("outcome = %+v, want Available:false with the pinned %q in-band code", out.Result, update.CodeCheckFailed)
+	}
+
+	// 2. The delegation's mapError applied to a Go error.
+	if got := mapError(nil); got != nil {
+		t.Errorf("mapError(nil) = %v, want nil", got)
+	}
+	cause := errors.New("dial tcp: connection refused")
+	typed := &update.Error{Code: update.CodeCheckFailed, Message: "cannot fetch latest release", Err: cause}
+	mapped := mapError(typed)
+	var e *core.UpdateError
+	if !errors.As(mapped, &e) {
+		t.Fatalf("mapError(*update.Error) = %T (%v), want a *core.UpdateError", mapped, mapped)
+	}
+	if e.Code != typed.Code || e.Message != typed.Message || e.Err != typed.Err {
+		t.Errorf("mapped = %+v, want Code/Message/Err carried 1:1 from %+v", e, typed)
+	}
+	if mapped.Error() != typed.Error() {
+		t.Errorf("envelope rendering diverged: core %q != update %q", mapped.Error(), typed.Error())
+	}
+
+	// A non-*update.Error passes through unwrapped (identity preserved).
+	plain := errors.New("plain failure")
+	if got := mapError(plain); got != plain {
+		t.Errorf("mapError(untyped) = %v, want the unwrapped identity", got)
+	}
+	wrapped := fmt.Errorf("context: %w", plain)
+	mappedWrapped := mapError(wrapped)
+	if !errors.Is(mappedWrapped, plain) {
+		t.Errorf("mapError(wrapped untyped) = %v lost the chain", mappedWrapped)
+	}
+	if _, isTyped := mappedWrapped.(*core.UpdateError); isTyped {
+		t.Errorf("mapError(wrapped untyped) produced a *core.UpdateError, want pass-through")
 	}
 }
 
