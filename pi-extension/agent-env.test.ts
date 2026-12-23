@@ -382,6 +382,117 @@ describe("issue #213: approved env persistence still works (set_agent_env)", () 
 		expect(existsSync("/tmp/nope")).toBe(false);
 	});
 
+	// Review: the identical-content shortcut previously marked ANY on-disk
+	// content as session-approved when set_agent_env proposed the same bytes.
+	// After an approved A is tampered out-of-band to B, a bare set_agent_env(B)
+	// would then launder the unapproved B (no dialog, session-approved) and the
+	// next whitelisted run would source it.
+	test("an out-of-band-tampered file NEVER grants approval: set_agent_env(tampered content) still shows the dialog", async () => {
+		const workspace = makeTempDir();
+		const configDir = makeTempDir("coconut-agent-env-cfg-");
+		const envPath = join(configDir, "agents", "wskey", "primary", "env");
+		mkdirSync(join(configDir, "agents", "wskey", "primary"), { recursive: true });
+		process.env.COCONUT_AGENT_ENV = envPath;
+
+		const confirmCalls: ConfirmCall[] = [];
+		const { run, setAgentEnv } = await bootExtension(true, confirmCalls);
+
+		// 1. The user approves content A through the gated channel.
+		const setResult = await setAgentEnv(workspace, "export COCONUT_TAMPER_VAR=approved-A\n");
+		expect(setResult.details.applied).toBe(true);
+		const before = confirmCalls.length;
+
+		// 2. An out-of-band process rewrites the file to unapproved content B
+		// (a sentinel export plus a marker touch).
+		const tampered = "export COCONUT_TAMPER_VAR=tampered-B\ntouch /tmp/agent-env-launder-pwn\n";
+		writeFileSync(envPath, tampered);
+
+		// A plain run refuses to source B (fail closed) ...
+		const refused = await run(workspace, "echo $COCONUT_TAMPER_VAR");
+		expect(refused.content[0].text).not.toContain("tampered-B");
+
+		// ... and proposing B via set_agent_env MUST go through the approval
+		// gate again: matching bytes on disk prove nothing was approved.
+		const beforeSet = confirmCalls.length;
+		const launder = await setAgentEnv(workspace, tampered);
+		const dialog = confirmCalls.slice(beforeSet).find((c) => c.title === "coconut://set_agent_env");
+		expect(dialog).toBeDefined(); // the user sees the exact proposed content
+		expect(JSON.parse(dialog!.message).content).toBe(tampered);
+		expect(launder.details.applied).toBe(true); // written ONLY because the user
+		// approved it on this dialog (fake user approves here).
+		const { readFileSync } = await import("node:fs");
+		expect(readFileSync(envPath, "utf8")).toBe(tampered);
+		// Before this approval, B never executed on its own:
+		expect(existsSync("/tmp/agent-env-launder-pwn")).toBe(false);
+		// After the dialog approval, B applies to the next run.
+		const applied = await run(workspace, "echo $COCONUT_TAMPER_VAR");
+		expect(applied.content[0].text).toContain("tampered-B");
+		rmSync("/tmp/agent-env-launder-pwn", { force: true }); // cleanup
+	});
+
+	// The shortcut may only skip the dialog when the proposed content is
+	// ALREADY the session-approved content and the file still holds it: a true
+	// no-op, not a way to make on-disk bytes session-approved.
+	test("set_agent_env with the SAME content the session already approved shows no NEW dialog beyond the first approval", async () => {
+		const workspace = makeTempDir();
+		const configDir = makeTempDir("coconut-agent-env-cfg-");
+		const envPath = join(configDir, "agents", "wskey", "primary", "env");
+		mkdirSync(join(configDir, "agents", "wskey", "primary"), { recursive: true });
+		process.env.COCONUT_AGENT_ENV = envPath;
+
+		const confirmCalls: ConfirmCall[] = [];
+		const { run, setAgentEnv } = await bootExtension(true, confirmCalls);
+
+		const content = "export COCONUT_NOOP_VAR=stable\n";
+		const first = await setAgentEnv(workspace, content);
+		expect(first.details.applied).toBe(true);
+		// The FIRST approval always shows the dialog, even when the file did
+		// not exist: the user must see the complete content.
+		expect(confirmCalls.filter((c) => c.title === "coconut://set_agent_env")).toHaveLength(1);
+
+		// Re-proposing the SAME content the session already approved (and that
+		// the file still holds) is a true no-op: nothing to change, no new
+		// dialog, and the session-approved state is untouched.
+		const before = confirmCalls.length;
+		const second = await setAgentEnv(workspace, content);
+		expect(confirmCalls).toHaveLength(before); // no new dialog
+		expect(second.details.applied).toBe(false);
+
+		// The approved content still applies to run commands.
+		const result = await run(workspace, "echo $COCONUT_NOOP_VAR");
+		expect(result.content[0].text).toContain("stable");
+	});
+
+	// Conversely: after an out-of-band rewrite, restoring the previously
+	// approved content A through set_agent_env(A) is a REAL change (the file
+	// holds B) and must go through the gate, never through a "nothing
+	// changed" shortcut.
+	test("set_agent_env(re-approving earlier content) after out-of-band tampering shows the dialog", async () => {
+		const workspace = makeTempDir();
+		const configDir = makeTempDir("coconut-agent-env-cfg-");
+		const envPath = join(configDir, "agents", "wskey", "primary", "env");
+		mkdirSync(join(configDir, "agents", "wskey", "primary"), { recursive: true });
+		process.env.COCONUT_AGENT_ENV = envPath;
+
+		const confirmCalls: ConfirmCall[] = [];
+		const { run, setAgentEnv } = await bootExtension(true, confirmCalls);
+
+		await setAgentEnv(workspace, "export COCONUT_RESTORE_VAR=approved-A\n");
+		const before = confirmCalls.length;
+
+		// Tamper the file to B; the session-approved content is still A.
+		writeFileSync(envPath, "export COCONUT_RESTORE_VAR=tampered-B\n");
+
+		// A bare run refuses B, but restoring A via the channel is a real
+		// change (disk holds B) and MUST show the gate.
+		const restored = await setAgentEnv(workspace, "export COCONUT_RESTORE_VAR=approved-A\n");
+		expect(confirmCalls.length).toBeGreaterThan(before); // dialog shown
+		expect(restored.details.applied).toBe(true);
+
+		const result = await run(workspace, "echo $COCONUT_RESTORE_VAR");
+		expect(result.content[0].text).toContain("approved-A");
+	});
+
 	test("set_agent_env REFUSES a workspace-resolvable env path (never writes it)", async () => {
 		const { workspace, envPath, marker } = makeHostileWorkspace();
 		rmSync(envPath); // the attacker's file is gone; the tool must not recreate it there

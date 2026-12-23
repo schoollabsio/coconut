@@ -72,6 +72,56 @@ func TestAgentEnvFileIsConfigDirKeyedByWorkspaceAndSlug(t *testing.T) {
 	}
 }
 
+// Review finding (P2): the workspace key hashes the EXACT cleaned path —
+// never a case-folded rendering. On case-sensitive filesystems, folding
+// would map genuinely distinct workspaces (/tmp/Foo/project and
+// /tmp/foo/project) onto one env file, reintroducing cross-workspace env
+// leakage despite the keying guarantee.
+func TestAgentEnvFileNeverCollidesOnCaseDistinctWorkspaces(t *testing.T) {
+	configDir := t.TempDir()
+
+	upper := filepath.Join(string(filepath.Separator), "tmp", "Foo", "project")
+	lower := filepath.Join(string(filepath.Separator), "tmp", "foo", "project")
+
+	upperPath, err := AgentEnvFile(configDir, upper, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowerPath, err := AgentEnvFile(configDir, lower, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upperPath == lowerPath {
+		t.Fatalf("case-distinct workspaces %q and %q share env file %q — the workspace key must hash the exact cleaned path", upper, lower, upperPath)
+	}
+
+	// Same-case-only variants of the base name must not collide either.
+	a := filepath.Join(string(filepath.Separator), "tmp", "Coconut")
+	b := filepath.Join(string(filepath.Separator), "tmp", "coconut")
+	aPath, err := AgentEnvFile(configDir, a, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPath, err := AgentEnvFile(configDir, b, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aPath == bPath {
+		t.Fatalf("case-distinct workspace base names %q and %q share env file %q", a, b, aPath)
+	}
+
+	// Deterministic per exact path, and both keys stay inside the config dir.
+	again, err := AgentEnvFile(configDir, upper, "primary")
+	if err != nil || again != upperPath {
+		t.Fatalf("AgentEnvFile not deterministic: %q / %q (err %v)", upperPath, again, err)
+	}
+	for _, p := range []string{upperPath, lowerPath, aPath, bPath} {
+		if !strings.HasPrefix(p, configDir+string(filepath.Separator)) {
+			t.Fatalf("env file %q is not inside config dir %q", p, configDir)
+		}
+	}
+}
+
 func TestAgentEnvFileSanitizesUnusableComponents(t *testing.T) {
 	configDir := t.TempDir()
 	// A workspace at the filesystem root has basename "/" → sanitize must

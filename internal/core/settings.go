@@ -67,12 +67,18 @@ func AgentEnvFile(configDir, workspace, slug string) (string, error) {
 // workspaceEnvKey builds the per-workspace directory name: a filesystem-safe
 // basename plus a hash of the cleaned absolute path, so two workspaces with
 // the same directory name never share an env file.
+//
+// The hash covers the EXACT cleaned path — no case folding. On case-sensitive
+// filesystems, folding would let two genuinely distinct workspaces
+// (/tmp/Foo/project and /tmp/foo/project) share one env file, reintroducing
+// cross-workspace env leakage. Exact-path hashing keeps the key injective over
+// the path string, so distinct workspaces can never collide.
 func workspaceEnvKey(absWorkspace string) string {
 	base := sanitizeEnvKeyComponent(filepath.Base(absWorkspace))
 	if base == "" {
 		base = "workspace"
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absWorkspace))))
+	sum := sha256.Sum256([]byte(filepath.Clean(absWorkspace)))
 	return fmt.Sprintf("%s-%x", base, sum[:6])
 }
 

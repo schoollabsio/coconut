@@ -816,12 +816,24 @@ export default function (pi: ExtensionAPI) {
 			} catch (err) {
 				if ((err as { code?: string } | undefined)?.code !== "ENOENT") throw err;
 			}
-			if (current === content) {
-				// Identical content: nothing to approve, nothing to change. Still
-				// record it as the session-approved content.
-				sessionEnv = { path: canonicalEnv, content };
+			// The identical-content shortcut only applies to content the USER has
+			// already approved FOR THIS SESSION: the on-disk file must match the
+			// proposal AND the session-approved state must match it too. If the
+			// file was rewritten out-of-band (approved A tampered to B, then
+			// set_agent_env(B) proposed), the on-disk content matching the
+			// proposal proves nothing was ever approved — matching bytes on disk
+			// must never launder an unapproved change into the session-approved
+			// state without the user seeing it. Everything else goes through the
+			// confirmation gate below.
+			const alreadySessionApproved =
+				sessionEnv !== null &&
+				sessionEnv.path === canonicalEnv &&
+				sessionEnv.content === content;
+			if (alreadySessionApproved && current === content) {
+				// True no-op: the file already holds the exact content the user
+				// approved this session; nothing to change, no dialog.
 				return {
-					content: [{ type: "text", text: `Agent env already has this content (${canonicalEnv}); nothing changed.` }],
+					content: [{ type: "text", text: `Agent env already has this approved content (${canonicalEnv}); nothing changed.` }],
 					details: { path: canonicalEnv, applied: false },
 				};
 			}
