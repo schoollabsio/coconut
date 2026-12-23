@@ -190,6 +190,7 @@ func TestEngineAgainstFakepi(t *testing.T) {
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: configDir,
 		Emit:      collector.emit,
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
@@ -322,7 +323,7 @@ func TestSequenceMonotonic(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", scenario)
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,6 +383,7 @@ func TestWorkspacePickFlow(t *testing.T) {
 		ConfigDir: t.TempDir(),
 		PickDir:   func() (string, error) { return workspace, nil },
 		Emit:      collector.emit,
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
@@ -492,7 +494,7 @@ func TestSessionRestoresToolCalls(t *testing.T) {
 
 	// ---- Phase 1: run the scenario, verify tool calls + content ----
 	c1 := &envelopeCollector{}
-	engine1, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c1.emit})
+	engine1, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c1.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -530,7 +532,7 @@ func TestSessionRestoresToolCalls(t *testing.T) {
 
 	// ---- Phase 2: restart, verify restoration ----
 	c2 := &envelopeCollector{}
-	engine2, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c2.emit})
+	engine2, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c2.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine (restart): %v", err)
 	}
@@ -589,7 +591,7 @@ func TestSessionRestoreKeepsFinalAssistantText(t *testing.T) {
 	const prompt = "Give me the final answer"
 
 	newEngine := func(c *envelopeCollector) *Engine {
-		engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c.emit})
+		engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c.emit, Updater: noopUpdater{}})
 		if err != nil {
 			t.Fatalf("NewEngine: %v", err)
 		}
@@ -682,7 +684,7 @@ func TestBootSpecTwoEngines(t *testing.T) {
 
 	// Engine A: the "main window" — plain workspace.set bootstrap.
 	collectorA := &envelopeCollector{}
-	engineA, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collectorA.emit})
+	engineA, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collectorA.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine A: %v", err)
 	}
@@ -708,6 +710,7 @@ func TestBootSpecTwoEngines(t *testing.T) {
 			AgentSlug:     "beta",
 			AgentName:     "Beta Agent",
 		},
+		Updater: noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine B: %v", err)
@@ -804,7 +807,7 @@ func TestThinkingLevelFlow(t *testing.T) {
 	t.Setenv("COCONUT_PI_BINARY", fakepi)
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -1008,7 +1011,7 @@ func TestSessionRestoresPreviousTranscriptOnRestart(t *testing.T) {
 
 	// ---- Phase 1 ----
 	c1 := &envelopeCollector{}
-	engine1, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c1.emit})
+	engine1, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c1.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -1039,7 +1042,7 @@ func TestSessionRestoresPreviousTranscriptOnRestart(t *testing.T) {
 
 	// ---- Phase 2 ----
 	c2 := &envelopeCollector{}
-	engine2, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c2.emit})
+	engine2, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c2.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine (restart): %v", err)
 	}
@@ -1087,7 +1090,7 @@ func TestSettingsSaveModelOnlySkipsRestart(t *testing.T) {
 	writeSettingsYAML(t, configDir, modelSwitchSettingsYAML)
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -1149,7 +1152,7 @@ func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
 	t.Setenv("COCONUT_PI_SCENARIO", scenario)
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -1238,6 +1241,7 @@ func TestFreshBootSpecNoRestore(t *testing.T) {
 		ConfigDir: configDir,
 		Emit:      collector.emit,
 		Boot:      &BootSpec{Fresh: true},
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
@@ -1331,6 +1335,7 @@ func TestFreshBootClearsOnWorkspacePick(t *testing.T) {
 		ConfigDir: configDir,
 		Emit:      collector.emit,
 		Boot:      &BootSpec{Fresh: true},
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)

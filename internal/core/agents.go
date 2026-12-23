@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -96,7 +97,7 @@ func (e *Engine) scanAgentsLocked() []protocol.AgentSummary {
 			Name:            name,
 			Current:         current,
 			Sessions:        sessions,
-			HasSystemPrompt: fileExists(systemPromptPath(workspace, slug)),
+			HasSystemPrompt: bundled.RegularFile(systemPromptPath(workspace, slug)),
 		})
 	}
 

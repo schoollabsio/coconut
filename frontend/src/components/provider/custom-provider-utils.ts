@@ -11,11 +11,10 @@ import {
   type CustomProviderDiscoverResult,
   type CustomProviderInfo,
   type CustomProviderListResult,
-  type SettingsValidateResult,
 } from '../../protocol'
-import { store } from '../../store'
 import { isTrustedHttpUrl } from '../../url-validation'
 import { upsertProvider, type CustomProviderDraft } from '../../yaml-patch'
+import { persistSettingsPatch } from './settings-persist'
 
 /** API formats the backend auto-discovers (mirrors internal/core/discovery.go). */
 export const DISCOVERABLE_APIS = new Set(['openai-completions', 'openai-responses'])
@@ -198,47 +197,14 @@ export async function discover(client: BackendClient, payload: CustomProviderDis
 
 /**
  * Read the freshest YAML, guard against a dirty Advanced-pane draft (it lives
- * only in the store), apply the patch, and save through settings.save. The
- * backend re-validates; problems come back as the message to show. Resolves
- * to null on success.
+ * only in the store), apply the patch, and save through settings.save — the
+ * shared round trip (issue #187), which also owns the serialization so
+ * concurrent mutations each read the post-previous-save YAML. The backend
+ * re-validates; problems come back as the message to show. Resolves to null
+ * on success.
  */
-async function persistOnce(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
-  const cur = await client.command<{ yaml: string }>(Cmd.SettingsGet, {})
-  if (!cur.ok || !cur.payload) return cur.error?.message ?? 'failed to read settings'
-  if (store.state.settingsDraft != null && store.state.settingsDraft !== cur.payload.yaml) {
-    return 'Save or discard your unsaved changes in Settings → Advanced first'
-  }
-  const resp = await client.command<SettingsValidateResult>(Cmd.SettingsSave, { yaml: patch(cur.payload.yaml) })
-  if (resp.ok) return null
-  return saveFailureMessage(resp)
-}
-
-/**
- * The settings.get → settings.save round trips run one at a time, in call
- * order (review finding): a remove and a concurrent edit-submit (or a second
- * remove) each read the freshest YAML only after the previous save landed, so
- * a stale base can never win and resurrect a removed provider. The UI's
- * single mutation lock keeps the section serialized; this is the
- * action-level backstop for the same invariant.
- */
-let persistChain: Promise<unknown> = Promise.resolve()
-
 export function persist(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
-  const run = persistChain.then(
-    () => persistOnce(client, patch),
-    () => persistOnce(client, patch),
-  )
-  persistChain = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  return run
-}
-
-/** A rejected save shows the validator's problems joined, else the raw error. */
-function saveFailureMessage(resp: { payload?: SettingsValidateResult; error?: { message?: string } }): string {
-  const problems = resp.payload?.problems?.map((p) => p.message).join(' · ')
-  return problems || resp.error?.message || 'save failed'
+  return persistSettingsPatch(client, patch).then((result) => (result.ok ? null : result.message))
 }
 
 /** Persist a provider upsert (used by save and refresh-models). */

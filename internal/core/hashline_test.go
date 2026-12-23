@@ -275,7 +275,7 @@ func TestApplyHashlineMatchesExtension(t *testing.T) {
 // diff already shows the anchored line replaced — the user approves the bytes
 // the extension will write, not an approximation of them.
 func TestHashlineApprovalCarriesResolvedDiff(t *testing.T) {
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: func(any) {}})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestHashlineApprovalCarriesResolvedDiff(t *testing.T) {
 // only thing that can be wrong: if it cannot resolve an anchor, the approval
 // says so in words instead of showing an empty or partial diff.
 func TestHashlineUnresolvableDiffSaysSo(t *testing.T) {
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: func(any) {}})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: func(any) {}, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}

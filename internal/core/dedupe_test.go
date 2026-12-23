@@ -23,7 +23,7 @@ import (
 // A duplicated message_end must not emit a second assistant message.
 func TestReplayedMessageEndEmitsOnce(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,7 @@ func TestAgentStartEmitsUserMessageOnce(t *testing.T) {
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
+		Updater:   noopUpdater{},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)

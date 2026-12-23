@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -41,7 +42,7 @@ func TestMigrateLegacyLayoutSymlinkedSessionsRoot(t *testing.T) {
 		t.Fatalf("symlinked legacy root must fail closed, got %v", err)
 	}
 	// The victim tree is unchanged: no directory was moved out of it.
-	if !fileExists(secretFile) {
+	if !bundled.RegularFile(secretFile) {
 		t.Fatal("external directory was moved out of the victim tree")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
@@ -73,7 +74,7 @@ func TestMigrateLegacyLayoutSymlinkedCoconut(t *testing.T) {
 	if err == nil || !errors.Is(err, ErrNotContained) {
 		t.Fatalf("symlinked .coconut must fail closed, got %v", err)
 	}
-	if !fileExists(filepath.Join(legacy, "s.jsonl")) {
+	if !bundled.RegularFile(filepath.Join(legacy, "s.jsonl")) {
 		t.Fatal("external legacy session was moved")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
@@ -108,7 +109,7 @@ func TestMigrateLegacyLayoutSymlinkedAgentsAllOrNothing(t *testing.T) {
 	// All-or-nothing: NEITHER legacy entry moved, both are still in place,
 	// the legacy root is untouched, and nothing appeared outside.
 	for _, name := range []string{"one", "two"} {
-		if !fileExists(filepath.Join(coconut, "sessions", name, map[string]string{"one": "a.jsonl", "two": "b.jsonl"}[name])) {
+		if !bundled.RegularFile(filepath.Join(coconut, "sessions", name, map[string]string{"one": "a.jsonl", "two": "b.jsonl"}[name])) {
 			t.Fatalf("legacy entry %q moved despite the skipped migration", name)
 		}
 		if dirExists(filepath.Join(coconut, "agents", name)) {
@@ -223,7 +224,7 @@ func TestApplyPendingRenameFailsClosed(t *testing.T) {
 		t.Fatalf("move must be cancelled, effective slug = %q", got)
 	}
 	// State left untouched.
-	if a.LastSessionFile != transcript || !fileExists(transcript) {
+	if a.LastSessionFile != transcript || !bundled.RegularFile(transcript) {
 		t.Fatal("transcript must stay put on a cancelled rename")
 	}
 	if dirExists(filepath.Join(outside, "new-name")) {
@@ -259,10 +260,10 @@ func TestAdoptLegacySessionFileFailsClosed(t *testing.T) {
 	if a.LastSessionFile != legacy {
 		t.Fatal("state must be untouched on a cancelled adoption")
 	}
-	if !fileExists(legacy) {
+	if !bundled.RegularFile(legacy) {
 		t.Fatal("original file must stay where it is")
 	}
-	if fileExists(filepath.Join(outside, "primary", "sessions", "old.jsonl")) {
+	if bundled.RegularFile(filepath.Join(outside, "primary", "sessions", "old.jsonl")) {
 		t.Fatal("nothing may be moved inside the symlink target")
 	}
 }
@@ -290,7 +291,7 @@ func TestAdoptLegacySessionFileRejectsInWorkspaceSymlink(t *testing.T) {
 	if err := adoptLegacySessionFile(workspace, "primary", a); err == nil || !errors.Is(err, ErrNotContained) {
 		t.Fatalf("in-workspace symlink component must still fail closed, got %v", err)
 	}
-	if !fileExists(legacy) {
+	if !bundled.RegularFile(legacy) {
 		t.Fatal("original file must stay where it is")
 	}
 }
@@ -321,7 +322,7 @@ func TestScanAgentsLockedSymlinkedSessionsSurfacesSkip(t *testing.T) {
 	}
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
