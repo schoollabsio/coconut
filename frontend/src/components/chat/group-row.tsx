@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { sameGroup } from './chat-utils'
 import { RailMarker } from './rail-marker'
 import { markerClass } from './tool-row'
 import type { ToolCallGroup } from '../../tool-grouping'
@@ -44,13 +45,4 @@ export default memo(function GroupRow({ railKey, group, expanded }: GroupRowProp
       </div>
     </button>
   )
-}, (prev, next) => {
-  const sameGroup = (a: ToolCallGroup, b: ToolCallGroup) => (
-    a.key === b.key &&
-    a.label === b.label &&
-    a.grouper === b.grouper &&
-    a.toolCalls.length === b.toolCalls.length &&
-    a.toolCalls.every((call, index) => call === b.toolCalls[index])
-  )
-  return sameGroup(prev.group, next.group) && prev.expanded === next.expanded
-})
+}, (prev, next) => sameGroup(prev.group, next.group) && prev.expanded === next.expanded)
