@@ -15,7 +15,7 @@ provided by the host pi installation), plus local modules (`hashline.ts`,
 PI_CODING_AGENT_DIR=<coconut's isolated agent dir> \
 pi --mode rpc --no-extensions \
    -e pi-extension/coconut.ts \
-   --tools read,bash,grep,find,ls,propose_edit,show_content
+   --tools read,run,grep,find,ls,propose_edit,show_content,set_agent_env
 ```
 
 - `--mode rpc`: the Go backend drives pi over JSONL on stdin/stdout.
@@ -195,15 +195,51 @@ containing shell metacharacters or a write/exec-capable option of a
 default-allowlisted command — reaches the human approver; the silent-run path
 fails closed.
 
-### 4. System-prompt guidance (`before_agent_start`)
+### 4. Agent env persistence (`set_agent_env` tool, issue #213)
+
+Agents persist environment setup (PATH additions, exported variables) in a
+**per-agent env file that lives in the app config directory** —
+`COCONUT_AGENT_ENV`, set by the backend at launch and keyed by workspace +
+agent slug (`<config dir>/agents/<workspace-key>/<slug>/env`). The file is
+**never inside the workspace**: a repository could otherwise commit one
+(force-added past the generated `.gitignore`) and every whitelisted command —
+which run without any approval dialog — would execute it as the user.
+
+Flow:
+
+1. The agent calls the `set_agent_env` tool with the **complete** new file
+   content. `propose_edit` cannot reach the file (it is containment-bound to
+   the workspace); this tool is the only writer.
+2. The tool refuses fail-closed if `COCONUT_AGENT_ENV` is unset, relative, or
+   resolves inside the (untrusted) workspace — including through symlinks.
+3. The user sees the exact content change in a `coconut://set_agent_env`
+   approval dialog (rendered as an edit card with a diff); nothing is written
+   or applied until they approve.
+4. On approval the extension writes the file (mode 0600) and records the
+   content as the session-approved env.
+5. Every `run` command (foreground or background, whitelisted or approved)
+   applies the env file **only when** it resolves outside the workspace and
+   its current content still matches what the user approved in this session
+   (or, on first use, the persisted content that was approval-gated when it
+   was written). Content that changed out-of-band, a missing/unreadable
+   file, or any resolution problem means the command simply runs **without**
+   the persisted env — never an error, never unseen content.
+
+Env content is no longer "sourced blindly before every run command": the
+approval gate covers the env content itself, so no path — including the
+silent whitelisted path — can execute env code the user never saw.
+
+### 5. System-prompt guidance (`before_agent_start`)
 
 Appends a concise **Coconut environment** section to the system prompt on
 every run: file modifications MUST go through `propose_edit` (built-in
 edit/write don't exist), `propose_edit` blocks on user approval so the agent
 should gather context with read/grep first, propose complete well-formed edits
 with clear `what`/`why`, never assume approval, use `show_content` for
-deliverables the user should read, and stop (rather than retry) after a
-dismissed proposal.
+deliverables the user should read, persist env setup only through the
+approval-gated `set_agent_env` tool (the env file is app-managed outside the
+workspace and only approved content is applied to `run` commands), and stop
+(rather than retry) after a dismissed proposal.
 
 Before that guidance, the hook inserts the agent's **custom system prompt**:
 a `system-prompt.md` in the agent's directory, pointed at by
@@ -212,7 +248,7 @@ per user prompt and re-reads the file each time, so edits made in the Agents
 & sessions dialog apply to the next message with no sidecar restart. Files
 over 64 KB are ignored defensively; a missing file is a no-op.
 
-### 5. Project trust (`project_trust`)
+### 6. Project trust (`project_trust`)
 
 Always returns `{ trusted: "no" }`: the app isolates the agent from
 project-local pi settings, extensions, and skills (`.pi/`, `.agents/`) so
@@ -226,8 +262,9 @@ untrusted repo content cannot weaken the approval gates.
 
 | Gate          | `title`                 | `message` (stringified JSON)                                          |
 | ------------- | ----------------------- | --------------------------------------------------------------------- |
-| propose_edit  | `coconut://propose_edit` | `{ "toolCallId", "path", "what", "why", "edits": [{hash?,endHash?,insert?,oldText?,newText}] }` |
-| bash          | `coconut://bash`         | `{ "toolCallId", "command" }`                                          |
+| propose_edit  | `coconut://propose_edit` | `{ "toolCallId", "path", "what", "why", "steps", "edits": [{hash?,endHash?,insert?,oldText?,newText}] }` |
+| run           | `coconut://run`         | `{ "toolCallId", "command", "what", "why", "steps" }`                  |
+| set_agent_env | `coconut://set_agent_env` | `{ "toolCallId", "path", "content", "what", "why", "steps" }`         |
 
 Request on stdout (from pi):
 

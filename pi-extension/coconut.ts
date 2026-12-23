@@ -5,7 +5,7 @@
  * Coconut runs the real `pi` coding agent as an RPC sidecar:
  *
  *   pi --mode rpc --no-extensions -e coconut.ts \
- *      --tools read,run,grep,find,ls,propose_edit,show_content
+ *      --tools read,run,grep,find,ls,propose_edit,show_content,set_agent_env
  *
  * The Go backend renders its own UI and talks to pi over JSONL RPC, so ALL
  * user interaction here goes through the RPC-bridged extension-UI protocol
@@ -33,16 +33,23 @@
  *      (timeoutSeconds overrides) so a hung command cannot block the session,
  *      and long-running servers must launch with background: true — fully
  *      detached, output to a log under .coconut/logs/.
- *   4. tool_call hook hard-blocking built-in edit/write/apply_patch if a pi
+ *   4. set_agent_env tool — the ONLY channel for persisting agent env setup
+ *      (PATH additions etc.). The env file is app-managed inside the app
+ *      config dir ($COCONUT_AGENT_ENV, keyed by workspace + agent slug) —
+ *      never inside the workspace (issue #213). Every content change is
+ *      shown to the user via the coconut://set_agent_env approval dialog and
+ *      written only after approval; run commands only ever apply env content
+ *      that matches what the user approved.
+ *   5. tool_call hook hard-blocking built-in edit/write/apply_patch if a pi
  *      build ever activates them despite --tools.
- *   5. before_agent_start — appends the agent's custom system prompt
+ *   6. before_agent_start — appends the agent's custom system prompt
  *      (COCONUT_SYSTEM_PROMPT_FILE, re-read every prompt) plus the
  *      "Coconut environment" guidance.
- *   6. project_trust — always "no": the app isolates the agent from
+ *   7. project_trust — always "no": the app isolates the agent from
  *      project-local pi settings/extensions.
  */
 
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -57,7 +64,7 @@ import {
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
 import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
-import { canonicalizeTarget } from "./workspace-path.ts";
+import { canonicalizeTarget, isInsideWorkspace } from "./workspace-path.ts";
 // The `run` tool's approval whitelist. Fail-closed: whitelisted commands skip
 // the approval dialog, so anything that could smuggle in a second command
 // (bare `&`, `$(`, backticks, `<`, `>`, newlines) is never whitelisted, and
@@ -156,6 +163,22 @@ const RunParamsSchema = Type.Object({
 	}),
 });
 export type RunParams = Static<typeof RunParamsSchema>;
+
+const SetAgentEnvParamsSchema = Type.Object({
+	content: Type.String({
+		description: "The COMPLETE new content of the agent env file (shell lines such as `export PATH=\"/usr/local/go/bin:$PATH\"`). It replaces the file wholesale — the user reviews the full content in the approval dialog before anything is applied.",
+	}),
+	what: Type.String({ description: "Short summary of what this env change does (shown to the user for approval)." }),
+	why: Type.String({ description: "Rationale for why this env change is needed (shown to the user for approval)." }),
+	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this change is doing (shown to the user in the approval card)." }), {
+		minItems: 1,
+		description: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Add Go toolchain to PATH\". Shown to the user in the approval card.",
+	}),
+	groupLabel: Type.String({
+		description: "Short label to group this call with related calls; defaults to _default if omitted.",
+	}),
+});
+export type SetAgentEnvParams = Static<typeof SetAgentEnvParamsSchema>;
 
 // ---------------------------------------------------------------------------
 // Built-in tool override schemas (read, grep, find, ls)
@@ -335,7 +358,7 @@ You are running inside the Coconut desktop app. Its environment differs from a s
 - When the user asks to be SHOWN something ("show me…", "let me see…", "display…") — or your reply would be a long document, table, list, or code block — render it with \`show_content\` instead of stating it inline. To show an existing file, pass \`file\` (you do not need to reproduce its contents); to render a document you compose, pass \`path\` + \`content\`. Keep the chat reply itself short (a sentence pointing at the panel); the panel is the reading surface, chat is the conversation.
 - \`run\` is the shell-command tool (replacing \`bash\`). It requires \`what\` and \`why\` arguments so the user can approve commands with context. Curated read-only commands (ls, grep, cat, git status/diff/log/show, find with read-only predicates, etc.) run without approval — but only with options from each command's curated safe set; anything else (including write/exec-capable options like \`find -exec\` or \`git diff --output\`) opens an approval dialog. A command is killed after 60 seconds by default — for a slow-but-legitimate command pass \`timeoutSeconds\` (e.g. 180), and never run a long-running server in the foreground: pass \`background: true\` and the command launches detached, returning immediately with a log path under \`.coconut/logs/\` you can follow with \`read\`.
 - Every tool call requires three fields: \`what\`, \`why\`, and \`groupLabel\`. \`what\` is a concise summary of the action and \`why\` is the rationale — the user reads both in the chat timeline. \`groupLabel\` is a **human-readable** label (e.g. "Search for todo auto-completion logic", "Implement changes to auto-completion logic") that groups independent tool calls that belong together — reading 3 files before editing them, or a read/edit/verify cycle. All calls with the same \`groupLabel\` string collapse into one expandable group in the chat timeline, making it easier for the user to review. It should concisely communicate the underlying intended outcome of the grouped tool calls.
-- Each agent has a per-agent env file at \`$COCONUT_AGENT_ENV\` (discover the path with \`echo $COCONUT_AGENT_ENV\`). It is sourced before every \`run\` command, so you can persist PATH additions and other environment setup (e.g. \`export PATH="/usr/local/go/bin:$PATH"\`) without hardcoding absolute paths in every command.
+- Env persistence goes through the \`set_agent_env\` tool, NEVER through files in the workspace. The agent env file is app-managed at \`$COCONUT_AGENT_ENV\` (in the app's config directory, keyed by workspace + agent — never inside the project). To persist PATH additions or other environment setup (e.g. \`export PATH="/usr/local/go/bin:$PATH"\`), call \`set_agent_env\` with the COMPLETE new file content: the user reviews the exact change in an approval dialog, and only approved content is applied to subsequent \`run\` commands for the rest of the session. Any content that differs from what the user approved is never applied, and if \`$COCONUT_AGENT_ENV\` is unset there is no env persistence — use absolute paths in commands instead.
 `;
 
 // ---------------------------------------------------------------------------
@@ -533,17 +556,92 @@ export default function (pi: ExtensionAPI) {
 
 	// -----------------------------------------------------------------------
 	// 3. run — approval-gated shell command
+	//
+	// Agent env application (issue #213): the run tool applies the app-managed
+	// agent env file (COCONUT_AGENT_ENV, in the app config dir) — but ONLY when
+	// every fail-closed check passes:
+	//   - the path is absolute and does not resolve inside the (untrusted)
+	//     workspace (a workspace-committed env file is never executed);
+	//   - the file's current content matches the content the user approved in
+	//     this session (set via set_agent_env, or persisted from an earlier
+	//     session where it was approved the same way). Content that changed
+	//     out-of-band is never sourced.
+	// Nothing here ever errors the command out: if any check fails, the command
+	// simply runs WITHOUT the persisted env (fail closed, R4).
 	// -----------------------------------------------------------------------
+
+	// Session state for the agent env (R3): the content the user last approved
+	// for this session, and the path it was approved for. null until the first
+	// use adopts the persisted file (which was itself approval-gated when it
+	// was written).
+	let sessionEnv: { path: string; content: string } | null = null;
+
+	/**
+	 * Resolve the agent env file for a run, or null when it must not be applied.
+	 * Fail closed (R1/R4): empty/unset path, a relative path, anything that
+	 * resolves inside the untrusted workspace, or any resolution error means
+	 * "no env for this command" — never an error surfaced to the agent.
+	 */
+	function resolveAgentEnvPath(cwd: string): string | null {
+		const envFile = process.env.COCONUT_AGENT_ENV ?? "";
+		if (envFile === "" || !isAbsolute(envFile)) return null;
+		try {
+			const canonicalEnv = canonicalizeTarget(cwd, envFile);
+			const canonicalWs = canonicalizeTarget(cwd, ".");
+			if (isInsideWorkspace(canonicalEnv, canonicalWs)) return null;
+			return canonicalEnv;
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * Build the script for one run command: the command itself, prefixed with
+	 * the approved agent env file (if any) — see the section header above.
+	 */
+	function applyAgentEnv(cwd: string, command: string): string {
+		const envPath = resolveAgentEnvPath(cwd);
+		if (envPath === null) {
+			sessionEnv = null; // the configured path is unusable: drop any stale session state
+			return command;
+		}
+		let current: string;
+		try {
+			current = readFileSync(envPath, "utf8");
+		} catch {
+			return command; // missing/unreadable: run without env, never error (R4)
+		}
+		if (sessionEnv === null || sessionEnv.path !== envPath) {
+			// First use this session (or the configured path changed): adopt the
+			// persisted file — it was written through the approval-gated
+			// set_agent_env channel, so its content was seen by the user when
+			// approved.
+			sessionEnv = { path: envPath, content: current };
+		}
+		if (current !== sessionEnv.content) {
+			// The file changed out-of-band after approval: fail closed and run
+			// WITHOUT the env rather than executing unseen content (R3).
+			return command;
+		}
+		// POSIX single-quote escaping: inside single quotes the shell treats
+		// every character literally except ' itself, which we close, escape and
+		// reopen ('\''). Without this, `$`, backticks or a bare " in the path
+		// would be interpreted inside the double quotes (`. "${envPath}"`) and a
+		// path containing $(...) would execute.
+		const quotedEnvPath = `'${envPath.replace(/'/g, `'\\''`)}'`;
+		return `. ${quotedEnvPath} 2>/dev/null; ${command}`;
+	}
 
 	pi.registerTool({
 		name: "run",
 		label: "Run",
 		description:
-			"Run a shell command. Whitelisted read-only commands (ls, grep, cat, git status, etc.) execute without approval; anything else opens the coconut://run approval dialog. Built-in bash is not available; use this tool instead. Commands are killed after 60s by default — pass timeoutSeconds for slow commands or background: true for long-running servers (detached; output in .coconut/logs/).",
+			"Run a shell command. Whitelisted read-only commands (ls, grep, cat, git status, etc.) execute without approval; anything else opens the coconut://run approval dialog. Built-in bash is not available; use this tool instead. Commands are killed after 60s by default — pass timeoutSeconds for slow commands or background: true for long-running servers (detached; output in .coconut/logs/). Approved agent env setup (PATH additions etc.) is applied from the app-managed agent env file — change it only via set_agent_env, never via workspace files.",
 		promptSnippet: "Run a shell command (approval-gated for non-whitelisted commands; 60s default timeout; timeoutSeconds and background escape hatches)",
 		promptGuidelines: [
 			"Use `run` for shell commands. Whitelisted read-only commands run without approval; others open an approval dialog. Commands are killed after 60s by default — pass timeoutSeconds for slow commands, or background: true for long-running servers (detached; output in .coconut/logs/).",
 			"Always provide a clear `what` (what the command does) and `why` (why it's needed) so the user can approve with context.",
+			"Persist env setup (PATH additions etc.) with `set_agent_env` — the env file is app-managed outside the workspace and only user-approved content is applied to run commands. Never try to edit an env file directly, and never expect workspace files to influence run commands.",
 		],
 		parameters: RunParamsSchema,
 		prepareArguments(args) {
@@ -576,16 +674,11 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
-			// Source the agent's per-agent env file (if any) before running
-			// the command. This lets the agent persist PATH additions and
-			// other env setup via propose_edit across tool calls. Errors from
-			// sourcing are suppressed so a broken env file can't block all
-			// commands; the command always runs.
-			const envFile = process.env.COCONUT_AGENT_ENV ?? "";
-			let script = command;
-			if (envFile && existsSync(envFile)) {
-				script = `. "${envFile}" 2>/dev/null; ${command}`;
-			}
+			// Apply the approved agent env (issue #213): only the app-managed,
+			// user-approved env file is ever sourced, and only when it resolves
+			// OUTSIDE the untrusted workspace and its content still matches what
+			// the user approved. Everything else runs the bare command (R4).
+			const script = applyAgentEnv(ctx.cwd, command);
 
 			// Detached launch: spawn with stdio directed at a log file (never the
 			// session pipe), fully detached and unref'd, so the tool returns
@@ -651,6 +744,135 @@ export default function (pi: ExtensionAPI) {
 					},
 				],
 				details: { command, exitCode, approved: true, timedOut },
+			};
+		},
+		});
+
+	// -----------------------------------------------------------------------
+	// 3b. set_agent_env — the ONLY channel for persisting agent env setup
+	//     (issue #213).
+	//
+	// The agent env file lives in the app config dir (COCONUT_AGENT_ENV, set
+	// by the backend at launch, keyed by workspace + agent slug) — never in
+	// the workspace, where a hostile repository could commit one and every
+	// whitelisted command would execute it. propose_edit cannot reach the
+	// file (it is containment-bound to the workspace); this tool is the
+	// dedicated approval-gated writer: the user sees the COMPLETE new content
+	// in a coconut://set_agent_env dialog, and only approved content is ever
+	// written (app-owned, mode 0600) and applied to run commands (R2/R3).
+	// -----------------------------------------------------------------------
+
+	const MAX_AGENT_ENV_CHARS = 64 * 1024;
+
+	pi.registerTool({
+		name: "set_agent_env",
+		label: "Set Agent Env",
+		description:
+			"Persist agent environment setup (e.g. PATH additions) in the app-managed agent env file. Pass the COMPLETE new file content; it replaces the file wholesale. This is approval-gated: the user reviews the exact content in a dialog before anything is applied, and only approved content affects subsequent run commands. The env file lives in the app config directory, outside the workspace — do NOT try to edit it via propose_edit or any workspace file.",
+		promptSnippet: "Persist agent env setup (approval-gated; the only channel for the app-managed agent env file)",
+		promptGuidelines: [
+			"Use set_agent_env to persist env setup (PATH additions, exported variables) across commands in this session; it is the only channel for the app-managed agent env file, and every content change requires user approval.",
+			"Pass the COMPLETE desired file content (existing lines plus your addition) — it replaces the file wholesale; read the current file first if you need to keep existing lines.",
+		],
+		parameters: SetAgentEnvParamsSchema,
+		prepareArguments(args) {
+			if (!args || typeof args !== "object") return args;
+			const input = args as Record<string, unknown>;
+			if (!input.groupLabel) input.groupLabel = "_default";
+			return input;
+		},
+		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
+			const { content, what, why, steps } = params;
+			if (content.length > MAX_AGENT_ENV_CHARS) {
+				throw new Error(`set_agent_env: content exceeds the ${MAX_AGENT_ENV_CHARS}-character limit.`);
+			}
+
+			// Fail closed (R1/R2): the env file must be an absolute path that does
+			// NOT resolve inside the untrusted workspace. Anything else — unset,
+			// relative, workspace-resolvable, unresolvable — is refused here and
+			// never written.
+			const envFile = process.env.COCONUT_AGENT_ENV ?? "";
+			if (envFile === "") {
+				throw new Error("set_agent_env: no agent env file is configured (COCONUT_AGENT_ENV is unset) — env persistence is unavailable; use absolute paths in commands instead.");
+			}
+			if (!isAbsolute(envFile)) {
+				throw new Error("set_agent_env: refusing — COCONUT_AGENT_ENV must be an absolute path outside the workspace.");
+			}
+			let canonicalEnv: string;
+			try {
+				canonicalEnv = canonicalizeTarget(ctx.cwd, envFile);
+				const canonicalWs = canonicalizeTarget(ctx.cwd, ".");
+				if (isInsideWorkspace(canonicalEnv, canonicalWs)) {
+					throw new Error("set_agent_env: refusing — the agent env path resolves inside the untrusted workspace.");
+				}
+			} catch (err) {
+				if (err instanceof Error && err.message.startsWith("set_agent_env:")) throw err;
+				throw new Error("set_agent_env: refusing — the agent env path cannot be resolved safely.");
+			}
+
+			let current = "";
+			try {
+				current = await readFile(canonicalEnv, "utf8");
+			} catch (err) {
+				if ((err as { code?: string } | undefined)?.code !== "ENOENT") throw err;
+			}
+			// The identical-content shortcut only applies to content the USER has
+			// already approved FOR THIS SESSION: the on-disk file must match the
+			// proposal AND the session-approved state must match it too. If the
+			// file was rewritten out-of-band (approved A tampered to B, then
+			// set_agent_env(B) proposed), the on-disk content matching the
+			// proposal proves nothing was ever approved — matching bytes on disk
+			// must never launder an unapproved change into the session-approved
+			// state without the user seeing it. Everything else goes through the
+			// confirmation gate below.
+			const alreadySessionApproved =
+				sessionEnv !== null &&
+				sessionEnv.path === canonicalEnv &&
+				sessionEnv.content === content;
+			if (alreadySessionApproved && current === content) {
+				// True no-op: the file already holds the exact content the user
+				// approved this session; nothing to change, no dialog.
+				return {
+					content: [{ type: "text", text: `Agent env already has this approved content (${canonicalEnv}); nothing changed.` }],
+					details: { path: canonicalEnv, applied: false },
+				};
+			}
+
+			// Approval gate (R3): the user sees the full new content on the wire
+			// payload; nothing is written or applied until they approve. The Go
+			// backend bridges this to the approval card (diff of old → new).
+			// No timeout: the request stays open until the user decides.
+			const approved = await ctx.ui.confirm(
+				"coconut://set_agent_env",
+				JSON.stringify({ toolCallId, path: canonicalEnv, content, what, why, steps }),
+			);
+			if (!approved) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: "The user dismissed this agent-env change without approving it. Do NOT retry the same change; the user will follow up in chat with what to adjust. The previously approved env content (if any) still applies.",
+						},
+					],
+					details: { path: canonicalEnv, applied: false, approved: false },
+				};
+			}
+
+			// Approved: write the app-managed env file (owner-only mode) and mark
+			// this content as the session-approved env (R3: applied for the
+			// remainder of the session).
+			await mkdir(dirname(canonicalEnv), { recursive: true, mode: 0o700 });
+			await writeFile(canonicalEnv, content, "utf8");
+			try {
+				chmodSync(canonicalEnv, 0o600);
+			} catch {
+				// Best effort: the location (app config dir) and the approval gate
+				// are the security boundary; the mode is defense in depth.
+			}
+			sessionEnv = { path: canonicalEnv, content };
+			return {
+				content: [{ type: "text", text: `Approved agent env content written to ${canonicalEnv}; it applies to subsequent run commands.` }],
+				details: { path: canonicalEnv, applied: true },
 			};
 		},
 		});
