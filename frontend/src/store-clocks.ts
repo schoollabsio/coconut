@@ -26,6 +26,7 @@ function armableFor(state: UIState): (a: Budgetable) => boolean {
 export interface ClockCtx {
   state: UIState
   set(patch: Partial<UIState>): void
+  /** Push a notification (notifies listeners; an empty message is a no-op). */
   pushNotification(level: Notification['level'], message: string): void
   /** Transport for one decision, injected by the bootstrapper (App.tsx). */
   respondApproval: ((approvalId: string, decision: ApprovalDecision) => Promise<boolean>) | null
