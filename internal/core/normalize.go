@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/jschool/coconut/internal/piadapter"
@@ -74,11 +73,8 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 	case "message_end":
 		var m struct {
 			Message struct {
-				Role    string `json:"role"`
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
+				Role    string         `json:"role"`
+				Content []contentBlock `json:"content"`
 			} `json:"message"`
 		}
 		if err := json.Unmarshal(ev.Raw, &m); err != nil {
@@ -87,18 +83,12 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 		if m.Message.Role != "assistant" {
 			return
 		}
-		var parts []string
-		for _, c := range m.Message.Content {
-			if c.Type == "text" && c.Text != "" {
-				parts = append(parts, c.Text)
-			}
-		}
 		// Finalize any thinking that didn't get an explicit thinking_end
 		// before the message closed.
 		if e.state.thinking {
 			e.finalizeThinkingLocked()
 		}
-		msg := e.state.endStream(strings.Join(parts, "\n\n"))
+		msg := e.state.endStream(joinTextBlocks(m.Message.Content, "\n\n", true, true))
 		if msg.ID != "" {
 			e.emitEvent(protocol.EvAgentMessage, msg, "")
 		}
@@ -136,58 +126,34 @@ func (e *Engine) normalizePiEvent(ev piadapter.Event) {
 
 	case "tool_execution_update":
 		var m struct {
-			ToolCallID    string `json:"toolCallId"`
-			PartialResult struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"partialResult"`
+			ToolCallID    string              `json:"toolCallId"`
+			PartialResult toolExecutionResult `json:"partialResult"`
 		}
 		if err := json.Unmarshal(ev.Raw, &m); err != nil || m.ToolCallID == "" {
 			return
 		}
-		var parts []string
-		for _, c := range m.PartialResult.Content {
-			parts = append(parts, c.Text)
-		}
 		e.emitStream(protocol.StreamToolOutput, protocol.ToolOutputPayload{
 			ToolCallID: m.ToolCallID,
-			Text:       strings.Join(parts, ""),
+			Text:       joinTextBlocks(m.PartialResult.Content, "", false, false),
 		})
 
 	case "tool_execution_end":
 		var m struct {
-			ToolCallID string `json:"toolCallId"`
-			ToolName   string `json:"toolName"`
-			IsError    bool   `json:"isError"`
-			Result     struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"result"`
+			ToolCallID string              `json:"toolCallId"`
+			ToolName   string              `json:"toolName"`
+			IsError    bool                `json:"isError"`
+			Result     toolExecutionResult `json:"result"`
 		}
 		if err := json.Unmarshal(ev.Raw, &m); err != nil || m.ToolCallID == "" {
 			return
 		}
-		status := protocol.ToolDone
-		if m.IsError {
-			status = protocol.ToolError
-		}
+		status := toolResultStatus(m.IsError)
 		if e.state.dismissedToolCalls[m.ToolCallID] {
 			status = protocol.ToolDismissed
 		}
 		// Final tool output: join the result's text blocks, capped. This is the
 		// authoritative text for the finished call (the stream is ephemeral).
-		output := ""
-		{
-			var parts []string
-			for _, c := range m.Result.Content {
-				if c.Text != "" {
-					parts = append(parts, c.Text)
-				}
-			}
-			output = strings.Join(parts, "")
-		}
+		output := joinTextBlocks(m.Result.Content, "", false, true)
 		if output != "" {
 			output = capToolOutput(output)
 		}
