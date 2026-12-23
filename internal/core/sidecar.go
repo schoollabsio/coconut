@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
 )
@@ -180,7 +181,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 		}
 
 		restoreTo := ""
-		if target != "" && st.SessionFile != target && fileExists(target) {
+		if target != "" && st.SessionFile != target && bundled.RegularFile(target) {
 			restoreTo = target
 		}
 
@@ -767,11 +768,6 @@ func writeModelsJSON(dir string, cfg Settings) error {
 		return fmt.Errorf("sidecar config: rename models.json: %w", err)
 	}
 	return nil
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }
 
 func errString(err error, fallback string) string {

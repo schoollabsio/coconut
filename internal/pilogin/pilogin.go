@@ -27,9 +27,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jschool/coconut/internal/bundled"
 )
 
 // Event is an asynchronous helper record (ready, notify, prompt).
@@ -331,28 +332,9 @@ func ResolveLoginHelper(selfPath string) string {
 		return p
 	}
 	if selfPath != "" {
-		dir := filepath.Dir(selfPath)
-		if p := filepath.Join(dir, "coconut-login"); isRegular(p) {
+		if p := bundled.FindBundledAsset(selfPath, "coconut-login", []string{"build", "sidecar", "coconut-login"}); p != "" {
 			return p
-		}
-		for i := 0; i < 6; i++ {
-			if p := filepath.Join(dir, "build", "sidecar", "coconut-login"); isRegular(p) {
-				if abs, err := filepath.Abs(p); err == nil {
-					return abs
-				}
-				return p
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
 		}
 	}
 	return "coconut-login" // PATH fallback
-}
-
-func isRegular(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular()
 }
