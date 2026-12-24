@@ -77,7 +77,16 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	if envFile, err := AgentEnvFile(e.cfg.ConfigDir, e.state.workspacePath, agentSlug); err == nil {
 		_ = os.MkdirAll(filepath.Dir(envFile), 0o700)
 	}
-	spec := buildLaunchSpec(e.cfg, s, agent.Name, e.state.workspacePath, agentSlug, sessionDir)
+
+	// Resolution+assembly goes through the EngineConfig seam (issue #224);
+	// the concrete buildLaunchSpec wiring is reached only when no builder
+	// is injected. The assembled spec then feeds the #192 SidecarFactory
+	// seam below.
+	buildSpec := buildLaunchSpec
+	if e.cfg.LaunchSpecBuilder != nil {
+		buildSpec = e.cfg.LaunchSpecBuilder
+	}
+	spec := buildSpec(e.cfg, s, agent.Name, e.state.workspacePath, agentSlug, sessionDir)
 	if err := prepareSidecarConfig(e.cfg.ConfigDir, s); err != nil {
 		if done != nil {
 			done(err)

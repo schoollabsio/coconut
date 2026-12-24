@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/jschool/coconut/internal/pilogin"
@@ -23,9 +22,14 @@ func (e *Engine) startLoginHelperLocked() error {
 	if e.loginClient != nil {
 		return nil
 	}
-	binary := pilogin.ResolveLoginHelper(e.cfg.SelfPath)
-	agentDir := filepath.Join(e.cfg.ConfigDir, "agent")
-	env := pilogin.MergedEnv([]string{"COCONUT_AGENT_DIR=" + agentDir})
+	// Binary/env resolution goes through the EngineConfig seam (issue
+	// #224); the concrete pilogin wiring (defaultLoginHelperResolver in
+	// clients.go) is reached only when no resolver is injected.
+	resolve := defaultLoginHelperResolver
+	if e.cfg.LoginHelperResolver != nil {
+		resolve = e.cfg.LoginHelperResolver
+	}
+	binary, env := resolve(e.cfg)
 
 	// Construction goes through the EngineConfig seam (issue #192); the
 	// package factory is reached only via defaultLoginHelperClient when no
