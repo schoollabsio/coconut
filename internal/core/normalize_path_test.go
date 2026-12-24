@@ -277,6 +277,27 @@ func TestIsInsideWorkspace(t *testing.T) {
 	}
 }
 
+// Review finding #2: with the workspace at the filesystem root, a naive
+// ws+sep prefix ("//") classified EVERY absolute path as outside — which
+// would disable the env-containment checks. The root workspace must contain
+// every absolute path.
+func TestIsInsideWorkspaceFilesystemRoot(t *testing.T) {
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := string(filepath.Separator)
+	engine.state.workspacePath = root
+
+	if !engine.isInsideWorkspace(root) {
+		t.Fatal("the filesystem root itself must be inside")
+	}
+	if !engine.isInsideWorkspace(filepath.Join(root, "etc", "hosts")) {
+		t.Fatal("with the workspace at \"/\", every absolute path is inside — the " +
+			"naive ws+sep prefix would build \"//\" and classify it outside")
+	}
+}
+
 // feedProposeEditConfirm pushes one extension confirm dialog for propose_edit
 // with the given (already what-the-extension-would-send) target path.
 func feedProposeEditConfirm(t *testing.T, engine *Engine, uiID, toolCallID, target string) {

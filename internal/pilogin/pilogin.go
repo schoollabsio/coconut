@@ -1,8 +1,11 @@
 // Package pilogin wraps the coconut-login helper process (a headless
 // driver for pi's ModelRuntime auth flows, see pi-login/helper.ts) and
-// its JSONL protocol. It owns the process lifecycle and command/response
-// correlation. It deliberately knows nothing about coconut's domain;
-// normalization lives in internal/core (auth.go).
+// its JSONL protocol. The generic JSONL client mechanics (pipes, framing,
+// command/response correlation, process lifecycle) live in
+// internal/jsonlclient; this package contributes only the helper-specific
+// pieces: the response-type classification, the "h%d" id scheme, and the
+// login-helper binary resolution. It deliberately knows nothing about
+// coconut's domain; normalization lives in internal/core (auth.go).
 //
 // Wire protocol (one JSON object per line):
 //
@@ -19,24 +22,17 @@
 package pilogin
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"sync"
-	"sync/atomic"
+	"github.com/jschool/coconut/internal/bundled"
+	"github.com/jschool/coconut/internal/jsonlclient"
 )
 
 // Event is an asynchronous helper record (ready, notify, prompt).
-type Event struct {
-	Type string
-	Raw  json.RawMessage
-}
+type Event = jsonlclient.Event
 
 // Response answers a request sent via Command(). Raw carries the full
 // record for the caller to unmarshal; Message is populated for
@@ -49,11 +45,6 @@ type Response struct {
 	Raw     json.RawMessage
 }
 
-type pendingResult struct {
-	resp Response
-	err  error
-}
-
 // responseTypes are the record types that resolve a pending request.
 var responseTypes = map[string]bool{
 	"done":          true,
@@ -64,42 +55,39 @@ var responseTypes = map[string]bool{
 	"models_result": true,
 }
 
+// Client is a single login-helper session. Not safe to reuse after exit.
 type Client struct {
-	stdin  io.WriteCloser
-	stdout io.Reader
+	client *jsonlclient.Client[Response]
+}
 
-	writeMu sync.Mutex
+func newClient(stdin io.WriteCloser, stdout io.Reader) *Client {
+	return &Client{client: newSharedClient(stdin, stdout)}
+}
 
-	pendingMu sync.Mutex
-	pending   map[string]chan pendingResult
-
-	nextID atomic.Uint64
-
-	events  chan Event
-	exited  chan struct{}
-	exitErr error
+func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client[Response] {
+	cfg := jsonlclient.Config[Response]{
+		Prefix:         "pilogin: ",
+		NotRunning:     "helper not running",
+		MidCommandExit: "helper exited mid-command",
+		Exited:         "helper exited",
+		Classify:       classify,
+	}
+	return jsonlclient.NewWithPipes(cfg, stdin, stdout)
 }
 
 // NewWithPipes builds a Client over existing streams (tests, fakes).
 func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
-	c := &Client{
-		stdin:   stdin,
-		stdout:  stdout,
-		pending: make(map[string]chan pendingResult),
-		events:  make(chan Event, 256),
-		exited:  make(chan struct{}),
-	}
-	go c.readLoop()
-	return c
+	return newClient(stdin, stdout)
 }
 
 // Events returns the helper event stream. Closed when the helper exits.
-func (c *Client) Events() <-chan Event { return c.events }
+func (c *Client) Events() <-chan Event { return c.client.Events() }
 
 // Exited is closed when the read loop ends. ExitErr reports why, if known.
-func (c *Client) Exited() <-chan struct{} { return c.exited }
+func (c *Client) Exited() <-chan struct{} { return c.client.Exited() }
 
-func (c *Client) ExitErr() error { return c.exitErr }
+// ExitErr reports why the helper exited, if known.
+func (c *Client) ExitErr() error { return c.client.ExitErr() }
 
 // Command sends a helper request with an auto-generated id and waits for
 // its response. The ctx bounds the wait. fields are merged into the
@@ -115,7 +103,7 @@ func (c *Client) Command(ctx context.Context, name string, fields map[string]any
 // An empty id falls back to auto-generation.
 func (c *Client) CommandID(ctx context.Context, id, name string, fields map[string]any) (Response, error) {
 	if id == "" {
-		id = fmt.Sprintf("h%d", c.nextID.Add(1))
+		id = c.client.NewID("h")
 	}
 
 	obj := map[string]any{"type": name, "id": id}
@@ -123,133 +111,48 @@ func (c *Client) CommandID(ctx context.Context, id, name string, fields map[stri
 		obj[k] = v
 	}
 
-	ch := make(chan pendingResult, 1)
-	c.pendingMu.Lock()
-	if c.isClosedLocked() {
-		c.pendingMu.Unlock()
-		return Response{}, errors.New("pilogin: helper not running")
-	}
-	c.pending[id] = ch
-	c.pendingMu.Unlock()
-
-	if err := c.writeJSON(obj); err != nil {
-		c.dropPending(id)
-		return Response{}, fmt.Errorf("pilogin: write %s: %w", name, err)
-	}
-
-	select {
-	case res := <-ch:
-		return res.resp, res.err
-	case <-ctx.Done():
-		c.dropPending(id)
-		return Response{}, ctx.Err()
-	case <-c.exited:
-		return Response{}, errors.New("pilogin: helper exited mid-command")
-	}
+	return c.client.Request(ctx, id, name, obj)
 }
 
 // Send writes a fire-and-forget request that expects no response
 // (prompt_response, cancel).
 func (c *Client) Send(obj map[string]any) error {
-	return c.writeJSON(obj)
+	return c.client.Send(obj)
 }
 
-func (c *Client) writeJSON(obj any) error {
-	if c.stdin == nil {
-		return errors.New("pilogin: no stdin")
-	}
-	b, err := json.Marshal(obj)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_, err = c.stdin.Write(b)
-	return err
+// Close closes stdin (the helper exits on stdin EOF).
+func (c *Client) Close() error {
+	return c.client.Close()
 }
 
-func (c *Client) dropPending(id string) {
-	c.pendingMu.Lock()
-	delete(c.pending, id)
-	c.pendingMu.Unlock()
-}
-
-func (c *Client) isClosedLocked() bool {
-	select {
-	case <-c.exited:
-		return true
-	default:
-		return false
-	}
-}
-
-// readLoop decodes JSONL records and routes them by type name.
-func (c *Client) readLoop() {
-	defer close(c.events)
-	defer close(c.exited)
-	defer c.failAllPending(errors.New("pilogin: helper exited"))
-
-	reader := bufio.NewReaderSize(c.stdout, 1<<20)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			line = trimLine(line)
-			if len(line) > 0 {
-				c.route(line)
-			}
-		}
-		if err != nil {
-			if err != io.EOF {
-				c.exitErr = err
-			}
-			return
-		}
-	}
-}
-
-func trimLine(b []byte) []byte {
-	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
-		b = b[:len(b)-1]
-	}
-	return b
-}
-
-func (c *Client) route(line []byte) {
+// classify is the helper-specific routing hook: unlike pi's response
+// envelope, helper responses carry their own result type, so a record is
+// a response iff its type is in responseTypes (resolved by id);
+// everything else is an event. The helper's stdout is protocol-only, so
+// undecodable garbage is dropped silently.
+func classify(line []byte) jsonlclient.ClassResult[Response] {
 	var head struct {
 		Type string `json:"type"`
 		ID   string `json:"id"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
-		return // helper stdout is protocol-only; ignore garbage
+		return jsonlclient.ClassResult[Response]{} // helper stdout is protocol-only; ignore garbage
 	}
 
 	if !responseTypes[head.Type] {
-		c.emit(Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))})
-		return
+		return jsonlclient.ClassResult[Response]{Event: &jsonlclient.Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))}}
 	}
 
 	resp := Response{ID: head.ID, Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))}
 	switch head.Type {
 	case "done", "ack", "status_result", "models_result":
 		resp.OK = true
-	case "cancelled":
-		resp.Message = jsonGetMessage(line)
-		resp.OK = false
-	case "error":
+	case "cancelled", "error":
 		resp.Message = jsonGetMessage(line)
 		resp.OK = false
 	}
 
-	c.pendingMu.Lock()
-	ch, ok := c.pending[resp.ID]
-	if ok {
-		delete(c.pending, resp.ID)
-	}
-	c.pendingMu.Unlock()
-	if ok {
-		ch <- pendingResult{resp: resp}
-	}
+	return jsonlclient.ClassResult[Response]{IsResponse: true, ID: resp.ID, Response: resp}
 }
 
 // jsonGetMessage pulls the "message" field out of a record.
@@ -261,30 +164,6 @@ func jsonGetMessage(line []byte) string {
 	return m.Message
 }
 
-func (c *Client) emit(ev Event) {
-	select {
-	case c.events <- ev:
-	default:
-	}
-}
-
-func (c *Client) failAllPending(err error) {
-	c.pendingMu.Lock()
-	defer c.pendingMu.Unlock()
-	for id, ch := range c.pending {
-		ch <- pendingResult{err: err}
-		delete(c.pending, id)
-	}
-}
-
-// Close closes stdin (the helper exits on stdin EOF).
-func (c *Client) Close() error {
-	if c.stdin != nil {
-		_ = c.stdin.Close()
-	}
-	return nil
-}
-
 // ---------------------------------------------------------------------------
 // Process launch + binary resolution
 // ---------------------------------------------------------------------------
@@ -292,36 +171,20 @@ func (c *Client) Close() error {
 // StartProcess spawns the helper with the given environment and returns
 // the client plus the underlying cmd for lifecycle management.
 func StartProcess(binary string, env []string) (*Client, *exec.Cmd, error) {
-	cmd := exec.Command(binary)
-	cmd.Env = env
-
-	stdin, err := cmd.StdinPipe()
+	c, cmd, err := jsonlclient.StartProcess[Response](
+		jsonlclient.ProcessConfig{Binary: binary},
+		env, "pilogin: ", newSharedClient,
+	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("pilogin: stdin pipe: %w", err)
+		return nil, nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, fmt.Errorf("pilogin: stdout pipe: %w", err)
-	}
-	// Stderr is inherited: the helper writes diagnostics there only.
-
-	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("pilogin: start %s: %w", binary, err)
-	}
-
-	c := NewWithPipes(stdin, stdout)
-	go func() {
-		err := cmd.Wait()
-		if err != nil {
-			c.exitErr = err
-		}
-	}()
-	return c, cmd, nil
+	return &Client{client: c}, cmd, nil
 }
 
-// MergedEnv returns os.Environ plus extra KEY=VALUE entries.
+// MergedEnv returns os.Environ() overlaid with extra KEY=VALUE entries
+// (duplicates removed, extra wins).
 func MergedEnv(extra []string) []string {
-	return append(os.Environ(), extra...)
+	return jsonlclient.MergedEnv(os.Environ(), extra)
 }
 
 // ResolveLoginHelper locates the coconut-login binary: the COCONUT_LOGIN_HELPER
@@ -331,28 +194,9 @@ func ResolveLoginHelper(selfPath string) string {
 		return p
 	}
 	if selfPath != "" {
-		dir := filepath.Dir(selfPath)
-		if p := filepath.Join(dir, "coconut-login"); isRegular(p) {
+		if p := bundled.FindBundledAsset(selfPath, "coconut-login", []string{"build", "sidecar", "coconut-login"}); p != "" {
 			return p
-		}
-		for i := 0; i < 6; i++ {
-			if p := filepath.Join(dir, "build", "sidecar", "coconut-login"); isRegular(p) {
-				if abs, err := filepath.Abs(p); err == nil {
-					return abs
-				}
-				return p
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
 		}
 	}
 	return "coconut-login" // PATH fallback
-}
-
-func isRegular(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular()
 }

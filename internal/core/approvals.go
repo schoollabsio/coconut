@@ -45,6 +45,8 @@ func (e *Engine) handleExtensionUIRequest(raw json.RawMessage) {
 		e.bridgeProposeEdit(req)
 	case "coconut://run":
 		e.bridgeRunApproval(req)
+	case "coconut://set_agent_env":
+		e.bridgeSetAgentEnv(req)
 	default:
 		// Not ours (shouldn't happen with --no-extensions): dismiss
 		// dialogs so nothing hangs; ignore fire-and-forget methods.
@@ -142,6 +144,51 @@ func (e *Engine) bridgeRunApproval(req extUIRequest) {
 		What:       payload.What,
 		Why:        payload.Why,
 		Steps:      payload.Steps,
+	}
+	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
+}
+
+// bridgeSetAgentEnv turns the extension's set_agent_env confirmation into an
+// approval card (issue #213). The agent env file is app-managed in the config
+// dir, OUTSIDE the workspace, and is written by the extension only after the
+// user approves. The card reuses the propose_edit rendering (kind + path +
+// diff — the frontend's edit view, so no frontend change is needed): the user
+// sees the exact content change before it is applied. No Command is set.
+func (e *Engine) bridgeSetAgentEnv(req extUIRequest) {
+	var payload struct {
+		ToolCallID string   `json:"toolCallId"`
+		Path       string   `json:"path"`
+		Content    string   `json:"content"`
+		What       string   `json:"what"`
+		Why        string   `json:"why"`
+		Steps      []string `json:"steps"`
+	}
+	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
+		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
+		e.notify("error", "malformed agent-env approval request")
+		return
+	}
+	// Defense in depth: the extension refuses workspace-resolvable env paths
+	// before it ever sends this request, but the backend double-checks so a
+	// regressed extension cannot silently surface a workspace file as an
+	// app-managed env change.
+	if e.isInsideWorkspace(e.canonicalWorkspacePath(payload.Path)) {
+		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
+		e.notify("warning", "set_agent_env refused: the agent env path resolves inside the workspace")
+		return
+	}
+	diff := buildUnifiedDiff(payload.Path, e.readCanonicalFile(payload.Path), payload.Content)
+	e.state.toolCounter++
+	approval := protocol.ApprovalRequest{
+		ID:         "ap-" + itoa(e.state.toolCounter),
+		Kind:       protocol.ApprovalKindProposeEdit,
+		Title:      "Update agent env",
+		ToolCallID: payload.ToolCallID,
+		Path:       payload.Path,
+		What:       payload.What,
+		Why:        payload.Why,
+		Steps:      payload.Steps,
+		Diff:       diff,
 	}
 	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
 }

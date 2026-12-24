@@ -287,6 +287,38 @@ func TestCommandIDBridgesIdentity(t *testing.T) {
 	}
 }
 
+func TestMergedEnvOverride(t *testing.T) {
+	t.Setenv("COCONUT_TEST_KEEP", "orig")
+	t.Setenv("COCONUT_TEST_SWAP", "orig")
+	merged := MergedEnv([]string{"COCONUT_TEST_SWAP=new", "COCONUT_TEST_ADD=yes"})
+
+	seen := map[string]string{}
+	for _, kv := range merged {
+		if i := strings.IndexByte(kv, '='); i > 0 {
+			seen[kv[:i]] = kv[i+1:]
+		}
+	}
+	if seen["COCONUT_TEST_KEEP"] != "orig" {
+		t.Error("unrelated var lost")
+	}
+	if seen["COCONUT_TEST_SWAP"] != "new" {
+		t.Error("override did not win")
+	}
+	if seen["COCONUT_TEST_ADD"] != "yes" {
+		t.Error("addition missing")
+	}
+	// No duplicate keys: the overridden var must appear exactly once.
+	count := 0
+	for _, kv := range merged {
+		if strings.HasPrefix(kv, "COCONUT_TEST_SWAP=") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("COCONUT_TEST_SWAP appears %d times, want 1", count)
+	}
+}
+
 func TestHelperExitFailsPending(t *testing.T) {
 	client, f := newFakeHelper(t)
 	f.serve(t, func(f *fakeHelper) {

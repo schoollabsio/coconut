@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jschool/coconut/internal/bundled"
+	"github.com/jschool/coconut/internal/jsonlclient"
 )
 
 // LaunchSpec captures everything needed to start the sidecar for a
@@ -23,7 +26,16 @@ type SidecarSettings struct {
 	APIKey        string   // provider key; injected via env
 	APIKeyEnv     []string // env var names for the key; empty = use convention
 	BashWhitelist []string // extra prefixes for COCONUT_BASH_WHITELIST
-	AgentEnvFile  string   // per-agent env file sourced by the run tool (COCONUT_AGENT_ENV)
+	// AgentEnvFile is the app-managed per-agent env file (COCONUT_AGENT_ENV).
+	// Issue #213: it lives in the app config dir, keyed by workspace + agent
+	// slug — never inside the (untrusted) workspace — and its content is only
+	// applied to run commands after the user approves it via the extension's
+	// approval-gated set_agent_env channel. Must be absolute; a relative or
+	// empty value is passed as EMPTY here (fail closed) so the extension
+	// never sees a workspace-resolvable env path — and the explicit empty
+	// override blocks any ambient COCONUT_AGENT_ENV from leaking through
+	// MergedEnv.
+	AgentEnvFile string
 	// SystemPromptFile is the agent's custom system prompt file, read by the
 	// extension's before_agent_start hook on every prompt.
 	SystemPromptFile string
@@ -36,47 +48,59 @@ type SidecarSettings struct {
 // directory work), else "pi" from PATH (development fallback).
 func ResolveBinary(selfPath string) string {
 	if selfPath != "" {
-		dir := filepath.Dir(selfPath)
-		if p := filepath.Join(dir, "coconut-pi"); fileIsRegular(p) {
-			return p // packaged: next to app binary
-		}
-		for i := 0; i < 6; i++ {
-			if p := filepath.Join(dir, "build", "sidecar", "coconut-pi"); fileIsRegular(p) {
-				if abs, err := filepath.Abs(p); err == nil {
-					return abs
-				}
-				return p
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
+		if p := bundled.FindBundledAsset(selfPath, "coconut-pi", []string{"build", "sidecar", "coconut-pi"}); p != "" {
+			return p
 		}
 	}
 	return "pi" // PATH fallback
 }
 
-func fileIsRegular(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
+// ResolveExtensionPath locates pi-extension/coconut.ts, anchored on
+// selfPath (typically the app's own executable path):
+//  1. COCONUT_EXTENSION env override
+//  2. next to the resolved sidecar binary (packaged builds): when
+//     ResolveBinary finds a bundled coconut-pi, coconut-extension.ts
+//     beside that binary wins over the walk-up
+//  3. walking up from the executable — covers build/bin/coconut and
+//     bin/<name>.dev.app/Contents/MacOS/coconut alike
+//
+// Extracted verbatim from the root package's resolveExtensionPath so
+// the branch logic is unit-testable in a package CI builds and tests
+// (the root package needs wails native deps + the frontend/dist embed).
+func ResolveExtensionPath(selfPath string) string {
+	if p := os.Getenv("COCONUT_EXTENSION"); p != "" {
+		return p
+	}
+	if bin := ResolveBinary(selfPath); bin != "pi" {
+		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
+		if bundled.RegularFile(p) {
+			return p
+		}
+	}
+	if selfPath != "" {
+		if got := bundled.FindBundledAsset(selfPath, "", []string{"pi-extension", "coconut.ts"}); got != "" {
+			return got
+		}
+	}
+	return "coconut.ts" // last resort; pi will error visibly
 }
 
 // BuildLaunchSpec assembles the sidecar invocation:
 //
 //	pi --mode rpc --no-extensions -e <extension> \
-//	   --tools read,run,grep,find,ls,propose_edit,show_content \
+//	   --tools read,run,grep,find,ls,propose_edit,show_content,set_agent_env \
 //	   [--provider P --model M] --session-dir <dir> [--name N]
 //
 // env: PI_CODING_AGENT_DIR (isolated config), provider API key,
-// COCONUT_BASH_WHITELIST, COCONUT_AGENT_ENV, COCONUT_SYSTEM_PROMPT_FILE,
+// COCONUT_BASH_WHITELIST, COCONUT_AGENT_ENV (app-managed env file in the
+// config dir — see SidecarSettings.AgentEnvFile), COCONUT_SYSTEM_PROMPT_FILE,
 // PI_SKIP_VERSION_CHECK=1.
 func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensionPath, binary string) LaunchSpec {
 	args := []string{
 		"--mode", "rpc",
 		"--no-extensions",
 		"-e", extensionPath,
-		"--tools", "read,run,grep,find,ls,propose_edit,show_content",
+		"--tools", "read,run,grep,find,ls,propose_edit,show_content,set_agent_env",
 		"--session-dir", sessionDir,
 	}
 	if s.Provider != "" {
@@ -97,9 +121,18 @@ func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensi
 	if len(s.BashWhitelist) > 0 {
 		env = append(env, "COCONUT_BASH_WHITELIST="+strings.Join(s.BashWhitelist, ","))
 	}
-	if s.AgentEnvFile != "" {
-		env = append(env, "COCONUT_AGENT_ENV="+s.AgentEnvFile)
+	// Fail closed (#213): only an absolute env-file path is passed to the
+	// extension; a relative value would resolve against the untrusted
+	// workspace cwd, which is exactly what the fix must never allow.
+	// COCONUT_AGENT_ENV is ALWAYS emitted — empty when the path is
+	// unusable — so an ambient COCONUT_AGENT_ENV from the app process env
+	// can never leak through MergedEnv's os.Environ overlay (the extension
+	// treats an empty value as unset and applies no persisted env).
+	agentEnvPath := ""
+	if s.AgentEnvFile != "" && filepath.IsAbs(s.AgentEnvFile) {
+		agentEnvPath = s.AgentEnvFile
 	}
+	env = append(env, "COCONUT_AGENT_ENV="+agentEnvPath)
 	if s.SystemPromptFile != "" {
 		env = append(env, "COCONUT_SYSTEM_PROMPT_FILE="+s.SystemPromptFile)
 	}
@@ -191,26 +224,8 @@ func KnownProviderIDs() []string {
 	return out
 }
 
-// MergedEnv returns os.Environ() overlaid with extra (extra wins).
+// MergedEnv returns os.Environ() overlaid with extra (duplicates removed,
+// extra wins).
 func MergedEnv(extra []string) []string {
-	base := os.Environ()
-	override := map[string]string{}
-	for _, kv := range extra {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			override[kv[:i]] = kv
-		}
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	for _, kv := range base {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			if _, replaced := override[kv[:i]]; replaced {
-				continue
-			}
-		}
-		out = append(out, kv)
-	}
-	for _, kv := range override {
-		out = append(out, kv)
-	}
-	return out
+	return jsonlclient.MergedEnv(os.Environ(), extra)
 }

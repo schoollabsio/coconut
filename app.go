@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -347,39 +346,12 @@ func selfPath() string {
 	return p
 }
 
-// resolveExtensionPath locates pi-extension/coconut.ts:
-//  1. COCONUT_EXTENSION env override
-//  2. next to the resolved sidecar binary (packaged builds)
-//  3. walking up from the executable — covers build/bin/coconut and
-//     bin/<name>.dev.app/Contents/MacOS/coconut alike
+// resolveExtensionPath locates pi-extension/coconut.ts. The branch
+// logic (COCONUT_EXTENSION override → packaged sibling of the resolved
+// sidecar → bounded walk-up from the executable → "coconut.ts" last
+// resort) lives in piadapter.ResolveExtensionPath so CI (which only
+// builds ./internal/... ./cmd/...) can pin it; this is the anchor
+// wiring.
 func resolveExtensionPath() string {
-	if p := os.Getenv("COCONUT_EXTENSION"); p != "" {
-		return p
-	}
-	if bin := piadapter.ResolveBinary(selfPath()); bin != "pi" {
-		p := filepath.Join(filepath.Dir(bin), "coconut-extension.ts")
-		if fileExists(p) {
-			return p
-		}
-	}
-	if exe := selfPath(); exe != "" {
-		dir := filepath.Dir(exe)
-		for i := 0; i < 6; i++ {
-			p := filepath.Join(dir, "pi-extension", "coconut.ts")
-			if abs, err := filepath.Abs(p); err == nil && fileExists(abs) {
-				return abs
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
-	return "coconut.ts" // last resort; pi will error visibly
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
+	return piadapter.ResolveExtensionPath(selfPath())
 }

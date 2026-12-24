@@ -124,6 +124,7 @@ func TestEngineInjectedFakeSidecar(t *testing.T) {
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
+		Updater:   noopUpdater{},
 		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
 			mu.Lock()
 			n := len(specs)
@@ -277,6 +278,7 @@ func TestEngineInjectedFakeLoginHelper(t *testing.T) {
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
+		Updater:   noopUpdater{},
 		LoginHelperFactory: func(binary string, env []string) (LoginHelperClient, *os.Process, error) {
 			return helper, nil, nil
 		},
