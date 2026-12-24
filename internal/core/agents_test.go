@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -48,9 +49,6 @@ func TestScanAgents(t *testing.T) {
 	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "b.jsonl"), "Frontend", "add a test", true)
 	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "empty.jsonl"), "Frontend", "", false)
 
-	// Legacy pre-agents layout migrates into agents/ on scan.
-	writeFakeSession(t, filepath.Join(workspace, ".coconut", "sessions", "legacy-bot", "old.jsonl"), "Legacy Bot", "hello from the past", true)
-
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
@@ -64,8 +62,8 @@ func TestScanAgents(t *testing.T) {
 	ws.agent("frontend").LastSessionFile = filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl")
 
 	agents := engine.scanAgentsLocked()
-	if len(agents) != 2 {
-		t.Fatalf("expected 2 agents (frontend + migrated legacy-bot), got %d: %+v", len(agents), agents)
+	if len(agents) != 1 {
+		t.Fatalf("expected 1 agent (frontend), got %d: %+v", len(agents), agents)
 	}
 
 	front := agents[0] // current first
@@ -81,16 +79,162 @@ func TestScanAgents(t *testing.T) {
 	if front.Sessions[0].Preview == "" || front.Sessions[0].StartedAt == "" {
 		t.Fatalf("session missing preview/startedAt: %+v", front.Sessions[0])
 	}
+}
 
-	legacy := agents[1]
-	if legacy.Slug != "legacy-bot" || legacy.Name != "Legacy Bot" || len(legacy.Sessions) != 1 {
-		t.Fatalf("legacy migration wrong: %+v", legacy)
+// TestScanAgentsIsPureRead (issue #223): scanAgentsLocked never migrates or
+// mutates anything — with a legacy pre-agents layout and no .coconut/agents,
+// it returns the pure inventory (empty), leaves the filesystem untouched,
+// emits no notifications, and never lazily creates a Workspaces state entry.
+// Migration coverage lives at the lifecycle point
+// (ensureWorkspaceLayoutLocked) instead.
+func TestScanAgentsIsPureRead(t *testing.T) {
+	workspace := t.TempDir()
+
+	// Legacy pre-agents layout, no .coconut/agents/ at all.
+	legacyDir := filepath.Join(workspace, ".coconut", "sessions", "legacy-bot")
+	writeFakeSession(t, filepath.Join(legacyDir, "old.jsonl"), "Legacy Bot", "hello from the past", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 0 {
+		t.Fatalf("pure scan must not discover the unmigrated legacy agent, got %+v", agents)
+	}
+
+	// No notifications emitted from a pure read.
+	for _, raw := range collector.envs {
+		var head struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &head); err == nil && head.Type == "event" && head.Name == protocol.EvNotification {
+			t.Fatalf("scan must not emit notifications, got %s", raw)
+		}
+	}
+
+	// Filesystem unchanged: legacy tree intact, no agents/ created.
+	if !bundled.RegularFile(filepath.Join(legacyDir, "old.jsonl")) {
+		t.Fatal("legacy session was moved/removed by the scan")
+	}
+	if !dirExists(legacyDir) {
+		t.Fatal("legacy sessions dir was removed by the scan")
+	}
+	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
+		t.Fatal("scan must not create .coconut/agents")
+	}
+
+	// In-memory state unchanged too: the scan only reads the Workspaces map,
+	// never inserts into it (an absent entry means "no recorded state").
+	if len(engine.state.app.Workspaces) != 0 {
+		t.Fatalf("scan must not create Workspaces entries, got %d: %+v",
+			len(engine.state.app.Workspaces), engine.state.app.Workspaces)
+	}
+}
+
+// TestScanAgentsIsPureReadInMemoryState (issue #223 + review): the pure-read
+// contract covers the in-memory engine state. The scan must not create a
+// Workspaces entry when the map lacks one, and must not mutate a recorded
+// entry.
+func TestScanAgentsIsPureReadInMemoryState(t *testing.T) {
+	workspace := t.TempDir()
+	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl"), "Frontend", "fix the button", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	// Case 1: the map exists but has no entry for this workspace — the scan
+	// reads it as "no recorded state" and must not insert one.
+	engine.state.app.Workspaces = map[string]*workspaceState{"/other": {LastAgent: "backend"}}
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 1 || agents[0].Slug != "frontend" {
+		t.Fatalf("unexpected inventory: %+v", agents)
+	}
+	if agents[0].Name != "Frontend" || agents[0].Current {
+		t.Fatalf("unrecorded workspace state must not mark a current agent: %+v", agents[0])
+	}
+	if len(engine.state.app.Workspaces) != 1 {
+		t.Fatalf("scan must not create a Workspaces entry, got %d: %+v",
+			len(engine.state.app.Workspaces), engine.state.app.Workspaces)
+	}
+	if other, _ := engine.state.app.Workspaces["/other"]; other == nil || other.LastAgent != "backend" {
+		t.Fatalf("scan must not mutate recorded workspace state: %+v", other)
+	}
+
+	// Case 2: the map HAS an entry for this workspace — the scan reads it
+	// verbatim and never writes back.
+	recorded := &workspaceState{LastAgent: "frontend"}
+	recorded.Agents = map[string]*agentState{
+		"frontend": {LastSessionFile: filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl")},
+	}
+	engine.state.app.Workspaces[workspace] = recorded
+
+	agents = engine.scanAgentsLocked()
+	if len(agents) != 1 || !agents[0].Current || len(agents[0].Sessions) != 1 || !agents[0].Sessions[0].Current {
+		t.Fatalf("recorded state not honored by the scan: %+v", agents)
+	}
+	if got := engine.state.app.Workspaces[workspace]; got != recorded {
+		t.Fatal("scan replaced the recorded workspace state entry")
+	}
+	if recorded.LastAgent != "frontend" || len(recorded.Agents) != 1 {
+		t.Fatal("scan mutated the recorded workspace state entry")
+	}
+	if a := recorded.Agents["frontend"]; a == nil || a.LastSessionFile == "" {
+		t.Fatalf("recorded agent state mutated: %+v", recorded.Agents)
+	}
+	if len(engine.state.app.Workspaces) != 2 {
+		t.Fatalf("scan must not add or drop Workspaces entries: %+v", engine.state.app.Workspaces)
+	}
+}
+
+// TestEnsureWorkspaceLayoutLockedMigrates: the legacy migration runs at the
+// explicit lifecycle point (issue #223), not during the scan.
+func TestEnsureWorkspaceLayoutLockedMigrates(t *testing.T) {
+	workspace := t.TempDir()
+	writeFakeSession(t, filepath.Join(workspace, ".coconut", "sessions", "legacy-bot", "old.jsonl"), "Legacy Bot", "hello from the past", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	engine.ensureWorkspaceLayoutLocked()
+
+	// No warning on a clean migration.
+	if _, _, ok := collector.find(t, func(envType, name string, _ json.RawMessage) bool {
+		return envType == "event" && name == protocol.EvNotification
+	}); ok {
+		t.Fatal("clean migration must not surface a warning")
+	}
+
+	// The legacy tree moved into the agents layout, legacy root removed.
+	if !bundled.RegularFile(filepath.Join(sessionsDirFor(workspace, "legacy-bot"), "old.jsonl")) {
+		t.Fatal("legacy session not moved into agents layout")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "sessions")) {
 		t.Fatal("legacy sessions root should be gone after migration")
 	}
-	if legacy.Sessions[0].Preview != "hello from the past" {
-		t.Fatalf("preview = %q", legacy.Sessions[0].Preview)
+
+	// The subsequent scan now sees the migrated agent.
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 1 || agents[0].Slug != "legacy-bot" || len(agents[0].Sessions) != 1 {
+		t.Fatalf("scan after migration wrong: %+v", agents)
+	}
+	if agents[0].Sessions[0].Preview != "hello from the past" {
+		t.Fatalf("preview = %q", agents[0].Sessions[0].Preview)
 	}
 }
 

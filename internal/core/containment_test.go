@@ -307,7 +307,7 @@ func TestResolveContainedLexicalEscape(t *testing.T) {
 	}
 }
 
-func TestScanAgentsLockedSymlinkedSessionsSurfacesSkip(t *testing.T) {
+func TestEnsureWorkspaceLayoutLockedSymlinkedSessionsSurfacesSkip(t *testing.T) {
 	workspace := t.TempDir()
 	victim := t.TempDir()
 	secret := filepath.Join(victim, "SecretDir")
@@ -328,18 +328,21 @@ func TestScanAgentsLockedSymlinkedSessionsSurfacesSkip(t *testing.T) {
 	}
 	engine.state.workspacePath = workspace
 
+	// The migration runs at the lifecycle point (issue #223), not in the scan.
+	engine.ensureWorkspaceLayoutLocked()
+
 	agents := engine.scanAgentsLocked()
 	if len(agents) != 0 {
 		t.Fatalf("no agents should be discovered, got %+v", agents)
 	}
-	// The skip is surfaced to the user as a notification event.
+	// The skip is surfaced to the user as a warning notification event.
 	if _, payload, ok := collector.find(t, func(envType, name string, _ json.RawMessage) bool {
 		return envType == "event" && name == protocol.EvNotification
 	}); !ok {
 		t.Fatal("migration skip must be surfaced via a notification event")
 	} else {
 		var n protocol.NotificationPayload
-		if err := json.Unmarshal(payload, &n); err != nil || n.Message == "" {
+		if err := json.Unmarshal(payload, &n); err != nil || n.Level != "warning" || n.Message == "" {
 			t.Fatalf("notification payload wrong: %s (%v)", payload, err)
 		}
 	}
@@ -349,5 +352,10 @@ func TestScanAgentsLockedSymlinkedSessionsSurfacesSkip(t *testing.T) {
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
 		t.Fatal("no agents dir should be created on a skipped migration")
+	}
+	// The symlink itself is intact (removal of a symlinked legacy root is
+	// never part of a migration).
+	if info, lerr := os.Lstat(filepath.Join(workspace, ".coconut", "sessions")); lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlinked legacy root must not be removed or replaced")
 	}
 }
