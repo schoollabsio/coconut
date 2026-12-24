@@ -615,3 +615,105 @@ bashWhitelist: [ls]
 		t.Errorf("model 1 = %+v, want id spaced-colon (space before colon)", models[1])
 	}
 }
+
+// Saved credentials may only travel to the endpoint and API they were saved
+// for. An edited form that names a different endpoint (for example, the URL
+// changed while editing a provider) must not receive the saved API key or
+// sensitive header values.
+func TestCmdCustomProviderDiscoverWithholdsSavedCredentialsOnEndpointChange(t *testing.T) {
+	dir := t.TempDir()
+	stub := &stubTransport{status: http.StatusOK, body: `[{"id":"m-stub"}]`}
+	settings := "provider: myproxy\nproviders:\n  myproxy:\n    baseUrl: https://old.example.com/v1\n    api: openai-responses\n    headers:\n      X-Tenant: blue\n"
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCustomCredentials(dir, map[string]customCredential{
+		"myproxy": {APIKey: "sk-saved", Headers: map[string]string{"Authorization": "Bearer saved-secret"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(EngineConfig{
+		ConfigDir:  dir,
+		Emit:       func(any) {},
+		HTTPClient: &http.Client{Transport: stub},
+		Updater:    noopUpdater{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A request that names a different base URL is a new destination: the
+	// saved credential must not follow it.
+	payload, _ := json.Marshal(protocol.CustomProviderDiscoverPayload{
+		ProviderID: "myproxy",
+		BaseURL:    "https://new.example.com/v1",
+		API:        "openai-responses",
+	})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderDiscover(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload}, respCh)
+	if resp := decodeStructuredCommandResponse(t, <-respCh); !resp.OK {
+		t.Fatalf("discover via changed endpoint failed: %+v", resp.Error)
+	}
+	if stub.got == nil || stub.got.URL.Host != "new.example.com" {
+		t.Fatalf("stub request = %+v, want host new.example.com", stub.got)
+	}
+	if got := stub.got.Header.Get("Authorization"); got != "" {
+		t.Fatalf("saved credential leaked to the changed endpoint: Authorization = %q", got)
+	}
+	if got := stub.got.Header.Get("X-Tenant"); got != "blue" {
+		t.Fatalf("non-sensitive provider header was dropped: %+v", stub.got.Header)
+	}
+
+	// A request that still targets the saved endpoint keeps the saved
+	// credentials, including when the base URL is not restated explicitly.
+	payload, _ = json.Marshal(protocol.CustomProviderDiscoverPayload{ProviderID: "myproxy"})
+	respCh = make(chan []byte, 1)
+	e.cmdCustomProviderDiscover(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload}, respCh)
+	if resp := decodeStructuredCommandResponse(t, <-respCh); !resp.OK {
+		t.Fatalf("discover via the saved endpoint failed: %+v", resp.Error)
+	}
+	if stub.got == nil || stub.got.URL.Host != "old.example.com" {
+		t.Fatalf("stub request = %+v, want host old.example.com", stub.got)
+	}
+	if got := stub.got.Header.Get("Authorization"); got != "Bearer saved-secret" {
+		t.Fatalf("saved credentials were not used on the saved endpoint: Authorization = %q", got)
+	}
+}
+
+// A discover request that explicitly names a different API for the saved
+// provider is also a new destination and gets no saved credentials.
+func TestCmdCustomProviderDiscoverWithholdsSavedCredentialsOnAPIChange(t *testing.T) {
+	dir := t.TempDir()
+	stub := &stubTransport{status: http.StatusOK, body: `[{"id":"m-stub"}]`}
+	settings := "provider: myproxy\nproviders:\n  myproxy:\n    baseUrl: https://provider.test/v1\n    api: openai-completions\n"
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCustomCredentials(dir, map[string]customCredential{
+		"myproxy": {APIKey: "sk-saved"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(EngineConfig{
+		ConfigDir:  dir,
+		Emit:       func(any) {},
+		HTTPClient: &http.Client{Transport: stub},
+		Updater:    noopUpdater{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(protocol.CustomProviderDiscoverPayload{
+		ProviderID: "myproxy",
+		BaseURL:    "https://provider.test/v1",
+		API:        "openai-responses",
+	})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderDiscover(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload}, respCh)
+	if resp := decodeStructuredCommandResponse(t, <-respCh); !resp.OK {
+		t.Fatalf("discover via changed API failed: %+v", resp.Error)
+	}
+	if stub.got == nil || stub.got.Header.Get("Authorization") != "" {
+		t.Fatalf("saved credential leaked after the API changed: %+v", stub.got)
+	}
+}

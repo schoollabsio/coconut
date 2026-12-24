@@ -286,3 +286,69 @@ func TestStructuredWhitelistSaveSeparatesEnvironmentEntries(t *testing.T) {
 		t.Fatalf("configuration = %+v", configuration)
 	}
 }
+
+// The save form only exposes id, name, contextWindow, and reasoning. Unknown
+// per-model metadata must survive an otherwise unrelated save instead of being
+// silently deleted, and models removed from the form must disappear.
+func TestStructuredCustomProviderSavePreservesUnknownModelFields(t *testing.T) {
+	dir := t.TempDir()
+	legacy := "provider: myproxy\n" +
+		"providers:\n" +
+		"  myproxy:\n" +
+		"    baseUrl: https://proxy.example.com/v1\n" +
+		"    api: openai-completions\n" +
+		"    models:\n" +
+		"      - id: m1\n" +
+		"        name: Model One\n" +
+		"        reasoning: true\n" +
+		"        contextWindow: 8192\n" +
+		"        input: [text, image]\n" +
+		"        security: strict\n" +
+		"      - id: m2\n"
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newStructuredCommandEngine(t, dir)
+	payload, _ := json.Marshal(protocol.CustomProviderSavePayload{
+		ID: "myproxy", OriginalID: "myproxy",
+		BaseURL: "https://proxy.example.com/v1", API: "openai-completions",
+		Models: []protocol.CustomProviderModelInput{
+			{ID: "m1", Name: "Model One Edited", Reasoning: boolPtr(false), ContextWindow: 4096},
+		},
+	})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderSave(protocol.Command{ID: "save-edit", Name: protocol.CmdCustomProviderSave, Payload: payload}, respCh)
+	if resp := decodeStructuredCommandResponse(t, <-respCh); !resp.OK {
+		t.Fatalf("save failed: %+v", resp.Error)
+	}
+
+	saved, _ := loadSettingsYAML(dir)
+	provider, ok := saved.Providers["myproxy"]
+	if !ok {
+		t.Fatalf("myproxy provider missing from settings: %+v", saved.Providers)
+	}
+	if len(provider.Models) != 1 {
+		t.Fatalf("models = %+v, want only the edited m1 entry", provider.Models)
+	}
+	model := provider.Models[0]
+	if model["id"] != "m1" {
+		t.Fatalf("model id = %v, want m1", model["id"])
+	}
+	if model["name"] != "Model One Edited" || model["reasoning"] != false || model["contextWindow"] != 4096 {
+		t.Fatalf("form-owned model fields were not applied: %+v", model)
+	}
+	if model["security"] != "strict" {
+		t.Fatalf("unknown model field security was lost: %+v", model)
+	}
+	if input, ok := model["input"].([]any); !ok || len(input) != 2 || input[0] != "text" || input[1] != "image" {
+		t.Fatalf("unknown model field input was lost: %+v", model)
+	}
+	// The materialized sidecar config keeps the same metadata.
+	handoff, err := os.ReadFile(filepath.Join(dir, "agent", "models.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(handoff), `"security": "strict"`) || !strings.Contains(string(handoff), `"text"`) {
+		t.Fatalf("models.json lost unknown model metadata:\n%s", handoff)
+	}
+}

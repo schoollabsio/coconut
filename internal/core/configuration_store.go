@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,42 @@ func saveCustomCredentials(configDir string, credentials map[string]customCreden
 	return nil
 }
 
+// ensureConfigurationBackup stores a byte-for-byte copy of settings.yaml
+// before migration rewrites it. The copy is written to a temporary file and
+// atomically renamed into place, so a failed write can never leave a partial
+// backup behind. An existing backup is accepted only when it already holds
+// the current bytes (an interrupted earlier attempt); a backup that differs
+// means settings.yaml changed after the backup was created, so migration
+// stops with a warning instead of trusting a stale or partial file.
+func ensureConfigurationBackup(configDir string, original []byte) error {
+	backup := filepath.Join(configDir, configurationBackupName)
+	if existing, err := os.ReadFile(backup); err == nil {
+		if bytes.Equal(existing, original) {
+			return nil
+		}
+		return fmt.Errorf("%s already exists but does not match settings.yaml; restore the backup or remove it before migrating", configurationBackupName)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("configuration backup check failed: %v", err)
+	}
+	tmp, err := os.CreateTemp(configDir, configurationBackupName+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("configuration backup failed: %v", err)
+	}
+	// Remove the temp on any failed step; a successful rename consumes it.
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(original); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("configuration backup failed: %v", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("configuration backup failed: %v", err)
+	}
+	if err := os.Rename(tmp.Name(), backup); err != nil {
+		return fmt.Errorf("configuration backup failed: %v", err)
+	}
+	return nil
+}
+
 func sensitiveHeader(name string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(name))
 	for _, part := range []string{"authorization", "api-key", "apikey", "token", "secret", "password", "credential"} {
@@ -125,19 +162,8 @@ func loadStructuredConfiguration(configDir string) (Settings, string, map[string
 	}
 
 	if readErr == nil {
-		backup := filepath.Join(configDir, configurationBackupName)
-		file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			_, writeErr := file.Write(original)
-			closeErr := file.Close()
-			if writeErr != nil {
-				return cfg, raw, credentials, fmt.Sprintf("configuration backup failed: %v", writeErr)
-			}
-			if closeErr != nil {
-				return cfg, raw, credentials, fmt.Sprintf("configuration backup failed: %v", closeErr)
-			}
-		} else if !errors.Is(err, os.ErrExist) {
-			return cfg, raw, credentials, fmt.Sprintf("configuration backup failed: %v", err)
+		if err := ensureConfigurationBackup(configDir, original); err != nil {
+			return cfg, raw, credentials, err.Error()
 		}
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return cfg, raw, credentials, fmt.Sprintf("configuration migration could not read settings: %v", readErr)

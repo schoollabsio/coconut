@@ -107,18 +107,46 @@ func (e *Engine) persistConfiguration(cmd protocol.Command, respond chan []byte,
 	return true
 }
 
-func customProviderModels(inputs []protocol.CustomProviderModelInput) ([]map[string]any, error) {
+// formOwnedModelFields are the only per-model keys the structured form edits.
+// Everything else in a saved model map (pi-specific metadata the form does not
+// expose) must round-trip untouched.
+var formOwnedModelFields = map[string]bool{"id": true, "name": true, "contextWindow": true, "reasoning": true}
+
+// customProviderModels rebuilds the provider's models list from form input,
+// merging each entry into the model map already saved for that id so unknown
+// per-model metadata survives an otherwise unrelated save instead of being
+// silently deleted.
+func customProviderModels(inputs []protocol.CustomProviderModelInput, existing []map[string]any) ([]map[string]any, error) {
+	byID := make(map[string]map[string]any, len(existing))
+	for _, model := range existing {
+		if model == nil {
+			continue
+		}
+		if id, ok := model["id"].(string); ok {
+			if id = strings.TrimSpace(id); id != "" {
+				byID[id] = model
+			}
+		}
+	}
 	models := make([]map[string]any, 0, len(inputs))
 	for i, input := range inputs {
 		modelID := strings.TrimSpace(input.ID)
 		if modelID == "" {
 			return nil, fmt.Errorf("model %d: id is required", i+1)
 		}
+		model := make(map[string]any, len(byID[modelID])+4)
+		for name, value := range byID[modelID] {
+			if formOwnedModelFields[name] {
+				continue
+			}
+			model[name] = value
+		}
+		model["id"] = modelID
 		reasoning := true
 		if input.Reasoning != nil {
 			reasoning = *input.Reasoning
 		}
-		model := map[string]any{"id": modelID, "reasoning": reasoning}
+		model["reasoning"] = reasoning
 		if input.Name != "" {
 			model["name"] = input.Name
 		}
@@ -172,7 +200,7 @@ func (e *Engine) cmdCustomProviderSave(cmd protocol.Command, respond chan []byte
 	legacyAPIKey := provider.APIKey
 	provider.APIKey = ""
 	provider.Extra = nil
-	models, modelErr := customProviderModels(p.Models)
+	models, modelErr := customProviderModels(p.Models, provider.Models)
 	if modelErr != nil {
 		respond <- respondErr(cmd, "bad_payload", modelErr.Error())
 		return
@@ -324,7 +352,8 @@ func (e *Engine) cmdCustomProviderRemove(cmd protocol.Command, respond chan []by
 }
 
 // cmdCustomProviderDiscover starts HTTP work off the actor. Saved credentials
-// are copied into the private request payload here; only model ids return.
+// are copied into the private request payload here, but only while the request
+// still targets the endpoint and API they were saved for; only model ids return.
 func (e *Engine) cmdCustomProviderDiscover(cmd protocol.Command, respond chan []byte) {
 	var p protocol.CustomProviderDiscoverPayload
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
@@ -337,6 +366,18 @@ func (e *Engine) cmdCustomProviderDiscover(cmd protocol.Command, respond chan []
 			respond <- respondErr(cmd, "provider_not_found", "custom provider not found: "+p.ProviderID)
 			return
 		}
+		// Saved credentials may only travel to the endpoint and API they were
+		// saved for. An edited form that names a different endpoint or API —
+		// for example, the URL changed while editing a provider — is a new
+		// destination: the saved API key and sensitive header values stay home,
+		// and the request only carries credentials the caller supplies
+		// explicitly.
+		explicitBase := strings.TrimSpace(p.BaseURL)
+		explicitAPI := strings.TrimSpace(p.API)
+		savedBase, savedBaseErr := modelsEndpoint(provider.BaseURL)
+		requestedBase, requestedBaseErr := modelsEndpoint(p.BaseURL)
+		credentialBound := (explicitBase == "" || (savedBaseErr == nil && requestedBaseErr == nil && savedBase == requestedBase)) &&
+			(explicitAPI == "" || strings.TrimSpace(provider.API) == explicitAPI)
 		if p.BaseURL == "" {
 			p.BaseURL = provider.BaseURL
 		}
@@ -346,19 +387,24 @@ func (e *Engine) cmdCustomProviderDiscover(cmd protocol.Command, respond chan []
 		if p.AuthHeader == nil {
 			p.AuthHeader = provider.AuthHeader
 		}
-		credential := e.state.customCredentials[p.ProviderID]
-		if p.APIKey == "" {
-			p.APIKey = credential.APIKey
-		}
 		headers := map[string]string{}
 		for name, value := range provider.Headers {
-			headers[name] = value
-		}
-		for name, value := range credential.Headers {
+			if sensitiveHeader(name) && !credentialBound {
+				continue
+			}
 			headers[name] = value
 		}
 		for name, value := range p.Headers {
 			headers[name] = value
+		}
+		if credentialBound {
+			credential := e.state.customCredentials[p.ProviderID]
+			if p.APIKey == "" {
+				p.APIKey = credential.APIKey
+			}
+			for name, value := range credential.Headers {
+				headers[name] = value
+			}
 		}
 		p.Headers = headers
 	}

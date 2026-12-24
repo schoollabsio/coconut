@@ -177,3 +177,120 @@ func TestStructuredConfigurationInvalidYAMLWithMarkerUntouched(t *testing.T) {
 		t.Fatal("invalid YAML was rewritten with an existing marker")
 	}
 }
+
+// A backup that does not hold the current settings.yaml bytes is stale (or
+// partial): migration must stop instead of treating it as the original and
+// overwriting settings.yaml.
+func TestStructuredConfigurationMigrationRefusesStaleBackup(t *testing.T) {
+	dir := t.TempDir()
+	current := "provider: myproxy\nmodel: myproxy/m9\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m9\n"
+	stale := "provider: otherproxy\nmodel: old-model\n"
+	path := filepath.Join(dir, "settings.yaml")
+	if err := os.WriteFile(path, []byte(current), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, configurationBackupName), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, credentials, warning := loadStructuredConfiguration(dir)
+	if warning == "" {
+		t.Fatal("migration with a stale backup returned no warning")
+	}
+	if len(cfg.Providers) != 1 {
+		t.Fatalf("unexpected provider view: %+v", cfg.Providers)
+	}
+	if len(credentials) != 0 {
+		t.Fatalf("stale-backup migration touched the credential store: %+v", credentials)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != current {
+		t.Fatal("settings.yaml was modified despite a stale backup")
+	}
+	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(backup) != stale {
+		t.Fatal("stale backup was overwritten")
+	}
+	if _, err := os.Stat(filepath.Join(dir, configurationMigrationMarker)); !os.IsNotExist(err) {
+		t.Fatal("stale-backup migration wrote a marker")
+	}
+}
+
+// A leftover temp file from a failed backup attempt must never be accepted as
+// the backup, and the backup itself is only ever created through the atomic
+// temp+rename path.
+func TestStructuredConfigurationBackupIgnoresStrayTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	legacy := "provider: myproxy\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m1\n        reasoning: true\n"
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A stray partial temp file must not satisfy the backup check.
+	if err := os.WriteFile(filepath.Join(dir, configurationBackupName+".123.tmp"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, warning := loadStructuredConfiguration(dir); warning != "" {
+		t.Fatal(warning)
+	}
+	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(backup) != legacy {
+		t.Fatal("backup does not contain the current bytes")
+	}
+	stray, err := os.ReadFile(filepath.Join(dir, configurationBackupName+".123.tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stray) != "partial" {
+		t.Fatal("the stray temp file was consumed as the backup")
+	}
+	if _, err := os.Stat(filepath.Join(dir, configurationMigrationMarker)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An existing backup is only trusted when it already holds the current bytes
+// (an interrupted earlier attempt).
+func TestStructuredConfigurationBackupAcceptsIdenticalBackup(t *testing.T) {
+	dir := t.TempDir()
+	legacy := "provider: myproxy\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m1\n        reasoning: false\n"
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, configurationBackupName), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, credentials, warning := loadStructuredConfiguration(dir)
+	if warning != "" {
+		t.Fatal(warning)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configurationMigrationMarker)); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(backup) != legacy {
+		t.Fatal("the pre-migration bytes were not kept in the backup")
+	}
+	// Migration normalized the file but the credential store stayed empty.
+	if len(cfg.Providers) != 1 || cfg.Providers["myproxy"].APIKey != "" {
+		t.Fatalf("unexpected provider view: %+v", cfg.Providers["myproxy"])
+	}
+	if len(credentials) != 0 {
+		t.Fatalf("unexpected credentials: %+v", credentials)
+	}
+	if cfg.Providers["myproxy"].Models[0]["reasoning"] != true {
+		t.Fatalf("model reasoning was not defaulted on: %+v", cfg.Providers["myproxy"].Models[0])
+	}
+}
