@@ -99,11 +99,11 @@ func (e *Engine) persistConfiguration(cmd protocol.Command, respond chan []byte,
 		e.notify("warning", "models.json materialization failed: "+err.Error())
 	}
 	if len(forceRestart) == 0 || !forceRestart[0] {
-		if e.tryApplyModelSwitch(cmd, respond, previous, cfg, raw) {
+		if e.tryApplyModelSwitch(cmd, respond, previous, cfg) {
 			return true
 		}
 	}
-	e.restartForSettingsSave(cmd, respond, raw)
+	e.restartForSettingsSave(cmd, respond)
 	return true
 }
 
@@ -199,7 +199,10 @@ func (e *Engine) cmdCustomProviderSave(cmd protocol.Command, respond chan []byte
 	}
 	legacyAPIKey := provider.APIKey
 	provider.APIKey = ""
-	provider.Extra = nil
+	// Provider-level keys the form does not edit (pi-specific metadata such as
+	// contextWindow or modelOverrides) round-trip untouched, exactly like the
+	// unknown per-model fields below.
+	provider.Extra = passthroughProviderFields(provider.Extra)
 	models, modelErr := customProviderModels(p.Models, provider.Models)
 	if modelErr != nil {
 		respond <- respondErr(cmd, "bad_payload", modelErr.Error())

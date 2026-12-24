@@ -19,6 +19,9 @@ providers:
     baseUrl: https://proxy.example.com/v1
     api: openai-completions
     apiKey: sk-test
+    modelOverrides:
+      m2:
+        contextWindow: 64000
     headers:
       Authorization: Bearer header-secret
       X-Tenant: blue
@@ -31,9 +34,12 @@ providers:
 		t.Fatal(err)
 	}
 
-	cfg, raw, credentials, warning := loadStructuredConfiguration(dir)
+	cfg, raw, credentials, warning, notice := loadStructuredConfiguration(dir)
 	if warning != "" {
 		t.Fatalf("migration warning: %s", warning)
+	}
+	if !strings.Contains(notice, "1 API key") || !strings.Contains(notice, "1 sensitive header") || !strings.Contains(notice, "1 model") {
+		t.Fatalf("migration notice does not list what changed: %q", notice)
 	}
 	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
 	if err != nil {
@@ -58,10 +64,23 @@ providers:
 	if credentials["myproxy"].APIKey != "sk-test" || credentials["myproxy"].Headers["Authorization"] != "Bearer header-secret" {
 		t.Fatalf("credentials were not migrated: %+v", credentials["myproxy"])
 	}
-	for _, model := range provider.Models {
-		if model["reasoning"] != true {
-			t.Fatalf("model reasoning was not defaulted on: %+v", model)
-		}
+	if len(provider.Models) != 2 {
+		t.Fatalf("models = %+v", provider.Models)
+	}
+	// An explicit reasoning: false is a user choice: the migration preserves it.
+	if provider.Models[0]["id"] != "m1" || provider.Models[0]["reasoning"] != false {
+		t.Fatalf("explicit reasoning: false was overwritten: %+v", provider.Models[0])
+	}
+	// A missing key is the only case the migration defaults on.
+	if provider.Models[1]["id"] != "m2" || provider.Models[1]["reasoning"] != true {
+		t.Fatalf("missing reasoning was not defaulted on: %+v", provider.Models[1])
+	}
+	// Provider-level keys the form does not edit survive the migration.
+	if overrides, ok := provider.Extra["modelOverrides"].(map[string]any); !ok || overrides["m2"] == nil {
+		t.Fatalf("provider-level passthrough keys were dropped: %+v", provider.Extra)
+	}
+	if !strings.Contains(raw, "modelOverrides") {
+		t.Fatal("migrated settings lost the provider-level modelOverrides key")
 	}
 	for _, name := range []string{customCredentialsName, "agent/models.json"} {
 		if name == "agent/models.json" {
@@ -91,11 +110,11 @@ providers:
 
 func TestStructuredConfigurationMigrationRunsOnce(t *testing.T) {
 	dir := t.TempDir()
-	legacy := "provider: anthropic\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m1\n        reasoning: false\n"
+	legacy := "provider: anthropic\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m1\n"
 	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, warning := loadStructuredConfiguration(dir); warning != "" {
+	if _, _, _, warning, _ := loadStructuredConfiguration(dir); warning != "" {
 		t.Fatal(warning)
 	}
 	path := filepath.Join(dir, "settings.yaml")
@@ -103,16 +122,29 @@ func TestStructuredConfigurationMigrationRunsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The first migration defaulted the missing key on; the user then turns it
+	// off explicitly.
 	updated := strings.Replace(string(data), "reasoning: true", "reasoning: false", 1)
+	if updated == string(data) {
+		t.Fatal("the migration did not record the defaulted reasoning key")
+	}
 	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, _, warning := loadStructuredConfiguration(dir)
+	before := updated
+	cfg, _, _, warning, _ := loadStructuredConfiguration(dir)
 	if warning != "" {
 		t.Fatal(warning)
 	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != before {
+		t.Fatal("settings.yaml was rewritten even though the migration marker exists")
+	}
 	if cfg.Providers["myproxy"].Models[0]["reasoning"] != false {
-		t.Fatal("migration ran again and overwrote a user Reasoning choice")
+		t.Fatal("an explicit user Reasoning choice was overwritten")
 	}
 }
 
@@ -123,7 +155,7 @@ func TestStructuredConfigurationInvalidYAMLUntouched(t *testing.T) {
 	if err := os.WriteFile(path, []byte(invalid), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, raw, _, warning := loadStructuredConfiguration(dir)
+	_, raw, _, warning, _ := loadStructuredConfiguration(dir)
 	if warning == "" || !strings.Contains(warning, "left untouched") {
 		t.Fatalf("warning = %q", warning)
 	}
@@ -165,7 +197,7 @@ func TestStructuredConfigurationInvalidYAMLWithMarkerUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, raw, _, warning := loadStructuredConfiguration(dir)
+	_, raw, _, warning, _ := loadStructuredConfiguration(dir)
 	if warning == "" || !strings.Contains(warning, "left untouched") {
 		t.Fatalf("warning = %q", warning)
 	}
@@ -193,7 +225,7 @@ func TestStructuredConfigurationMigrationRefusesStaleBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, _, credentials, warning := loadStructuredConfiguration(dir)
+	cfg, _, credentials, warning, _ := loadStructuredConfiguration(dir)
 	if warning == "" {
 		t.Fatal("migration with a stale backup returned no warning")
 	}
@@ -235,7 +267,7 @@ func TestStructuredConfigurationBackupIgnoresStrayTempFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, configurationBackupName+".123.tmp"), []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, warning := loadStructuredConfiguration(dir); warning != "" {
+	if _, _, _, warning, _ := loadStructuredConfiguration(dir); warning != "" {
 		t.Fatal(warning)
 	}
 	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
@@ -269,7 +301,7 @@ func TestStructuredConfigurationBackupAcceptsIdenticalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, _, credentials, warning := loadStructuredConfiguration(dir)
+	cfg, _, credentials, warning, notice := loadStructuredConfiguration(dir)
 	if warning != "" {
 		t.Fatal(warning)
 	}
@@ -290,7 +322,12 @@ func TestStructuredConfigurationBackupAcceptsIdenticalBackup(t *testing.T) {
 	if len(credentials) != 0 {
 		t.Fatalf("unexpected credentials: %+v", credentials)
 	}
-	if cfg.Providers["myproxy"].Models[0]["reasoning"] != true {
-		t.Fatalf("model reasoning was not defaulted on: %+v", cfg.Providers["myproxy"].Models[0])
+	// An explicit reasoning: false survives the migration untouched, and the
+	// notice stays silent because nothing else changed.
+	if cfg.Providers["myproxy"].Models[0]["reasoning"] != false {
+		t.Fatalf("explicit reasoning: false was overwritten: %+v", cfg.Providers["myproxy"].Models[0])
+	}
+	if notice != "" {
+		t.Fatalf("notice = %q, want nothing to report", notice)
 	}
 }

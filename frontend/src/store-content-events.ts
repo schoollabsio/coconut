@@ -21,7 +21,7 @@ export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
   },
 
   [Ev.SettingsChanged]: (ctx, payload) => {
-const configuration = payload as ConfigurationPayload | undefined
+    const configuration = payload as ConfigurationPayload | undefined
     if (configuration) ctx.set({ configuration })
   },
 

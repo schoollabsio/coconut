@@ -272,7 +272,7 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 			}
 		}
 		for k := range p.Extra {
-			prob("warning", "providers.%s: unknown key %q (legacy advanced field; see the migration backup)", id, k)
+			prob("warning", "providers.%s: unknown key %q (pi-specific field; preserved on save, not editable in the structured form)", id, k)
 		}
 	}
 

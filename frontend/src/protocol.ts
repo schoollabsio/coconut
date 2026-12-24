@@ -313,7 +313,10 @@ export interface ConfigurationPayload {
   model: string
   bashWhitelist: string[]
   environmentWhitelist?: string[]
+  /** Blocks structured saves until settings.yaml is repaired. */
   warning?: string
+  /** Informational: lists what the one-time configuration migration changed. */
+  notice?: string
 }
 
 export interface ConfigurationSelectPayload {

@@ -20,8 +20,11 @@ import {
 import { ProviderRow } from './custom-provider-row'
 import { ProviderForm } from './custom-provider-form'
 
-function CustomProviderError({ error, formOpen }: { error: string | null; formOpen: boolean }) {
-  if (formOpen || error === null) return null
+// Row actions (Remove, Refresh models) stay reachable while the edit form is
+// open, so their errors must never be hidden behind it: the alert renders
+// whenever an error is set, regardless of the form's state.
+function CustomProviderError({ error }: { error: string | null }) {
+  if (error === null) return null
   return <p role="alert" className="text-xs text-danger">{error}</p>
 }
 
@@ -156,7 +159,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
           </button>
         )}
       </div>
-      <CustomProviderError error={error} formOpen={form !== null} />
+      <CustomProviderError error={error} />
       {providers.length === 0 && form === null && (
         <p className="text-xs text-faint">none defined — add a base URL, API format, and optional token</p>
       )}

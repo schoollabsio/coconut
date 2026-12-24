@@ -385,13 +385,16 @@ type SettingsValidatePayload struct {
 // ConfigurationPayload is the only settings shape exposed to the frontend.
 // It deliberately contains no provider tokens, header values, raw YAML, or
 // unknown pi fields. EnvironmentWhitelist identifies entries injected by
-// COCONUT_BASH_WHITELIST so the UI can mark them as runtime-only.
+// COCONUT_BASH_WHITELIST so the UI can mark them as runtime-only. Warning
+// blocks structured saves until settings.yaml is repaired; Notice is the
+// informational counterpart listing what the one-time migration changed.
 type ConfigurationPayload struct {
 	Provider             string   `json:"provider"`
 	Model                string   `json:"model"`
 	BashWhitelist        []string `json:"bashWhitelist"`
 	EnvironmentWhitelist []string `json:"environmentWhitelist,omitempty"`
 	Warning              string   `json:"warning,omitempty"`
+	Notice               string   `json:"notice,omitempty"`
 }
 
 type ConfigurationSelectPayload struct {

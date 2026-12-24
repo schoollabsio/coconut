@@ -249,7 +249,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		helperConts:    map[int64]func(resp pilogin.Response, err error){},
 		pendingStreams: map[string]any{},
 	}
-	e.state.settings, e.state.settingsRaw, e.state.customCredentials, e.state.configurationWarning = loadStructuredConfiguration(cfg.ConfigDir)
+	e.state.settings, e.state.settingsRaw, e.state.customCredentials, e.state.configurationWarning, e.state.configurationNotice = loadStructuredConfiguration(cfg.ConfigDir)
 	e.state.app = loadState(cfg.ConfigDir)
 	if boot := cfg.Boot; boot != nil && boot.Fresh {
 		// Fresh window (issue #106): never inherit the shared last

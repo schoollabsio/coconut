@@ -18,6 +18,7 @@ type Panel = 'provider' | 'bash' | 'updates'
 export function SettingsModal({ client }: { client: BackendClient }) {
   const open = useUIState((s) => s.settingsOpen)
   const configurationWarning = useUIState((s) => s.configuration.warning)
+  const configurationNotice = useUIState((s) => s.configuration.notice)
   const [panel, setPanel] = useState<Panel>('provider')
 
   // Default back to the Provider panel each time the modal opens.
@@ -81,6 +82,11 @@ export function SettingsModal({ client }: { client: BackendClient }) {
             {configurationWarning ? (
               <div role="alert" className="shrink-0 border-b border-warn/30 bg-warn/10 px-5 py-2 text-xs text-warn">
                 {configurationWarning}
+              </div>
+            ) : null}
+            {configurationNotice ? (
+              <div className="shrink-0 border-b border-line/60 bg-surface2/40 px-5 py-2 text-xs text-mute">
+                {configurationNotice}
               </div>
             ) : null}
             <div className="flex-1 min-h-0">

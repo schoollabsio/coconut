@@ -448,59 +448,15 @@ func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
-
-// cmdSettingsValidate is a legacy internal helper. The public command route is
-// disabled; structured configuration commands are the active API.
-func (e *Engine) cmdSettingsValidate(cmd protocol.Command, respond chan []byte) {
-	var p protocol.SettingsValidatePayload
-	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-		respond <- respondErr(cmd, "bad_payload", "settings.validate needs {yaml}")
-		return
-	}
-	_, problems := parseSettingsYAML(p.YAML)
-	respond <- respondOK(cmd, protocol.SettingsValidateResult{
-		Valid:    !HasErrors(problems),
-		Problems: problems,
-	})
-}
-
-// cmdSettingsSave is a legacy internal helper; the public command route is
-// disabled. It validates submitted YAML and refuses to persist errors. A
-// model-only change against the running sidecar takes a cheap path
-// — apply set_model/set_thinking_level in flight, no restart, transcript
-// intact — while everything else (new models.json inputs, whitelist, keys,
-// provider, in-flight runs) falls back to the restart path so the new
-// config takes effect on a fresh launch.
-func (e *Engine) cmdSettingsSave(cmd protocol.Command, respond chan []byte) {
-	var p protocol.SettingsSavePayload
-	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-		respond <- respondErr(cmd, "bad_payload", "settings.save needs {yaml}")
-		return
-	}
-
-	_, problems := parseSettingsYAML(p.YAML)
-	if HasErrors(problems) {
-		b, _ := json.Marshal(protocol.CommandResponse{
-			Type:      "command_response",
-			CommandID: cmd.ID,
-			OK:        false,
-			Payload:   protocol.SettingsValidateResult{Valid: false, Problems: problems},
-			Error:     &protocol.ErrorInfo{Code: "validation_failed", Message: "settings validation failed"},
-		})
-		respond <- b
-		return
-	}
-
-	// A run in flight cannot safely adopt a new model/provider mid-turn —
-	// refuse the save instead of persisting a config that can't take effect.
-	cfg, _ := parseSettingsYAML(p.YAML)
-	e.persistConfiguration(cmd, respond, cfg)
-}
+//
+// The raw settings.save / settings.validate command routes are disabled (see
+// routeCommand): structured configuration commands are the active API, and
+// the shared persistence path lives in configuration_commands.go.
 
 // tryApplyModelSwitch returns true when the save was fully handled without
 // a sidecar restart. Only same-provider model-only changes qualify;
 // everything else falls through to the restart path.
-func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, prev, cfg Settings, raw string) bool {
+func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, prev, cfg Settings) bool {
 	if prev.Provider != cfg.Provider {
 		return false
 	}
@@ -531,16 +487,16 @@ func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, 
 		e.sendPi("set_model", map[string]any{"provider": cfg.Provider, "modelId": newModelId},
 			func(resp piadapter.Response, err error) {
 				if err != nil || !resp.Success {
-					e.restartForSettingsSave(cmd, respond, raw)
+					e.restartForSettingsSave(cmd, respond)
 					return
 				}
-				e.applyThinkingSuffix(cmd, respond, raw, newSuffix, cfg)
+				e.applyThinkingSuffix(cmd, respond, newSuffix, cfg)
 			})
 		return true
 	}
 
 	// Same model — only the thinking suffix may have changed.
-	e.applyThinkingSuffix(cmd, respond, raw, newSuffix, cfg)
+	e.applyThinkingSuffix(cmd, respond, newSuffix, cfg)
 	return true
 }
 
@@ -548,7 +504,7 @@ func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, 
 // an empty suffix leaves the level untouched (mirrors the launch path, which
 // only seeds the level from the model string when set). After either path
 // succeeds, emitModelChanged marks the live configuration ready for consumers.
-func (e *Engine) applyThinkingSuffix(cmd protocol.Command, respond chan []byte, raw string, newSuffix string, cfg Settings) {
+func (e *Engine) applyThinkingSuffix(cmd protocol.Command, respond chan []byte, newSuffix string, cfg Settings) {
 	if newSuffix == "" {
 		e.emitModelChanged(cfg, cmd.ID)
 		respond <- respondOK(cmd, e.state.configurationPayload())
@@ -557,7 +513,7 @@ func (e *Engine) applyThinkingSuffix(cmd protocol.Command, respond chan []byte, 
 	e.sendPi("set_thinking_level", map[string]any{"level": newSuffix},
 		func(resp piadapter.Response, err error) {
 			if err != nil || !resp.Success {
-				e.restartForSettingsSave(cmd, respond, raw)
+				e.restartForSettingsSave(cmd, respond)
 				return
 			}
 			e.emitModelChanged(cfg, cmd.ID)
@@ -579,7 +535,7 @@ func (e *Engine) emitModelChanged(cfg Settings, correlationID string) {
 // agent, and relaunch with the new config. The transcript is kept on disk
 // and restored at launch. An agent that is already down gets no restart —
 // the save just persists the config for the next launch.
-func (e *Engine) restartForSettingsSave(cmd protocol.Command, respond chan []byte, raw string) {
+func (e *Engine) restartForSettingsSave(cmd protocol.Command, respond chan []byte) {
 	if !e.piUp {
 		respond <- respondOK(cmd, e.state.configurationPayload())
 		return

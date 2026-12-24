@@ -52,6 +52,18 @@ describe('BashCliPanel', () => {
     expect(container.textContent).toContain('runtime')
   })
 
+  it('tracks configuration that arrives after mount', async () => {
+    // An untyped draft follows the store: a late snapshot must not leave the
+    // box empty until remount.
+    store.state = { ...initialState }
+    await render(vi.fn())
+    expect(container.querySelector('textarea')?.value).toBe('')
+    act(() => {
+      store.set({ configuration: { ...initialState.configuration, bashWhitelist: ['ls', 'cat'] } })
+    })
+    expect(container.querySelector('textarea')?.value).toBe('ls\ncat')
+  })
+
   it('saves trimmed entries through the structured command', async () => {
     const command = vi.fn(() => Promise.resolve(ok({ type: 'command_response', commandId: '1', ok: true } as CommandResponse<unknown>)))
     await render(command)

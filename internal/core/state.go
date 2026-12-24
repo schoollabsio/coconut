@@ -15,6 +15,7 @@ type domainState struct {
 	settingsRaw          string   // private raw YAML; never serialized
 	customCredentials    map[string]customCredential
 	configurationWarning string
+	configurationNotice  string
 	app                  appState // persisted app bookkeeping (state.json)
 
 	workspacePath string
@@ -136,6 +137,7 @@ func (s *domainState) configurationPayload() protocol.ConfigurationPayload {
 		BashWhitelist:        append([]string(nil), s.settings.BashWhitelist...),
 		EnvironmentWhitelist: environmentBashWhitelist(),
 		Warning:              s.configurationWarning,
+		Notice:               s.configurationNotice,
 	}
 }
 

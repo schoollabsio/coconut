@@ -11,7 +11,7 @@ import { stripModelRef } from '../../model-ref'
  * so the panel is layout and wiring only.
  */
 export function useProviderAuth(client: BackendClient) {
-const configuration = useUIState((s) => s.configuration)
+  const configuration = useUIState((s) => s.configuration)
   const loginResult = useUIState((s) => s.auth.login?.result ?? null)
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')

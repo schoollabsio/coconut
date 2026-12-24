@@ -288,8 +288,9 @@ func TestStructuredWhitelistSaveSeparatesEnvironmentEntries(t *testing.T) {
 }
 
 // The save form only exposes id, name, contextWindow, and reasoning. Unknown
-// per-model metadata must survive an otherwise unrelated save instead of being
-// silently deleted, and models removed from the form must disappear.
+// per-model and provider-level metadata must survive an otherwise unrelated
+// save instead of being silently deleted, and models removed from the form
+// must disappear.
 func TestStructuredCustomProviderSavePreservesUnknownModelFields(t *testing.T) {
 	dir := t.TempDir()
 	legacy := "provider: myproxy\n" +
@@ -297,6 +298,8 @@ func TestStructuredCustomProviderSavePreservesUnknownModelFields(t *testing.T) {
 		"  myproxy:\n" +
 		"    baseUrl: https://proxy.example.com/v1\n" +
 		"    api: openai-completions\n" +
+		"    modelOverrides:\n" +
+		"      m2: keep-me\n" +
 		"    models:\n" +
 		"      - id: m1\n" +
 		"        name: Model One\n" +
@@ -327,6 +330,9 @@ func TestStructuredCustomProviderSavePreservesUnknownModelFields(t *testing.T) {
 	if !ok {
 		t.Fatalf("myproxy provider missing from settings: %+v", saved.Providers)
 	}
+	if override, ok := provider.Extra["modelOverrides"]; !ok || override == nil {
+		t.Fatalf("provider-level passthrough keys were lost on save: %+v", provider.Extra)
+	}
 	if len(provider.Models) != 1 {
 		t.Fatalf("models = %+v, want only the edited m1 entry", provider.Models)
 	}
@@ -350,5 +356,8 @@ func TestStructuredCustomProviderSavePreservesUnknownModelFields(t *testing.T) {
 	}
 	if !strings.Contains(string(handoff), `"security": "strict"`) || !strings.Contains(string(handoff), `"text"`) {
 		t.Fatalf("models.json lost unknown model metadata:\n%s", handoff)
+	}
+	if !strings.Contains(string(handoff), `"modelOverrides"`) {
+		t.Fatalf("models.json lost unknown provider-level metadata:\n%s", handoff)
 	}
 }

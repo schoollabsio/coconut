@@ -67,4 +67,20 @@ describe('SettingsModal sidebar', () => {
     })
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Legacy settings.yaml is invalid')
   })
+
+  it('shows the migration notice without blocking alerts', async () => {
+    store.state = {
+      ...store.state,
+      configuration: {
+        ...store.state.configuration,
+        notice: 'settings migration: moved 1 API key into the private credential store',
+      },
+    }
+    await act(async () => {
+      root.render(createElement(SettingsModal, { client: {} as BackendClient }))
+    })
+    expect(container.textContent).toContain('settings migration: moved 1 API key')
+    // A notice is informational only: it must not render as a blocking alert.
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
 })
