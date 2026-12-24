@@ -83,8 +83,9 @@ func TestScanAgents(t *testing.T) {
 
 // TestScanAgentsIsPureRead (issue #223): scanAgentsLocked never migrates or
 // mutates anything — with a legacy pre-agents layout and no .coconut/agents,
-// it returns the pure inventory (empty), leaves the filesystem untouched and
-// emits no notifications. Migration coverage lives at the lifecycle point
+// it returns the pure inventory (empty), leaves the filesystem untouched,
+// emits no notifications, and never lazily creates a Workspaces state entry.
+// Migration coverage lives at the lifecycle point
 // (ensureWorkspaceLayoutLocked) instead.
 func TestScanAgentsIsPureRead(t *testing.T) {
 	workspace := t.TempDir()
@@ -126,6 +127,73 @@ func TestScanAgentsIsPureRead(t *testing.T) {
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "agents")) {
 		t.Fatal("scan must not create .coconut/agents")
+	}
+
+	// In-memory state unchanged too: the scan only reads the Workspaces map,
+	// never inserts into it (an absent entry means "no recorded state").
+	if len(engine.state.app.Workspaces) != 0 {
+		t.Fatalf("scan must not create Workspaces entries, got %d: %+v",
+			len(engine.state.app.Workspaces), engine.state.app.Workspaces)
+	}
+}
+
+// TestScanAgentsIsPureReadInMemoryState (issue #223 + review): the pure-read
+// contract covers the in-memory engine state. The scan must not create a
+// Workspaces entry when the map lacks one, and must not mutate a recorded
+// entry.
+func TestScanAgentsIsPureReadInMemoryState(t *testing.T) {
+	workspace := t.TempDir()
+	writeFakeSession(t, filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl"), "Frontend", "fix the button", true)
+
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.state.workspacePath = workspace
+	engine.state.app.WorkspacePath = workspace
+
+	// Case 1: the map exists but has no entry for this workspace — the scan
+	// reads it as "no recorded state" and must not insert one.
+	engine.state.app.Workspaces = map[string]*workspaceState{"/other": {LastAgent: "backend"}}
+	agents := engine.scanAgentsLocked()
+	if len(agents) != 1 || agents[0].Slug != "frontend" {
+		t.Fatalf("unexpected inventory: %+v", agents)
+	}
+	if agents[0].Name != "Frontend" || agents[0].Current {
+		t.Fatalf("unrecorded workspace state must not mark a current agent: %+v", agents[0])
+	}
+	if len(engine.state.app.Workspaces) != 1 {
+		t.Fatalf("scan must not create a Workspaces entry, got %d: %+v",
+			len(engine.state.app.Workspaces), engine.state.app.Workspaces)
+	}
+	if other, _ := engine.state.app.Workspaces["/other"]; other == nil || other.LastAgent != "backend" {
+		t.Fatalf("scan must not mutate recorded workspace state: %+v", other)
+	}
+
+	// Case 2: the map HAS an entry for this workspace — the scan reads it
+	// verbatim and never writes back.
+	recorded := &workspaceState{LastAgent: "frontend"}
+	recorded.Agents = map[string]*agentState{
+		"frontend": {LastSessionFile: filepath.Join(sessionsDirFor(workspace, "frontend"), "a.jsonl")},
+	}
+	engine.state.app.Workspaces[workspace] = recorded
+
+	agents = engine.scanAgentsLocked()
+	if len(agents) != 1 || !agents[0].Current || len(agents[0].Sessions) != 1 || !agents[0].Sessions[0].Current {
+		t.Fatalf("recorded state not honored by the scan: %+v", agents)
+	}
+	if got := engine.state.app.Workspaces[workspace]; got != recorded {
+		t.Fatal("scan replaced the recorded workspace state entry")
+	}
+	if recorded.LastAgent != "frontend" || len(recorded.Agents) != 1 {
+		t.Fatal("scan mutated the recorded workspace state entry")
+	}
+	if a := recorded.Agents["frontend"]; a == nil || a.LastSessionFile == "" {
+		t.Fatalf("recorded agent state mutated: %+v", recorded.Agents)
+	}
+	if len(engine.state.app.Workspaces) != 2 {
+		t.Fatalf("scan must not add or drop Workspaces entries: %+v", engine.state.app.Workspaces)
 	}
 }
 
