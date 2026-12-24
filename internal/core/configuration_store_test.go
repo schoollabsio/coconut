@@ -210,12 +210,15 @@ func TestStructuredConfigurationInvalidYAMLWithMarkerUntouched(t *testing.T) {
 	}
 }
 
-// A backup that does not hold the current settings.yaml bytes is stale (or
-// partial): migration must stop instead of treating it as the original and
-// overwriting settings.yaml.
-func TestStructuredConfigurationMigrationRefusesStaleBackup(t *testing.T) {
+// A backup that does not hold the current settings.yaml bytes is stale:
+// settings.yaml changed after the snapshot was taken (an earlier attempt
+// rewrote the file but never completed, or the file was edited since). The
+// migration tolerates the stale snapshot and refreshes it, instead of
+// blocking startup until the user removes or restores the backup — restoring
+// a snapshot would undo a migration that already completed.
+func TestStructuredConfigurationMigrationRefreshesStaleBackup(t *testing.T) {
 	dir := t.TempDir()
-	current := "provider: myproxy\nmodel: myproxy/m9\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    models:\n      - id: m9\n"
+	current := "provider: myproxy\nmodel: myproxy/m9\nbashWhitelist: [ls]\nproviders:\n  myproxy:\n    baseUrl: https://proxy.example.com/v1\n    api: openai-completions\n    apiKey: sk-stale\n    models:\n      - id: m9\n        reasoning: false\n"
 	stale := "provider: otherproxy\nmodel: old-model\n"
 	path := filepath.Join(dir, "settings.yaml")
 	if err := os.WriteFile(path, []byte(current), 0o600); err != nil {
@@ -225,32 +228,40 @@ func TestStructuredConfigurationMigrationRefusesStaleBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, _, credentials, warning, _ := loadStructuredConfiguration(dir)
-	if warning == "" {
-		t.Fatal("migration with a stale backup returned no warning")
+	cfg, _, credentials, warning, notice := loadStructuredConfiguration(dir)
+	if warning != "" {
+		t.Fatalf("a differing backup blocked migration: %s", warning)
 	}
-	if len(cfg.Providers) != 1 {
-		t.Fatalf("unexpected provider view: %+v", cfg.Providers)
+	// The migration ran on the current file: the API key moved into the
+	// credential store, the explicit reasoning: false survived untouched, and
+	// the marker was written.
+	if len(credentials) != 1 || credentials["myproxy"].APIKey != "sk-stale" {
+		t.Fatalf("unexpected credential store: %+v", credentials)
 	}
-	if len(credentials) != 0 {
-		t.Fatalf("stale-backup migration touched the credential store: %+v", credentials)
+	if cfg.Providers["myproxy"].Models[0]["reasoning"] != false {
+		t.Fatalf("explicit reasoning: false was overwritten: %+v", cfg.Providers["myproxy"].Models[0])
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(notice, "1 API key") {
+		t.Fatalf("migration notice does not list the moved key: %q", notice)
 	}
-	if string(data) != current {
-		t.Fatal("settings.yaml was modified despite a stale backup")
-	}
+	// The refreshed backup holds the pre-rewrite bytes the migration started
+	// from, and settings.yaml no longer contains the credential.
 	backup, err := os.ReadFile(filepath.Join(dir, configurationBackupName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(backup) != stale {
-		t.Fatal("stale backup was overwritten")
+	if string(backup) != current {
+		t.Fatal("the stale backup was not refreshed to the pre-rewrite bytes")
 	}
-	if _, err := os.Stat(filepath.Join(dir, configurationMigrationMarker)); !os.IsNotExist(err) {
-		t.Fatal("stale-backup migration wrote a marker")
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "sk-stale") {
+		t.Fatal("the migrated settings still contain the API key")
+	}
+	if _, err := os.Stat(filepath.Join(dir, configurationMigrationMarker)); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -87,17 +87,22 @@ func saveCustomCredentials(configDir string, credentials map[string]customCreden
 // ensureConfigurationBackup stores a byte-for-byte copy of settings.yaml
 // before migration rewrites it. The copy is written to a temporary file and
 // atomically renamed into place, so a failed write can never leave a partial
-// backup behind. An existing backup is accepted only when it already holds
-// the current bytes (an interrupted earlier attempt); a backup that differs
-// means settings.yaml changed after the backup was created, so migration
-// stops with a warning instead of trusting a stale or partial file.
+// backup behind. An existing backup that already holds the current bytes is
+// an interrupted earlier attempt and is kept as-is. A backup that differs is
+// stale: settings.yaml changed after the snapshot was taken, so the backup is
+// refreshed to the bytes the migration is about to rewrite. Migration never
+// stops over a differing backup — the marker is absent, which means no
+// earlier attempt completed, and settings.yaml is the authoritative copy.
+// This also keeps a failed marker write from wedging startup: the next start
+// simply refreshes the stale backup and re-runs the migration.
 func ensureConfigurationBackup(configDir string, original []byte) error {
 	backup := filepath.Join(configDir, configurationBackupName)
 	if existing, err := os.ReadFile(backup); err == nil {
 		if bytes.Equal(existing, original) {
 			return nil
 		}
-		return fmt.Errorf("%s already exists but does not match settings.yaml; remove it to migrate the current file, or restore it to undo an earlier migration attempt", configurationBackupName)
+		// A differing backup is a stale snapshot; fall through and
+		// refresh it with the bytes the migration is about to rewrite.
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("configuration backup check failed: %v", err)
 	}
@@ -248,7 +253,7 @@ func loadStructuredConfiguration(configDir string) (Settings, string, map[string
 	}
 	_, problems := parseSettingsYAML(toParse)
 	if HasErrors(problems) {
-		warning := "Legacy settings.yaml is invalid; it was left untouched. Restore the backup or fix the file before using structured configuration."
+		warning := "Legacy settings.yaml is invalid; it was left untouched. Fix the file before using structured configuration."
 		return cfg, raw, credentials, warning, ""
 	}
 
