@@ -88,6 +88,13 @@ type EngineConfig struct {
 	// resolution+assembly. Tests may inject a builder that returns a
 	// sentinel spec, bypassing every concrete resolution and assembly call
 	// before the SidecarFactory seam is consulted.
+	//
+	// The signature deliberately has NO error return: the seam cannot
+	// report a resolution failure, so whatever it returns (including a
+	// zero-value LaunchSpec or an empty Binary) reaches the #192
+	// construction seam verbatim, and a construction failure surfaces
+	// through the command channels (pi_start_failed on the workspace/agent
+	// command, "sidecar restart failed" on the restart path).
 	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) piadapter.LaunchSpec
 
 	// LoginHelperResolver is the optional resolution seam for the login
@@ -97,6 +104,11 @@ type EngineConfig struct {
 	// resolution. Tests may inject a resolver that returns sentinel
 	// binary/env, so the LoginHelperFactory seam is reached with zero
 	// concrete resolution and no env-var reads.
+	//
+	// The signature deliberately has NO error return: the seam cannot
+	// report a resolution failure, so an empty binary flows verbatim
+	// into the #192 LoginHelperFactory seam, and the construction
+	// failure surfaces as helper_failed on the auth command response.
 	LoginHelperResolver func(cfg EngineConfig) (binary string, env []string)
 }
 
