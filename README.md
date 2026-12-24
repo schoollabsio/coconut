@@ -39,6 +39,12 @@ Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, 
   `.coconut/agents/<slug>/content/` (per agent, shared across its sessions)
   and is browsable from the modal header's filterable dropdown, newest
   first — even while an approval is pending.
+- **Agent env persistence** — agents persist environment setup (PATH
+  additions etc.) through the approval-gated `set_agent_env` tool into an
+  app-managed env file in the app config directory (keyed by workspace +
+  agent slug, never inside the workspace — a hostile repository cannot ship
+  one that run commands would execute). Only content the user approves is
+  ever applied to `run` commands; see `pi-extension/README.md`.
 
 ## Develop
 

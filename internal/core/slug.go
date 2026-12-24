@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jschool/coconut/internal/bundled"
 )
 
 // ---------------------------------------------------------------------------
@@ -147,7 +149,7 @@ func applyPendingRename(workspace, slug string, a *agentState) (string, error) {
 // dir must be a real directory inside the resolved workspace, or the move is
 // cancelled and state is left untouched.
 func adoptLegacySessionFile(workspace, slug string, a *agentState) error {
-	if a.LastSessionFile == "" || !fileExists(a.LastSessionFile) {
+	if a.LastSessionFile == "" || !bundled.RegularFile(a.LastSessionFile) {
 		return nil
 	}
 	root := filepath.Join(workspace, ".coconut", "agents") + string(filepath.Separator)
@@ -162,7 +164,7 @@ func adoptLegacySessionFile(workspace, slug string, a *agentState) error {
 	if _, err := w.verifyContainedDir(filepath.Dir(dst)); err != nil {
 		return err // escape: cancel the move, state untouched
 	}
-	if fileExists(dst) {
+	if bundled.RegularFile(dst) {
 		return nil // name clash: leave the original where it is
 	}
 	if err := os.Rename(a.LastSessionFile, dst); err != nil {

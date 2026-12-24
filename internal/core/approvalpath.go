@@ -146,11 +146,17 @@ func canonicalizeSymlinks(abs string) string {
 
 // isInsideWorkspace reports whether an already-canonical path is the workspace
 // itself or lies inside it. String containment only — callers canonicalize
-// first, so no `..` or symlink spelling survives.
+// first, so no `..` or symlink spelling survives. A workspace at the
+// filesystem root ("/") must not build a "//" prefix (everything would
+// classify as outside): the separator is only appended when missing.
 func (e *Engine) isInsideWorkspace(canonical string) bool {
 	ws := e.workspaceRoot()
 	if canonical == ws {
 		return true
 	}
-	return strings.HasPrefix(canonical, ws+string(os.PathSeparator))
+	prefix := ws
+	if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
+		prefix += string(os.PathSeparator)
+	}
+	return strings.HasPrefix(canonical, prefix)
 }

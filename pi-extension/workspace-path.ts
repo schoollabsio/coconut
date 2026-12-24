@@ -90,9 +90,13 @@ export function canonicalizeTarget(cwd: string, p: string): string {
 /**
  * True when `target` (already canonicalized) is the workspace itself or lies
  * inside it. String containment only — the caller canonicalizes first, so no
- * `..` or symlink spelling can survive here.
+ * `..` or symlink spelling can survive here. A workspace at the filesystem
+ * root ("/") must not build a "//" prefix (every absolute path would classify
+ * as outside): the separator is only appended when missing.
  */
 export function isInsideWorkspace(target: string, workspace: string): boolean {
 	const ws = workspace.length > 1 && workspace.endsWith(sep) ? workspace.slice(0, -1) : workspace;
-	return target === ws || target.startsWith(ws + sep);
+	if (target === ws) return true;
+	const prefix = ws.endsWith(sep) ? ws : ws + sep;
+	return target.startsWith(prefix);
 }

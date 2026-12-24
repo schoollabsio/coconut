@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jschool/coconut/internal/bundled"
 )
 
 func TestSlugify(t *testing.T) {
@@ -93,7 +95,7 @@ func TestApplyPendingRename(t *testing.T) {
 			t.Fatalf("effective slug = %q, pending = %q", got, a.PendingSlug)
 		}
 		moved := filepath.Join(sessionsDirFor(workspace, "new-name"), "2026-01-01_abc.jsonl")
-		if a.LastSessionFile != moved || !fileExists(moved) {
+		if a.LastSessionFile != moved || !bundled.RegularFile(moved) {
 			t.Fatalf("transcript not moved: %q", a.LastSessionFile)
 		}
 		if dirExists(agentDirFor(workspace, "old-name")) {
@@ -116,7 +118,7 @@ func TestApplyPendingRename(t *testing.T) {
 		if got, err := applyPendingRename(workspace, "alpha", a); got != "alpha" || err != nil {
 			t.Fatalf("collision should keep old slug, got %q", got)
 		}
-		if a.LastSessionFile != oldFile || !fileExists(oldFile) {
+		if a.LastSessionFile != oldFile || !bundled.RegularFile(oldFile) {
 			t.Fatal("existing transcript must stay put on collision")
 		}
 	})
@@ -151,7 +153,7 @@ func TestMigrateLegacyLayout(t *testing.T) {
 	}
 
 	moved := filepath.Join(sessionsDirFor(workspace, "primary"), "s.jsonl")
-	if !fileExists(moved) {
+	if !bundled.RegularFile(moved) {
 		t.Fatal("legacy session not moved into agents layout")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "sessions")) {
@@ -206,10 +208,10 @@ func TestAdoptLegacySessionFile(t *testing.T) {
 	}
 
 	want := filepath.Join(sessionsDirFor(workspace, "primary"), "old.jsonl")
-	if a.LastSessionFile != want || !fileExists(want) {
+	if a.LastSessionFile != want || !bundled.RegularFile(want) {
 		t.Fatalf("legacy file not adopted: %q", a.LastSessionFile)
 	}
-	if fileExists(legacy) {
+	if bundled.RegularFile(legacy) {
 		t.Fatal("original should be moved, not copied")
 	}
 
