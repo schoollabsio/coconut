@@ -4,6 +4,7 @@
  * section component.
  */
 import { DISCOVERABLE_APIS, type DraftForm } from './custom-provider-utils'
+import { CustomProviderModelFields } from './custom-provider-model-fields'
 
 const INPUT_CLASS =
   'w-full rounded-lg border border-line bg-base px-3 py-2 text-xs text-ink outline-none focus:border-accent/60 disabled:opacity-50'
@@ -26,6 +27,10 @@ export function ProviderForm({
   onSave: () => void
 }) {
   const discoverable = DISCOVERABLE_APIS.has(form.api)
+  const updateModel = (index: number, patch: Partial<(typeof form.models)[number]>) => {
+    onChange({ models: form.models.map((model, i) => (i === index ? { ...model, ...patch } : model)) })
+  }
+  const updateModels = (models: DraftForm['models']) => onChange({ models })
   return (
     <div className="rounded-xl border border-line bg-base/60 p-3 space-y-2.5">
       <div className="grid grid-cols-2 gap-2.5">
@@ -87,6 +92,17 @@ export function ProviderForm({
           className={INPUT_CLASS}
         />
       </label>
+      {form.hasApiKey && (
+        <label className="flex items-center gap-2 text-xs text-mute">
+          <input
+            type="checkbox"
+            checked={form.clearApiKey}
+            onChange={(e) => onChange({ clearApiKey: e.target.checked })}
+            disabled={busy}
+          />
+          Remove saved token
+        </label>
+      )}
       <label className="block space-y-1">
         <span className="text-xs text-mute">Extra headers (optional, one “Key: value” per line)</span>
         <textarea
@@ -98,19 +114,13 @@ export function ProviderForm({
           className={INPUT_CLASS}
         />
       </label>
-      {form.models.length > 0 && (
-        <div className="text-xs text-faint">
-          {form.models.length} models{discoverable ? ' — replaced by discovery on save' : ' — edit in Advanced'}
-        </div>
-      )}
-      {discoverable && form.models.length === 0 && (
-        <div className="text-xs text-faint">models will be discovered automatically on save</div>
-      )}
-      {!discoverable && (
-        <div className="text-xs text-faint">
-          this API format does not auto-discover — add models in the Advanced pane after saving
-        </div>
-      )}
+      <CustomProviderModelFields
+        form={form}
+        busy={busy}
+        discoverable={discoverable}
+        onModelChange={updateModel}
+        onModelsChange={updateModels}
+      />
       {error && <div className="text-xs text-danger">{error}</div>}
       <div className="flex justify-end gap-2">
         <button

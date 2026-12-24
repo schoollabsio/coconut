@@ -17,7 +17,6 @@ vi.mock('../../bindings/github.com/jschool/coconut/index.js', () => ({
   App: { Command: vi.fn(), RequestSnapshot: vi.fn() },
 }))
 
-const BASE_YAML = 'provider: anthropic\nmodel: anthropic/claude-x\n'
 
 const STATUS: AuthStatusResult = {
   providers: [
@@ -79,8 +78,7 @@ describe('ProviderModelCombobox DOM', () => {
         const models = MODELS[payload?.provider ?? ''] ?? []
         return Promise.resolve({ ok: true, payload: { models } })
       }
-      if (name === Cmd.SettingsGet) return Promise.resolve({ ok: true, payload: { yaml: BASE_YAML } })
-      if (name === Cmd.SettingsSave) return Promise.resolve({ ok: true, payload: { valid: true, problems: [] } })
+      if (name === Cmd.ConfigurationSelect) return Promise.resolve({ ok: true, payload: {} })
       return Promise.reject(new Error(`unexpected command: ${name}`))
     })
     const client = { command, onMessage: vi.fn(() => () => {}) } as unknown as BackendClient
@@ -99,7 +97,7 @@ describe('ProviderModelCombobox DOM', () => {
     h.container.remove()
     store.setAuthStatus(null)
     store.clearAuthModels()
-    store.set({ settingsDraft: null, thinkingLevel: '' })
+    store.set({ thinkingLevel: '' })
     vi.restoreAllMocks()
   })
 
@@ -155,7 +153,7 @@ describe('ProviderModelCombobox DOM', () => {
     expect(h.listbox()?.textContent).toContain('no matches')
   })
 
-  it('Enter picks the highlighted model through settings.save', async () => {
+  it('Enter picks the highlighted model through configuration.select', async () => {
     await render()
     await open()
     type(h.search(), 'gpt')
@@ -164,11 +162,9 @@ describe('ProviderModelCombobox DOM', () => {
       key(h.search(), 'Enter')
     })
     expect(h.listbox()).toBeNull() // the popover closes on pick
-    const save = h.command.mock.calls.find((c) => c[0] === Cmd.SettingsSave)
+    const save = h.command.mock.calls.find((c) => c[0] === Cmd.ConfigurationSelect)
     expect(save).toBeDefined()
-    const yaml = (save?.[1] as { yaml: string }).yaml
-    expect(yaml).toContain('openai')
-    expect(yaml).toContain('gpt-4o')
+    expect(save?.[1]).toEqual({ provider: 'openai', model: 'gpt-4o' })
   })
 
   it('Escape closes the popover and returns focus to the button', async () => {

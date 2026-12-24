@@ -1,36 +1,62 @@
-// Custom-provider wire shapes (providers: entries in settings.yaml — issue
-// #105). Kept out of src/protocol.ts so that file stays under its max-lines
-// ratchet; protocol.ts re-exports these types so existing imports from
-// '../../protocol' keep working unchanged.
+// Secret-free custom-provider wire shapes. Credentials are entered in local
+// form state and sent only to the backend; list responses never contain them.
 import type { AuthModel } from './protocol'
 
-/** One custom provider as the settings UI sees it (mirrors internal/protocol). */
 export interface CustomProviderInfo {
-  id: string; name?: string
-  baseUrl?: string; api?: string; apiKey?: string
-  /** Entry fields the form does not edit; carried through saves verbatim
-   *  (authHeader flag, Extra passthrough keys, raw per-model maps with
-   *  arbitrary keys like name/contextWindow) so edits never drop them. */
+  id: string
+  name?: string
+  baseUrl?: string
+  api?: string
+  hasApiKey: boolean
+  protectedHeaders?: string[]
   authHeader?: boolean
-  extra?: Record<string, unknown>
-  headers?: Record<string, string>; models?: AuthModel[]
-  rawModels?: Record<string, unknown>[]
+  headers?: Record<string, string>
+  models?: AuthModel[]
 }
 
 export interface CustomProviderListResult {
   providers: CustomProviderInfo[]
-  apis: string[] // pi's known API formats (the add/edit form's dropdown)
-  builtinIds: string[] // built-in provider ids a custom id must not shadow
+  apis: string[]
+  builtinIds: string[]
 }
 
 export interface CustomProviderDiscoverPayload {
-  baseUrl: string; api: string; apiKey?: string
-  /** Mirrors the entry's authHeader: discovery must not send an
-   *  Authorization header when the provider disabled it. */
+  baseUrl: string
+  api: string
+  /** Request-only compatibility for a newly entered, not-yet-saved token. */
+  apiKey?: string
+  /** Prefer this so the backend can supply an already-saved credential. */
+  providerId?: string
   authHeader?: boolean
   headers?: Record<string, string>
 }
 
+export interface CustomProviderModelInput {
+  id: string
+  name?: string
+  contextWindow?: number
+  /** Omitted means default on; false is an explicit unchecked value. */
+  reasoning?: boolean
+}
+
+export interface CustomProviderSavePayload {
+  id: string
+  originalId?: string
+  name?: string
+  baseUrl: string
+  api: string
+  authHeader?: boolean
+  /** Empty preserves a saved token; clearApiKey explicitly removes it. */
+  apiKey?: string
+  clearApiKey?: boolean
+  headers?: Record<string, string>
+  models: CustomProviderModelInput[]
+}
+
+export interface CustomProviderRemovePayload {
+  id: string
+}
+
 export interface CustomProviderDiscoverResult {
-  models: AuthModel[] // discovered ids, reasoning:false
+  models: AuthModel[] // discovered ids default to reasoning:true
 }

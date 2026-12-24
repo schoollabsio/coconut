@@ -44,13 +44,13 @@ func TestDiscoverModelsOpenAIWrapped(t *testing.T) {
 	if gotPath != "/v1/models" {
 		t.Errorf("path = %q", gotPath)
 	}
-	// Deduped + sorted, reasoning off.
+	// Deduped + sorted, with Reasoning enabled by default.
 	if len(models) != 2 || models[0].ID != "alpha" || models[1].ID != "zephyr" {
 		t.Fatalf("models = %+v", models)
 	}
 	for _, m := range models {
-		if m.Reasoning {
-			t.Errorf("discovered model %q must have reasoning:false", m.ID)
+		if !m.Reasoning {
+			t.Errorf("discovered model %q must have reasoning:true", m.ID)
 		}
 	}
 }
@@ -151,11 +151,11 @@ func TestDiscoverModelsAuthHeaderFlag(t *testing.T) {
 // stubTransport is an in-memory http.RoundTripper: discovery runs against
 // it directly, with no listening server involved.
 type stubTransport struct {
-	status  int
-	body    string
-	err     error
-	got     *http.Request
-	calls   int
+	status int
+	body   string
+	err    error
+	got    *http.Request
+	calls  int
 }
 
 func (s *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -206,8 +206,8 @@ func TestDiscoverModelsInjectsHTTPClient(t *testing.T) {
 		t.Fatalf("models = %+v, want deduped+sorted alpha,zephyr", models)
 	}
 	for _, m := range models {
-		if m.Reasoning {
-			t.Errorf("discovered model %q must have reasoning:false", m.ID)
+		if !m.Reasoning {
+			t.Errorf("discovered model %q must have reasoning:true", m.ID)
 		}
 	}
 }
@@ -246,12 +246,12 @@ func TestDiscoverModelsInjectedHTTPErrors(t *testing.T) {
 	}, &http.Client{Transport: stub}); err == nil || !strings.Contains(err.Error(), "dial exploded") {
 		t.Fatalf("err = %v, want wrapped transport error", err)
 	}
-	// Non-200 response propagates with status + truncated body.
-	stub = &stubTransport{status: http.StatusUnauthorized, body: "nope"}
+	// Non-200 response propagates status without returning a secret-bearing body.
+	stub = &stubTransport{status: http.StatusUnauthorized, body: "nope sk-secret"}
 	if _, err := discoverModels(context.Background(), protocol.CustomProviderDiscoverPayload{
 		BaseURL: "https://provider.test", API: "openai-completions",
-	}, &http.Client{Transport: stub}); err == nil || !strings.Contains(err.Error(), "Unauthorized") {
-		t.Fatalf("err = %v, want 401 Unauthorized discovery error", err)
+	}, &http.Client{Transport: stub}); err == nil || !strings.Contains(err.Error(), "Unauthorized") || strings.Contains(err.Error(), "sk-secret") {
+		t.Fatalf("err = %v, want redacted 401 Unauthorized discovery error", err)
 	}
 }
 
@@ -268,11 +268,25 @@ func TestDiscoveryClientSeamDefaults(t *testing.T) {
 	}
 }
 
-func TestCmdCustomProviderDiscoverOffActorUsesInjectedClient(t *testing.T) {
-	// The off-actor path is wired to EngineConfig.HTTPClient: discovery
-	// runs through the stub transport with no live server.
+func TestCmdCustomProviderDiscoverUsesSavedCredentials(t *testing.T) {
 	dir := t.TempDir()
 	stub := &stubTransport{status: http.StatusOK, body: `[{"id":"m-stub"}]`}
+	settings := `provider: myproxy
+providers:
+  myproxy:
+    baseUrl: https://provider.test/v1
+    api: openai-responses
+    headers:
+      X-Tenant: blue
+`
+	if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCustomCredentials(dir, map[string]customCredential{
+		"myproxy": {APIKey: "sk-saved", Headers: map[string]string{"Authorization": "Bearer saved-secret"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	e, err := NewEngine(EngineConfig{
 		ConfigDir:  dir,
 		Emit:       func(any) {},
@@ -282,10 +296,10 @@ func TestCmdCustomProviderDiscoverOffActorUsesInjectedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(protocol.CustomProviderDiscoverPayload{
-		BaseURL: "https://provider.test/v1", API: "openai-responses",
-	})
-	respBytes := e.handleCustomProviderDiscoverOffActor(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload})
+	payload, _ := json.Marshal(protocol.CustomProviderDiscoverPayload{ProviderID: "myproxy"})
+	respCh := make(chan []byte, 1)
+	e.cmdCustomProviderDiscover(protocol.Command{Name: protocol.CmdCustomProviderDiscover, Payload: payload}, respCh)
+	respBytes := <-respCh
 	var resp protocol.CommandResponse
 	if err := json.Unmarshal(respBytes, &resp); err != nil {
 		t.Fatal(err)
@@ -298,11 +312,14 @@ func TestCmdCustomProviderDiscoverOffActorUsesInjectedClient(t *testing.T) {
 	if err := json.Unmarshal(pb, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Models) != 1 || result.Models[0].ID != "m-stub" {
+	if len(result.Models) != 1 || result.Models[0].ID != "m-stub" || !result.Models[0].Reasoning {
 		t.Fatalf("models = %+v", result.Models)
 	}
 	if stub.got == nil || stub.got.URL.Path != "/v1/models" {
 		t.Fatalf("stub request = %+v, want path /v1/models", stub.got)
+	}
+	if stub.got.Header.Get("Authorization") != "Bearer saved-secret" || stub.got.Header.Get("X-Tenant") != "blue" {
+		t.Fatalf("saved credentials/headers were not used: %+v", stub.got.Header)
 	}
 }
 
@@ -376,32 +393,17 @@ providers:
 		t.Fatalf("providers = %+v", result.Providers)
 	}
 	p := result.Providers[0]
-	if p.APIKey != "sk-x" || p.Headers["X-Tenant"] != "blue" {
+	if !p.HasAPIKey || p.Headers["X-Tenant"] != "blue" {
 		t.Errorf("entry not fully reported: %+v", p)
+	}
+	if strings.Contains(string(pb), "sk-x") {
+		t.Fatal("list response exposed the API key")
 	}
 	if len(p.Models) != 2 || !p.Models[1].Reasoning {
 		t.Errorf("models not reported: %+v", p.Models)
 	}
-	// Passthrough fields the form does not edit must be reported verbatim,
-	// so a structured save round-trips the whole entry (regression: the UI
-	// used to rewrite the entry from the fixed form shape and drop them).
 	if p.AuthHeader == nil || *p.AuthHeader {
 		t.Errorf("authHeader = %v, want false", p.AuthHeader)
-	}
-	if cw, ok := p.Extra["contextWindow"].(float64); !ok || cw != 128000 {
-		t.Errorf("extra contextWindow = %v, want 128000", p.Extra["contextWindow"])
-	}
-	if len(p.RawModels) != 2 {
-		t.Fatalf("rawModels = %+v", p.RawModels)
-	}
-	if p.RawModels[0]["name"] != "Model One" {
-		t.Errorf("raw model name = %v", p.RawModels[0]["name"])
-	}
-	if cw, ok := p.RawModels[0]["contextWindow"].(float64); !ok || cw != 32000 {
-		t.Errorf("raw model contextWindow = %v", p.RawModels[0]["contextWindow"])
-	}
-	if _, ok := p.RawModels[1]["reasoning"]; !ok {
-		t.Errorf("raw model 2 missing reasoning: %+v", p.RawModels[1])
 	}
 	// Form metadata: known APIs + built-in ids.
 	if len(result.APIs) == 0 || len(result.BuiltinIDs) == 0 {
@@ -611,11 +613,5 @@ bashWhitelist: [ls]
 	}
 	if models[1].ID != "spaced-colon" {
 		t.Errorf("model 1 = %+v, want id spaced-colon (space before colon)", models[1])
-	}
-	// The raw model maps round-trip so a panel edit re-emits the entries
-	// instead of deleting them.
-	raw := result.Providers[0].RawModels
-	if len(raw) != 2 || raw[0]["id"] != "my-model" || raw[1]["id"] != "spaced-colon" {
-		t.Errorf("rawModels = %+v", raw)
 	}
 }

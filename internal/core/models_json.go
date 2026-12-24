@@ -11,6 +11,10 @@ import (
 // prepareSidecarConfig materializes the sidecar's isolated config dir from
 // settings.yaml: provider endpoint definitions go to models.json.
 // (The API key for built-in providers travels via env, not a file.)
+func prepareSidecarConfigWithCredentials(configDir string, cfg Settings, credentials map[string]customCredential) error {
+	return prepareSidecarConfig(configDir, withCustomCredentials(cfg, credentials))
+}
+
 func prepareSidecarConfig(configDir string, cfg Settings) error {
 	dir := filepath.Join(configDir, "agent")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -74,11 +78,18 @@ func writeModelsJSON(dir string, cfg Settings) error {
 	// each sidecar boot materializes it — rewriting identical bytes is
 	// churn, and a concurrent reader could otherwise catch a torn write.
 	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fmt.Errorf("sidecar config: chmod models.json: %w", err)
+		}
 		return nil
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return fmt.Errorf("sidecar config: write models.json: %w", err)
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("sidecar config: chmod models.json temp file: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)

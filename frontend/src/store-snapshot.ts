@@ -35,7 +35,7 @@ export function snapshotPatch(prev: UIState, snap: SnapshotMessage): Partial<UIS
     pendingApprovals: [...s.pendingApprovals],
     focusedApprovalId,
     focusedToolCallId: reconcileToolFocus(focusedApprovalId, prev, s),
-    settingsYaml: s.settingsYaml,
+configuration: s.settings,
     thinkingLevel: s.thinkingLevel ?? '',
     // Backend truth, carried wholesale — including a snapshot that reports
     // `update` with an empty releaseUrl (kept verbatim; the slice is never

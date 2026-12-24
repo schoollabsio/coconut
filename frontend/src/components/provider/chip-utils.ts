@@ -6,8 +6,7 @@
 import { BackendClient } from '../../backend'
 import { type AuthModel, type AuthStatusResult } from '../../protocol'
 import { modelDisplayName, resolveModelId } from '../../model-ref'
-import { withProviderModel } from '../../yaml-patch'
-import { persistSettingsPatch } from './settings-persist'
+import { saveProviderModel } from './apply-provider-model'
 import { store } from '../../store'
 
 export function activeSelection(status: AuthStatusResult | null) {
@@ -39,15 +38,10 @@ export function dotClass(configured: boolean): string {
 }
 
 /**
- * Pull the freshest YAML, guard against a dirty Advanced-pane draft (it lives
- * only in the store — the on-disk YAML never includes it), then save the new
- * selection, through the shared settings persist round trip. Failures surface
- * as notifications, never as throws: the draft-guard refusal is a warning,
- * read and save failures are errors.
+ * Save the new provider/model selection through the structured backend
+ * command. Failures surface as notifications, never as throws.
  */
 export async function saveSelection(client: BackendClient, provider: string, model: string | null): Promise<void> {
-  const result = await persistSettingsPatch(client, (yaml) => withProviderModel(yaml, provider, model))
-  if (!result.ok) {
-    store.pushNotification(result.kind === 'draft-guard' ? 'warning' : 'error', result.message)
-  }
+  const message = await saveProviderModel(client, provider, model ?? '')
+  if (message) store.pushNotification('error', message)
 }

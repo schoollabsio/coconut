@@ -1,22 +1,23 @@
 import { useEffect, useState } from 'react'
 import { BackendClient } from '../backend'
 import { store, useUIState } from '../store'
-import { AdvancedPanel } from './advanced-panel'
+import { BashCliPanel } from './bash-cli-panel'
 import { ProviderPanel } from './provider/provider-panel'
 import { UpdatesPanel } from './settings-updates'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faXmark } from '@fortawesome/free-solid-svg-icons'
 
-type Panel = 'provider' | 'advanced' | 'updates'
+type Panel = 'provider' | 'bash' | 'updates'
 
 /**
  * Settings modal: sidebar layout (not tabs).
  *   Provider — structured provider/model/auth UI (default)
- *   Advanced — the raw settings.yaml editor with live validation
+ *   Bash / CLI — structured command whitelist
  *   Updates  — stamped version + check/install/open-release (issue #103)
  */
 export function SettingsModal({ client }: { client: BackendClient }) {
   const open = useUIState((s) => s.settingsOpen)
+  const configurationWarning = useUIState((s) => s.configuration.warning)
   const [panel, setPanel] = useState<Panel>('provider')
 
   // Default back to the Provider panel each time the modal opens.
@@ -62,10 +63,10 @@ export function SettingsModal({ client }: { client: BackendClient }) {
         <div className="w-40 shrink-0 border-r border-line bg-base/40 p-2 flex flex-col gap-1">
           <div className="px-2 py-1.5 text-xs font-mono uppercase tracking-wider text-faint">settings</div>
           {navBtn('provider', 'Provider')}
-          {navBtn('advanced', 'Advanced')}
+          {navBtn('bash', 'Bash / CLI')}
           {navBtn('updates', 'Updates')}
           <div className="mt-auto px-2 py-1.5 text-xs leading-relaxed text-faint">
-            credentials live in pi's credential store, not this app
+            credentials are stored by the backend and never shown here
           </div>
         </div>
 
@@ -76,14 +77,21 @@ export function SettingsModal({ client }: { client: BackendClient }) {
               <FontAwesomeIcon icon={faXmark} className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 min-h-0">
-            {panel === 'provider' ? (
-              <ProviderPanel client={client} />
-            ) : panel === 'advanced' ? (
-              <AdvancedPanel client={client} />
-            ) : (
-              <UpdatesPanel client={client} />
-            )}
+          <div className="flex-1 min-h-0 flex flex-col">
+            {configurationWarning ? (
+              <div role="alert" className="shrink-0 border-b border-warn/30 bg-warn/10 px-5 py-2 text-xs text-warn">
+                {configurationWarning}
+              </div>
+            ) : null}
+            <div className="flex-1 min-h-0">
+              {panel === 'provider' ? (
+                <ProviderPanel client={client} />
+              ) : panel === 'bash' ? (
+                <BashCliPanel client={client} />
+              ) : (
+                <UpdatesPanel client={client} />
+              )}
+            </div>
           </div>
         </div>
       </div>

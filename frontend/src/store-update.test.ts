@@ -28,7 +28,7 @@ function snap(state: Partial<SnapshotMessage['state']> = {}, seq = 7): SnapshotM
       agent: { status: 'idle', messages: [], toolCalls: [] },
       content: null,
       pendingApprovals: [],
-      settingsYaml: '',
+      settings: { provider: 'anthropic', model: '', bashWhitelist: [] },
       ...state,
     },
   }

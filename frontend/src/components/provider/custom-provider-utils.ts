@@ -1,8 +1,3 @@
-/**
- * Pure logic behind the custom-providers section (issue #105): validation,
- * header parsing, draft building, and the settings round trips. Kept free of
- * React so it's unit-testable; the component is wiring only.
- */
 import { BackendClient } from '../../backend'
 import {
   Cmd,
@@ -11,31 +6,25 @@ import {
   type CustomProviderDiscoverResult,
   type CustomProviderInfo,
   type CustomProviderListResult,
+  type CustomProviderModelInput,
+  type CustomProviderSavePayload,
 } from '../../protocol'
 import { isTrustedHttpUrl } from '../../url-validation'
-import { upsertProvider, type CustomProviderDraft } from '../../yaml-patch'
-import { persistSettingsPatch } from './settings-persist'
 
-/** API formats the backend auto-discovers (mirrors internal/core/discovery.go). */
 export const DISCOVERABLE_APIS = new Set(['openai-completions', 'openai-responses'])
 
-/** The add/edit form's state. `authHeader`/`extra` carry entry fields the
- *  form does not surface, untouched, so saves round-trip the whole entry. */
 export interface DraftForm {
-  /** null = adding a new provider; otherwise the id being edited. */
   editingId: string | null
   id: string
   name: string
   baseUrl: string
   api: string
   apiKey: string
-  /** Raw header lines, one `Key: value` per line. */
   headersText: string
-  /** `raw` is the model entry's original map — arbitrary per-model keys
-   *  (name, contextWindow, …) travel with the draft back to the YAML. */
-  models: { id: string; reasoning?: boolean; raw?: Record<string, unknown> }[]
+  models: CustomProviderModelInput[]
   authHeader?: boolean
-  extra?: Record<string, unknown>
+  hasApiKey: boolean
+  clearApiKey: boolean
 }
 
 export const EMPTY_FORM: DraftForm = {
@@ -47,10 +36,10 @@ export const EMPTY_FORM: DraftForm = {
   apiKey: '',
   headersText: '',
   models: [],
+  hasApiKey: false,
+  clearApiKey: false,
 }
 
-/** Pre-fill the form from an existing provider. Model rows prefer the raw
- *  maps when present (per-model keys survive the edit round trip). */
 export function formFromProvider(p: CustomProviderInfo): DraftForm {
   return {
     editingId: p.id,
@@ -58,28 +47,20 @@ export function formFromProvider(p: CustomProviderInfo): DraftForm {
     name: p.name ?? '',
     baseUrl: p.baseUrl ?? '',
     api: p.api ?? 'openai-completions',
-    apiKey: p.apiKey ?? '',
-    headersText: Object.entries(p.headers ?? {})
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('\n'),
-    models: formModels(p),
+    apiKey: '',
+    headersText: headersToText(p.headers),
+    models: (p.models ?? []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      contextWindow: m.contextWindow,
+      reasoning: m.reasoning ?? true,
+    })),
     authHeader: p.authHeader,
-    extra: p.extra,
+    hasApiKey: p.hasApiKey,
+    clearApiKey: false,
   }
 }
 
-function formModels(p: CustomProviderInfo): DraftForm['models'] {
-  if (p.rawModels && p.rawModels.length > 0) {
-    return p.rawModels.map((raw) => ({
-      id: typeof raw.id === 'string' ? raw.id : '',
-      reasoning: raw.reasoning === true,
-      raw,
-    }))
-  }
-  return (p.models ?? []).map((m) => ({ id: m.id, reasoning: m.reasoning }))
-}
-
-/** Parse the headers textarea into a map; a string result is the error. */
 export function parseHeaders(text: string): Record<string, string> | string {
   const out: Record<string, string> = {}
   for (const raw of text.split('\n')) {
@@ -92,63 +73,41 @@ export function parseHeaders(text: string): Record<string, string> | string {
   return out
 }
 
-/** Client-side pre-checks; returns the message to show, or null when OK. */
+export function headersToText(headers: Record<string, string> | undefined): string {
+  return Object.entries(headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n')
+}
+
 export function validateForm(form: DraftForm, builtinIds: string[]): string | null {
   const id = form.id.trim()
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(id)) {
     return 'provider id must be letters, digits, dot, dash or underscore'
   }
-  // Built-in id shadowing is deliberately enforced HERE only: overriding a
-  // built-in's endpoint via a providers: entry is documented built-in
-  // behavior (the shipped settings template ships an `anthropic:` override
-  // example for corporate proxies), so a backend validation error would
-  // break hand-edited overrides. The UI flow just must not create them.
-  if (builtinIds.includes(id)) {
-    return `"${id}" is a built-in provider id — custom ids must not shadow it`
-  }
-  if (!isTrustedHttpUrl(form.baseUrl)) {
-    return 'base URL must be a valid http(s) URL'
-  }
+  if (builtinIds.includes(id)) return `"${id}" is a built-in provider id — custom ids must not shadow it`
+  if (!isTrustedHttpUrl(form.baseUrl)) return 'base URL must be a valid http(s) URL'
   const headers = parseHeaders(form.headersText)
   if (typeof headers === 'string') return headers
+  const blankModel = form.models.findIndex((model) => model.id.trim() === '')
+  if (blankModel >= 0) return `model ${blankModel + 1} needs an id`
   return null
 }
 
-/** Build the YAML draft from a validated form (headers already parsed).
- *  authHeader/extra ride along untouched; model entries keep their raw maps. */
-export function buildDraft(form: DraftForm, headers: Record<string, string>, models: DraftForm['models']): CustomProviderDraft {
+export function buildSavePayload(
+  form: DraftForm,
+  headers: Record<string, string>,
+  models: CustomProviderModelInput[],
+): CustomProviderSavePayload {
   return {
     id: form.id.trim(),
+    originalId: form.editingId ?? undefined,
     name: form.name.trim() || undefined,
     baseUrl: form.baseUrl.trim(),
     api: form.api,
-    apiKey: form.apiKey.trim() || undefined,
     authHeader: form.authHeader,
+    apiKey: form.apiKey.trim() || undefined,
+    clearApiKey: form.clearApiKey || undefined,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
-    extra: form.extra,
-    models,
+    models: models.map((m) => ({ ...m, reasoning: m.reasoning ?? true })),
   }
-}
-
-/** The draft for an existing provider with freshly discovered models.
- *  Models are replaced wholesale (product decision); the entry's non-model
- *  fields (authHeader, Extra) still round-trip. */
-export function draftWithModels(p: CustomProviderInfo, models: DraftForm['models']): CustomProviderDraft {
-  return {
-    id: p.id,
-    name: p.name || undefined,
-    baseUrl: p.baseUrl ?? '',
-    api: p.api ?? '',
-    apiKey: p.apiKey || undefined,
-    authHeader: p.authHeader,
-    headers: headersOrUndefined(p.headers),
-    extra: p.extra,
-    models,
-  }
-}
-
-function headersOrUndefined(h: Record<string, string> | undefined): Record<string, string> | undefined {
-  return h && Object.keys(h).length > 0 ? h : undefined
 }
 
 export function discoverPayload(form: DraftForm, headers: Record<string, string>): CustomProviderDiscoverPayload {
@@ -156,12 +115,12 @@ export function discoverPayload(form: DraftForm, headers: Record<string, string>
     baseUrl: form.baseUrl.trim(),
     api: form.api,
     apiKey: form.apiKey.trim() || undefined,
+    providerId: form.editingId ?? undefined,
     authHeader: form.authHeader,
-    headers: headersOrUndefined(headers),
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
   }
 }
 
-/** The provider being edited, if it is still in the listed set. */
 export function editedProvider(
   meta: CustomProviderListResult | null | undefined,
   editingId: string | null,
@@ -169,19 +128,11 @@ export function editedProvider(
   return editingId === null ? undefined : (meta?.providers ?? []).find((p) => p.id === editingId)
 }
 
-/** Auto-discovery runs on add, or when the endpoint/API actually changed on
- *  edit — otherwise the hand-added models and their reasoning flags persist
- *  as-is instead of being replaced wholesale. Only the two OpenAI-compatible
- *  formats are discoverable. */
 export function shouldDiscover(form: DraftForm, original: CustomProviderInfo | undefined): boolean {
   if (!DISCOVERABLE_APIS.has(form.api)) return false
-  if (original === undefined) return true // adding, or the edited id is stale
+  if (original === undefined) return true
   return (original.baseUrl || '') !== form.baseUrl.trim() || original.api !== form.api
 }
-
-// ---------------------------------------------------------------------------
-// Backend round trips
-// ---------------------------------------------------------------------------
 
 export type DiscoverOutcome = { ok: true; models: AuthModel[] } | { ok: false; message: string }
 
@@ -195,25 +146,20 @@ export async function discover(client: BackendClient, payload: CustomProviderDis
   }
 }
 
-/**
- * Read the freshest YAML, guard against a dirty Advanced-pane draft (it lives
- * only in the store), apply the patch, and save through settings.save — the
- * shared round trip (issue #187), which also owns the serialization so
- * concurrent mutations each read the post-previous-save YAML. The backend
- * re-validates; problems come back as the message to show. Resolves to null
- * on success.
- */
-export function persist(client: BackendClient, patch: (yaml: string) => string): Promise<string | null> {
-  return persistSettingsPatch(client, patch).then((result) => (result.ok ? null : result.message))
+export async function saveProvider(client: BackendClient, payload: CustomProviderSavePayload): Promise<string | null> {
+  try {
+    const resp = await client.command(Cmd.CustomProviderSave, payload)
+    return resp.ok ? null : resp.error?.message ?? 'provider save failed'
+  } catch (err) {
+    return String(err)
+  }
 }
 
-/** Persist a provider upsert (used by save and refresh-models). */
-export function persistUpsert(client: BackendClient, draft: CustomProviderDraft): Promise<string | null> {
-  return persist(client, (yaml) => upsertProvider(yaml, draft))
-}
-/** Headers map → the form's "Key: value" line format. */
-export function headersToText(headers: Record<string, string> | undefined): string {
-  return Object.entries(headers ?? {})
-    .map(([k, v]) => `${k}: ${v}`)
-    .join('\n')
+export async function removeProvider(client: BackendClient, id: string): Promise<string | null> {
+  try {
+    const resp = await client.command(Cmd.CustomProviderRemove, { id })
+    return resp.ok ? null : resp.error?.message ?? 'provider remove failed'
+  } catch (err) {
+    return String(err)
+  }
 }

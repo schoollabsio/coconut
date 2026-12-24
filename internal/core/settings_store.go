@@ -35,8 +35,9 @@ func HasErrors(ps []protocol.ConfigProblem) bool {
 	return false
 }
 
-// DefaultSettingsYAML is written to settings.yaml on first run; its
-// comments double as the config documentation shown in the settings modal.
+// DefaultSettingsYAML is the private backend persistence template written on
+// first run. Users edit it through Settings → Provider and Settings → Bash / CLI;
+// it is not a public raw-YAML interface.
 var DefaultSettingsYAML = `# coconut settings
 
 # Provider: a built-in pi provider (anthropic, openai, google, groq, mistral,
@@ -44,14 +45,14 @@ var DefaultSettingsYAML = `# coconut settings
 # "providers:" below.
 provider: anthropic
 
-# Model pattern (optional): bare id, provider/model, or provider/model:thinking.
+# Model (optional): bare id or provider/model. Custom models use the Reasoning checkbox.
 # model: claude-sonnet-4-5
 
 # DEPRECATED for built-in providers: sign in via Settings → Provider instead
 # (credentials are stored in pi's credential store, auth.json — not here).
 # Built-in providers can also read their usual env var (e.g.
 # ANTHROPIC_API_KEY), which the sidecar inherits from your shell.
-# Custom providers defined under providers: keep using their apiKey: entry.
+# Legacy custom-provider apiKey entries are migrated to the backend credential store.
 apiKey: ""
 
 # Custom endpoints and headers. Entries are written to pi's models.json;
@@ -60,7 +61,6 @@ apiKey: ""
 #   openrouter:
 #     baseUrl: https://openrouter.ai/api/v1
 #     api: openai-completions        # protocol the endpoint speaks
-#     apiKey: sk-or-...              # literal key (stored in models.json)
 #     authHeader: true               # send "Authorization: Bearer <apiKey>"
 #     headers:
 #       HTTP-Referer: https://example.com
@@ -91,10 +91,10 @@ bashWhitelist:
 
 func settingsPath(configDir string) string { return filepath.Join(configDir, "settings.yaml") }
 
-// loadSettingsYAML loads settings.yaml, creating it from the template when
-// missing. Returns the parsed config and the raw text (the settings modal
-// edits raw text so user comments survive). An invalid on-disk config falls
-// back to template defaults in memory while preserving the raw text.
+// loadSettingsYAML loads the private settings.yaml persistence file, creating
+// it from the template when missing. Returns the parsed config and raw text for
+// the one-time migration. An invalid on-disk config falls back to template
+// defaults in memory while preserving the raw text for backup/diagnostics.
 func loadSettingsYAML(configDir string) (Settings, string) {
 	data, err := os.ReadFile(settingsPath(configDir))
 	if errors.Is(err, os.ErrNotExist) {
@@ -123,6 +123,9 @@ func saveSettingsYAML(configDir, raw string) (Settings, []protocol.ConfigProblem
 	}
 	if err := os.WriteFile(settingsPath(configDir), []byte(raw), 0o600); err != nil {
 		return Settings{}, problems, fmt.Errorf("settings: write: %w", err)
+	}
+	if err := os.Chmod(settingsPath(configDir), 0o600); err != nil {
+		return Settings{}, problems, fmt.Errorf("settings: chmod: %w", err)
 	}
 	return cfg, problems, nil
 }

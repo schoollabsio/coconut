@@ -14,6 +14,7 @@ import type {
   ChatMessage,
   ContentDoc,
   ContentEntry,
+  ConfigurationPayload,
   ToolCall,
   UpdateCheckResult,
   WorkspaceInfo,
@@ -126,12 +127,8 @@ export interface UIState {
   contentModalOpen: boolean
   /** User-pinned diff view (from a view-diff link). Local, not synced. */
   diffPin: DiffPin | null
-  /** Raw settings.yaml text; edited in the settings modal. */
-  settingsYaml: string | null
-  /** Advanced-pane working draft (settings.yaml text the user is editing). Not
-   *  backend truth — lives here so it survives tab switches and unmounts.
-   *  Null when there is no draft (the disk file is the source of truth). */
-  settingsDraft: string | null
+  /** Structured, secret-free provider/model/whitelist configuration. */
+  configuration: ConfigurationPayload
   /** Live thinking level (runtime; seeded from the snapshot). */
   thinkingLevel: string
   settingsOpen: boolean
@@ -180,8 +177,7 @@ export const initialState: UIState = {
   contentPinned: false,
   contentModalOpen: false,
   diffPin: null,
-  settingsYaml: null,
-  settingsDraft: null,
+  configuration: { provider: '', model: '', bashWhitelist: [] },
   thinkingLevel: '',
   settingsOpen: false,
   agentPickerOpen: false,

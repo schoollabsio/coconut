@@ -169,7 +169,8 @@ func (e *Engine) onLoginHelperGone(err error) {
 // apiKey for a BUILT-IN provider into pi's credential store (auth.json).
 // The YAML key keeps working (env injection); the credential store is the
 // going-forward home and is what the Provider panel reports. Custom
-// providers keep their key in models.json (the right place for them).
+// providers use the backend's custom-credentials.json store and inject keys
+// into pi's private models.json only when launching or discovering.
 func (e *Engine) migrateYAMLApiKeyLocked(cfg Settings) {
 	if cfg.APIKey == "" || cfg.Provider == "" {
 		return
@@ -187,7 +188,7 @@ func (e *Engine) migrateYAMLApiKeyLocked(cfg Settings) {
 				e.notify("warning", "apiKey migration to credential store failed: "+errString(err, resp.Message))
 				return
 			}
-			e.notify("info", "Migrated apiKey for "+cfg.Provider+" into the credential store (auth.json). Once verified, you can remove apiKey: from settings.yaml.")
+			e.notify("info", "Migrated apiKey for "+cfg.Provider+" into the credential store (auth.json). Manage credentials in Settings → Provider.")
 		})
 }
 
@@ -198,7 +199,7 @@ func (e *Engine) restartSidecarForAuth() {
 	if !e.piUp {
 		return
 	}
-	// Same pattern as settings.save: stop, then start again for the
+	// Same pattern as a structured configuration save: stop, then start again for the
 	// current agent. The agent's last session is restored from disk.
 	slug := e.state.agentSlug
 	e.stopSidecarLocked()

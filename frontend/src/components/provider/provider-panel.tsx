@@ -124,9 +124,9 @@ function statusSlice(status: AuthStatusResult | null): { providers: AuthStatusRe
 
 /**
  * The credential area for the selected provider: the sign-in card for
- * built-ins; a one-line note for custom providers, whose endpoint and token
- * live in their providers: entry, edited in the custom-providers section
- * below (issue #105).
+ * built-ins; a one-line note for custom providers, whose endpoint is managed
+ * in the custom-providers section below and whose token/header credentials
+ * are stored privately by the backend (issue #105).
  */
 function SelectedCredentialBlock({
   client,

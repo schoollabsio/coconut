@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type CustomProviderInfo, type CustomProviderListResult } from '../../protocol'
+import { Cmd, type CustomProviderInfo, type CustomProviderListResult, type CustomProviderSavePayload } from '../../protocol'
 import { store } from '../../store'
-import { removeProvider } from '../../yaml-patch'
 import { Label } from './pieces'
 import {
   EMPTY_FORM,
-  buildDraft,
+  buildSavePayload,
   discover,
   discoverPayload,
-  draftWithModels,
   editedProvider,
   formFromProvider,
-  headersToText,
   parseHeaders,
-  persist,
-  persistUpsert,
+  removeProvider,
+  saveProvider,
   shouldDiscover,
   validateForm,
   type DraftForm,
@@ -23,48 +20,28 @@ import {
 import { ProviderRow } from './custom-provider-row'
 import { ProviderForm } from './custom-provider-form'
 
-/**
- * Settings → Provider pane: custom-providers section (issue #105).
- *
- * Lists the providers: entries defined in settings.yaml, with add/edit/
- * remove and automatic model discovery for the OpenAI-compatible API
- * formats. Persistence is a structured upsert against the live YAML
- * (yaml-patch's upsertProvider/removeProvider) saved through the existing
- * settings.save flow, so comments survive and the backend validator runs.
- * The Advanced pane stays the escape hatch for raw fields (Extra
- * passthrough, contextWindow, …). All pure logic lives in
- * `custom-provider-utils.ts`.
- */
+function CustomProviderError({ error, formOpen }: { error: string | null; formOpen: boolean }) {
+  if (formOpen || error === null) return null
+  return <p role="alert" className="text-xs text-danger">{error}</p>
+}
+
 export function CustomProvidersSection({ client }: { client: BackendClient }) {
   const [meta, setMeta] = useState<CustomProviderListResult | null>(null)
   const [form, setForm] = useState<DraftForm | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
-
-  // The single mutation lock (review finding): while a settings round trip —
-  // add/edit/remove — or a model discovery is in flight, every other provider
-  // mutation stays locked, so no two settings.get → settings.save cycles can
-  // interleave and a stale base can never resurrect a removed provider.
   const mutating = busy || refreshingId !== null
 
   const refresh = useCallback(() => {
-    void client
-      .command<CustomProviderListResult>(Cmd.CustomProviderList, {})
-      .then((resp) => {
-        if (resp.ok && resp.payload) setMeta(resp.payload)
-      })
-      .catch(() => {
-        /* the section simply stays empty until the next refresh */
-      })
+    void client.command<CustomProviderListResult>(Cmd.CustomProviderList, {}).then((resp) => {
+      if (resp.ok && resp.payload) setMeta(resp.payload)
+    }).catch(() => {
+      // The section stays empty until the next explicit refresh.
+    })
   }, [client])
 
-  // Load on mount; refresh() re-reads after each add/edit/remove below.
-  // (A save made elsewhere — e.g. the Advanced pane — is picked up on the
-  // next remount.)
-  useEffect(() => {
-    refresh()
-  }, [refresh])
+  useEffect(() => refresh(), [refresh])
 
   const save = async () => {
     if (!form || mutating) return
@@ -74,26 +51,24 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
       return
     }
     const headers = parseHeaders(form.headersText) as Record<string, string>
-
     setBusy(true)
     setError(null)
     try {
       let models = form.models
-      // Automatic discovery for OpenAI-compatible formats only when adding,
-      // or when the endpoint/API actually changed on edit — otherwise the
-      // hand-added models and their reasoning flags persist as-is.
-      // Failures surface as a notification (never a silent empty list) and
-      // the save proceeds without fresh models — validation only warns
-      // until models exist.
       if (shouldDiscover(form, editedProvider(meta, form.editingId))) {
         const discovered = await discover(client, discoverPayload(form, headers))
         if (discovered.ok) {
-          models = discovered.models.map((m) => ({ id: m.id, reasoning: m.reasoning }))
+          models = discovered.models.map((m) => ({
+            id: m.id,
+            name: m.name,
+            contextWindow: m.contextWindow,
+            reasoning: m.reasoning ?? true,
+          }))
         } else {
           store.pushNotification('error', `model discovery failed: ${discovered.message}`)
         }
       }
-      const message = await persistUpsert(client, buildDraft(form, headers, models))
+      const message = await saveProvider(client, buildSavePayload(form, headers, models))
       if (message) {
         setError(message)
         return
@@ -110,27 +85,26 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
     setBusy(true)
     setError(null)
     try {
-      const message = await persist(client, (yaml) => removeProvider(yaml, id))
+      const message = await removeProvider(client, id)
+      refresh()
       if (message) {
         setError(message)
         return
       }
-      refresh()
     } finally {
       setBusy(false)
     }
   }
 
-  /** "Refresh models": re-run discovery for one existing provider. */
   const refreshModels = async (p: CustomProviderInfo) => {
     if (mutating) return
     setRefreshingId(p.id)
     try {
-      const headers = parseHeaders(headersToText(p.headers)) as Record<string, string>
+      const headers = parseHeaders(p.headers ? Object.entries(p.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '') as Record<string, string>
       const discovered = await discover(client, {
         baseUrl: p.baseUrl ?? '',
         api: p.api ?? '',
-        apiKey: p.apiKey || undefined,
+        providerId: p.id,
         authHeader: p.authHeader,
         headers: Object.keys(headers).length > 0 ? headers : undefined,
       })
@@ -138,7 +112,21 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
         store.pushNotification('error', `model discovery failed: ${discovered.message}`)
         return
       }
-      const message = await persistUpsert(client, draftWithModels(p, discovered.models))
+      const payload: CustomProviderSavePayload = {
+        id: p.id,
+        originalId: p.id,
+        name: p.name,
+        baseUrl: p.baseUrl ?? '',
+        api: p.api ?? '',
+        headers: p.headers,
+        models: discovered.models.map((m) => ({
+          id: m.id,
+          name: m.name,
+          contextWindow: m.contextWindow,
+          reasoning: m.reasoning ?? true,
+        })),
+      }
+      const message = await saveProvider(client, payload)
       if (message) {
         store.pushNotification('error', message)
         return
@@ -151,7 +139,6 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
   }
 
   const providers = meta?.providers ?? []
-
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between">
@@ -169,13 +156,10 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
           </button>
         )}
       </div>
-
+      <CustomProviderError error={error} formOpen={form !== null} />
       {providers.length === 0 && form === null && (
-        <p className="text-xs text-faint">
-          none defined — add an endpoint (base URL + API format + token) to use it alongside built-in providers
-        </p>
+        <p className="text-xs text-faint">none defined — add a base URL, API format, and optional token</p>
       )}
-
       {providers.map((p) => (
         <ProviderRow
           key={p.id}
@@ -190,7 +174,6 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
           onRefreshModels={() => void refreshModels(p)}
         />
       ))}
-
       {form !== null && (
         <ProviderForm
           form={form}

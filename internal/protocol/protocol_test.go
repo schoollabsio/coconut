@@ -318,7 +318,7 @@ func TestSnapshotShapeAndRoundTrip(t *testing.T) {
 			PendingApprovals: []ApprovalRequest{
 				{ID: "a1", Kind: ApprovalKindBash, Title: "ls", Command: "ls", ToolCallID: "t1"},
 			},
-			SettingsYAML:  "model: x",
+			Settings:      ConfigurationPayload{Model: "x"},
 			ThinkingLevel: "medium",
 		},
 	}
@@ -345,7 +345,7 @@ func TestSnapshotShapeAndRoundTrip(t *testing.T) {
 
 	// State subtree key names (the frontend's SnapshotState mirror).
 	state := top["state"].(map[string]any)
-	for _, key := range []string{"agentName", "agentSlug", "workspace", "agent", "content", "pendingApprovals", "settingsYaml"} {
+	for _, key := range []string{"agentName", "agentSlug", "workspace", "agent", "content", "pendingApprovals", "settings"} {
 		if _, ok := state[key]; !ok {
 			t.Errorf("state missing key %q (keys: %v)", key, state)
 		}
@@ -370,8 +370,8 @@ func TestSnapshotShapeAndRoundTrip(t *testing.T) {
 	if got.Seq != snap.Seq {
 		t.Errorf("round trip seq = %d, want %d", got.Seq, snap.Seq)
 	}
-	if got.State.AgentName != "Agent" || got.State.AgentSlug != "agent" || got.State.SettingsYAML != "model: x" {
-		t.Errorf("round trip state = %+v, want AgentName/AgentSlug/SettingsYAML pinned", got.State)
+	if got.State.AgentName != "Agent" || got.State.AgentSlug != "agent" || got.State.Settings.Model != "x" {
+		t.Errorf("round trip state = %+v, want AgentName/AgentSlug/Settings.Model pinned", got.State)
 	}
 	if got.State.Content != nil {
 		t.Errorf("round trip content = %+v, want nil", got.State.Content)

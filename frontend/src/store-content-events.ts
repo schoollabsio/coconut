@@ -3,7 +3,7 @@
  * workspace + session switches, and the local notification channel.
  */
 import { Ev } from './protocol'
-import type { CompactionPayload, ContentDoc, ContentLibraryPayload, SettingsYAML, WindowStatePayload, WorkspaceChangedPayload } from './protocol'
+import type { CompactionPayload, ConfigurationPayload, ContentDoc, ContentLibraryPayload, WindowStatePayload, WorkspaceChangedPayload } from './protocol'
 import type { Notification } from './store-state'
 import type { EventHandler } from './store-events'
 
@@ -21,7 +21,8 @@ export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
   },
 
   [Ev.SettingsChanged]: (ctx, payload) => {
-    ctx.set({ settingsYaml: (payload as SettingsYAML).yaml })
+const configuration = payload as ConfigurationPayload | undefined
+    if (configuration) ctx.set({ configuration })
   },
 
   [Ev.WindowStateChanged]: (ctx, payload) => {

@@ -1,10 +1,7 @@
 package core
 
 import (
-	"context"
-	"encoding/json"
 	"sort"
-	"time"
 
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
@@ -14,17 +11,14 @@ import (
 // Custom provider management (issue #105)
 // ---------------------------------------------------------------------------
 //
-// Custom providers live under `providers:` in settings.yaml. The UI edits
-// them as structured upserts against the live YAML (yaml-patch's
-// upsertProvider/removeProvider) and persists via settings.save — these
-// commands only READ the current entries and run model discovery. Discovery
-// is an HTTP call, so it is intercepted off the actor goroutine in
-// HandleCommand (like workspace.pick); list is cheap and stays on the actor.
+// Custom providers have a private settings.yaml representation, but the UI
+// uses structured custom_provider.* commands. Tokens and protected headers
+// live in custom-credentials.json and are injected only for sidecar/discovery.
+// Discovery HTTP work runs off the actor after saved credentials are copied
+// into the private request payload; list responses are redacted.
 
-// cmdCustomProviderList returns the custom providers defined under
-// providers: (entries whose id is not a built-in pi provider), plus the
-// metadata the add/edit form needs: pi's known API formats and the built-in
-// ids a custom id must not shadow.
+// cmdCustomProviderList returns non-built-in providers with secret-free
+// credential presence, protected-header names, and model metadata.
 func (e *Engine) cmdCustomProviderList(cmd protocol.Command, respond chan []byte) {
 	ids := make([]string, 0, len(e.state.settings.Providers))
 	for id := range e.state.settings.Providers {
@@ -37,17 +31,33 @@ func (e *Engine) cmdCustomProviderList(cmd protocol.Command, respond chan []byte
 	providers := make([]protocol.CustomProviderInfo, 0, len(ids))
 	for _, id := range ids {
 		p := e.state.settings.Providers[id]
+		credential := e.state.customCredentials[id]
+		headers := map[string]string{}
+		for name, value := range p.Headers {
+			if !sensitiveHeader(name) {
+				headers[name] = value
+			}
+		}
+		protected := make([]string, 0, len(credential.Headers))
+		for name := range credential.Headers {
+			protected = append(protected, name)
+		}
+		for name := range p.Headers {
+			if sensitiveHeader(name) {
+				protected = append(protected, name)
+			}
+		}
+		sort.Strings(protected)
 		info := protocol.CustomProviderInfo{
-			ID:         id,
-			Name:       p.Name,
-			BaseURL:    p.BaseURL,
-			API:        p.API,
-			APIKey:     p.APIKey,
-			AuthHeader: p.AuthHeader,
-			Extra:      p.Extra,
-			Headers:    p.Headers,
-			Models:     providerEntryModels(id, p.Models),
-			RawModels:  p.Models,
+			ID:               id,
+			Name:             p.Name,
+			BaseURL:          p.BaseURL,
+			API:              p.API,
+			HasAPIKey:        p.APIKey != "" || credential.APIKey != "",
+			ProtectedHeaders: protected,
+			AuthHeader:       p.AuthHeader,
+			Headers:          headers,
+			Models:           providerEntryModels(id, p.Models),
 		}
 		providers = append(providers, info)
 	}
@@ -61,28 +71,9 @@ func (e *Engine) cmdCustomProviderList(cmd protocol.Command, respond chan []byte
 	})
 }
 
-// handleCustomProviderDiscoverOffActor runs discovery OFF the actor
-// goroutine: the HTTP listing can take seconds and must not block the
-// single-writer loop.
-func (e *Engine) handleCustomProviderDiscoverOffActor(cmd protocol.Command) []byte {
-	var p protocol.CustomProviderDiscoverPayload
-	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
-		return respondErr(cmd, "bad_payload", "custom_provider.discover_models needs {baseUrl, api}")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout+5*time.Second)
-	defer cancel()
-	models, err := discoverModels(ctx, p, e.cfg.HTTPClient)
-	if err != nil {
-		return respondErr(cmd, "discover_failed", err.Error())
-	}
-	return respondOK(cmd, protocol.CustomProviderDiscoverResult{Models: models})
-}
-
-// customProviderStatuses renders the settings.yaml providers: entries (custom
-// ids only) as auth.status provider rows, so pickers list them alongside
-// signed-in built-ins. A custom entry is "configured" once it has a base URL
-// and API format — credentials (if any) live in the entry itself, not in the
-// credential store.
+// customProviderStatuses renders private provider entries (custom ids only)
+// as auth.status provider rows. A custom entry is configured once it has a
+// base URL and API format; credentials may live in the backend credential store.
 func customProviderStatuses(s Settings) []protocol.AuthProviderStatus {
 	ids := make([]string, 0, len(s.Providers))
 	for id := range s.Providers {

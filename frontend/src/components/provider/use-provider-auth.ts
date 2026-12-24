@@ -3,7 +3,6 @@ import { BackendClient } from '../../backend'
 import { Cmd, type AuthModel, type AuthStatusResult } from '../../protocol'
 import { store, useUIState } from '../../store'
 import { stripModelRef } from '../../model-ref'
-import { readProviderModel } from '../../yaml-patch'
 
 /**
  * The auth-command plumbing behind the Provider pane: provider/model selection,
@@ -12,7 +11,7 @@ import { readProviderModel } from '../../yaml-patch'
  * so the panel is layout and wiring only.
  */
 export function useProviderAuth(client: BackendClient) {
-  const settingsYaml = useUIState((s) => s.settingsYaml)
+const configuration = useUIState((s) => s.configuration)
   const loginResult = useUIState((s) => s.auth.login?.result ?? null)
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
@@ -36,14 +35,13 @@ export function useProviderAuth(client: BackendClient) {
         if (!defaulted.current && resp.payload.activeProvider) {
           defaulted.current = true
           setProvider(resp.payload.activeProvider)
-          const saved = readProviderModel(store.state.settingsYaml ?? '')
-          if (saved.provider === resp.payload.activeProvider && saved.model) {
-            setModel(stripModelRef(saved.model, saved.provider))
+          if (configuration.provider === resp.payload.activeProvider && configuration.model) {
+            setModel(stripModelRef(configuration.model, configuration.provider))
           }
         }
       })
       .catch((err) => setStatusError(String(err)))
-  }, [client])
+  }, [client, configuration.provider, configuration.model])
 
   const fetchModels = useCallback(
     (pid: string) => {
@@ -61,16 +59,16 @@ export function useProviderAuth(client: BackendClient) {
     [client],
   )
 
-  // Credential status on mount and whenever settings change (e.g. a save from
-  // the Advanced pane re-resolved credentials).
+  // Credential status on mount and whenever structured configuration changes
+  // (provider/model saves may re-resolve credentials).
   useEffect(() => {
     fetchStatus()
-  }, [fetchStatus, settingsYaml])
+  }, [fetchStatus, configuration.provider, configuration.model])
 
   // Models for the selected provider.
   useEffect(() => {
     if (provider) fetchModels(provider)
-  }, [provider, settingsYaml, fetchModels])
+  }, [provider, configuration.provider, configuration.model, fetchModels])
 
   // When a login completes, re-pull status so the chip flips to signed-in.
   useEffect(() => {

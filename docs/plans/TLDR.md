@@ -36,7 +36,7 @@ into a fenced content panel.
 - **React frontend** (`frontend/`) — event-driven, two-panel UI: a chat
   timeline (messages, tool calls, inline approvals, streaming text) and a
   content panel (approvals with diffs, rendered docs, library). Settings live
-  in a sidebar modal (structured Provider panel + raw YAML Advanced pane).
+  in a sidebar modal (structured Provider, Bash / CLI, and Updates panels).
 
 ## Key principles
 

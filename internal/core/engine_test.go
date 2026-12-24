@@ -982,6 +982,9 @@ func writeSettingsYAML(t *testing.T, configDir, yaml string) {
 	if err := os.WriteFile(filepath.Join(configDir, "settings.yaml"), []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(configDir, configurationMigrationMarker), []byte("migrated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestSessionRestoresPreviousTranscriptOnRestart is the regression test for
@@ -1109,10 +1112,26 @@ func TestSettingsSaveModelOnlySkipsRestart(t *testing.T) {
 
 	beforeRestored := countEvents(collector, protocol.EvSessionRestored)
 	beforeSettings := countEvents(collector, protocol.EvSettingsChanged)
+	beforeModel := countEvents(collector, protocol.EvAgentModelChanged)
 
-	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	resp = sendCommand(t, engine, protocol.CmdConfigurationSelect, map[string]any{"provider": "radiance", "model": "inkling-2-mini-pro"})
 	if !resp.OK {
 		t.Fatalf("settings.save failed: %+v", resp.Error)
+	}
+
+	modelPayload, ok := collector.waitFor(t, 10*time.Second, "agent.model.changed", isEvent(protocol.EvAgentModelChanged))
+	if !ok {
+		t.Fatal("agent.model.changed never emitted")
+	}
+	var model protocol.ModelChangedPayload
+	if err := json.Unmarshal(modelPayload, &model); err != nil {
+		t.Fatalf("model.changed payload: %v", err)
+	}
+	if model.Provider != "radiance" || model.Model != "inkling-2-mini-pro" {
+		t.Errorf("model.changed payload = %+v, want radiance/inkling-2-mini-pro", model)
+	}
+	if got := countEvents(collector, protocol.EvAgentModelChanged); got != beforeModel+1 {
+		t.Errorf("agent.model.changed emitted %d times (was %d), want +1", got, beforeModel)
 	}
 
 	if got := countEvents(collector, protocol.EvSessionRestored); got != beforeRestored {
@@ -1183,7 +1202,7 @@ func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
 	}
 
 	// The run is in flight — the save must be refused...
-	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	resp = sendCommand(t, engine, protocol.CmdConfigurationSelect, map[string]any{"provider": "radiance", "model": "inkling-2-mini-pro"})
 	if resp.OK {
 		t.Fatal("settings.save should be refused while the agent is running")
 	}
@@ -1212,9 +1231,78 @@ func TestSettingsSaveRefusedWhileAgentRuns(t *testing.T) {
 		t.Fatal("agent.completed never emitted")
 	}
 
-	resp = sendCommand(t, engine, protocol.CmdSettingsSave, map[string]any{"yaml": modelSwitchSettingsYAMLNew})
+	resp = sendCommand(t, engine, protocol.CmdConfigurationSelect, map[string]any{"provider": "radiance", "model": "inkling-2-mini-pro"})
 	if !resp.OK {
 		t.Fatalf("settings.save failed after the run settled: %+v", resp.Error)
+	}
+}
+
+func TestCustomProviderCredentialOnlySaveRestartsSidecar(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	fakepi := buildFakepi(t)
+	scenario, err := filepath.Abs("../../testdata/scenarios/todo-app.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configDir := t.TempDir()
+	workspace := t.TempDir()
+	settings := `provider: myproxy
+model: m1
+bashWhitelist: [ls]
+providers:
+  myproxy:
+    baseUrl: https://proxy.example.com/v1
+    api: openai-completions
+    apiKey: sk-one
+    models:
+      - id: m1
+`
+	writeSettingsYAML(t, configDir, settings)
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+	t.Setenv("COCONUT_PI_SCENARIO", scenario)
+	collector := &envelopeCollector{}
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit, Updater: noopUpdater{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go engine.Run(ctx)
+	defer engine.Shutdown()
+	resp := sendCommand(t, engine, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+	if _, ok := collector.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted")
+	}
+	before := countEvents(collector, protocol.EvSessionRestored)
+	resp = sendCommand(t, engine, protocol.CmdCustomProviderSave, protocol.CustomProviderSavePayload{
+		ID: "myproxy", OriginalID: "myproxy", BaseURL: "https://proxy.example.com/v1",
+		API: "openai-completions", APIKey: "sk-two",
+		Models: []protocol.CustomProviderModelInput{{ID: "m1"}},
+	})
+	if !resp.OK {
+		t.Fatalf("credential-only save: %+v", resp.Error)
+	}
+	if got := countEvents(collector, protocol.EvSessionRestored); got != before+1 {
+		t.Fatalf("session.restored count = %d, want %d; credential-only save must restart", got, before+1)
+	}
+	credentials, err := loadCustomCredentials(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials["myproxy"].APIKey != "sk-two" {
+		t.Fatalf("saved token = %q, want sk-two", credentials["myproxy"].APIKey)
+	}
+	disk, err := os.ReadFile(filepath.Join(configDir, "settings.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(disk), "sk-one") || strings.Contains(string(disk), "sk-two") {
+		t.Fatal("credential-only save left a token in settings.yaml")
 	}
 }
 

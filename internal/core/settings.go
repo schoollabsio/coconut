@@ -121,7 +121,7 @@ var DefaultBashWhitelist = []string{
 }
 
 // ---------------------------------------------------------------------------
-// settings.yaml — user-editable configuration (validated)
+// settings.yaml — private backend persistence with legacy YAML migration
 // ---------------------------------------------------------------------------
 
 // Settings is the parsed shape of settings.yaml. Provider endpoint
@@ -272,13 +272,13 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 			}
 		}
 		for k := range p.Extra {
-			prob("warning", "providers.%s: unknown key %q (passed through to models.json)", id, k)
+			prob("warning", "providers.%s: unknown key %q (legacy advanced field; see the migration backup)", id, k)
 		}
 	}
 
 	// Reasoning warning: a model declared in a custom providers: entry without
-	// reasoning: true cannot surface thinking levels — the dropdown offers only
-	// "off" even though the endpoint may still reason.
+	// reasoning: true has reasoning disabled in the structured per-model checkbox,
+	// so the live dropdown offers only "off".
 	if s.Provider != "" && s.Model != "" {
 		if provider, modelId, _, ok := resolveModelSwitch(s.Model, s.Provider); ok {
 			if p, found := s.Providers[provider]; found {
@@ -301,7 +301,7 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 	if s.Provider != "" {
 		if p, overridden := s.Providers[s.Provider]; overridden {
 			if p.APIKey == "" && s.APIKey == "" {
-				prob("warning", "provider %q: no apiKey configured (fine if the endpoint needs no auth)", s.Provider)
+				prob("warning", "provider %q: no apiKey in legacy settings (a saved structured credential may still be available)", s.Provider)
 			}
 		} else if s.APIKey == "" {
 			if names, known := piadapter.ProviderEnvVars(s.Provider); known {
@@ -325,10 +325,10 @@ func (s *Settings) Validate(env func(string) (string, bool)) []protocol.ConfigPr
 
 	// Deprecation: a top-level apiKey for a BUILT-IN provider should live in
 	// pi's credential store (auth.json), not this file. It still works (env
-	// injection), and settings.save migrates it — this warning explains the
-	// change. Custom providers keep their key in the providers: entry.
+	// injection), and Coconut best-effort copies it during migration. Custom
+	// provider keys move to the backend custom-credentials.json store.
 	if s.APIKey != "" && s.Provider != "" && isKnownProvider(s.Provider) {
-		prob("warning", "apiKey for built-in provider %q is deprecated — the key will be moved to the credential store (auth.json); you can then remove apiKey: from this file", s.Provider)
+		prob("warning", "apiKey for built-in provider %q is deprecated — Coconut will copy it to the credential store (auth.json); use Settings → Provider for credentials going forward", s.Provider)
 	}
 	return out
 }

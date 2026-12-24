@@ -28,7 +28,7 @@ function snap(seq: number): SnapshotMessage {
       },
       content: null,
       pendingApprovals: [],
-      settingsYaml: 'provider: anthropic\n',
+      settings: { provider: 'anthropic', model: '', bashWhitelist: [] },
     },
   }
 }
@@ -41,7 +41,7 @@ describe('UIStore', () => {
     expect(s.state.lastBackendSeq).toBe(10)
     expect(s.state.connected).toBe(true)
     expect(s.state.agent.messages).toHaveLength(1)
-    expect(s.state.settingsYaml).toContain('anthropic')
+    expect(s.state.configuration.provider).toBe('anthropic')
   })
 
   it('applies sequenced events in order', () => {
@@ -513,16 +513,17 @@ describe('UIStore auth login flow', () => {
   })
 })
 
-describe('settings draft (Advanced pane)', () => {
-  it('sets, ignores a no-op set and clears the draft', () => {
+describe('structured configuration', () => {
+  it('replaces provider/model and whitelist state from a snapshot', () => {
     const s = new UIStore()
-    expect(s.state.settingsDraft).toBeNull()
-    s.setSettingsDraft('provider: x\n')
-    expect(s.state.settingsDraft).toBe('provider: x\n')
-    s.setSettingsDraft('provider: x\n') // same content — a no-op
-    expect(s.state.settingsDraft).toBe('provider: x\n')
-    s.setSettingsDraft(null)
-    expect(s.state.settingsDraft).toBeNull()
+    const snapshot = snap(2)
+    snapshot.state.settings = {
+      provider: 'openai',
+      model: 'gpt-4o',
+      bashWhitelist: ['ls', 'cat'],
+    }
+    s.applyBackendMessage(snapshot)
+    expect(s.state.configuration).toEqual(snapshot.state.settings)
   })
 })
 
