@@ -473,7 +473,7 @@ func TestExtractToolArgsStepsWithoutWhy(t *testing.T) {
 // The live event path must surface the same steps when `why` is absent.
 func TestNormalizeStepsParsedWithoutWhy(t *testing.T) {
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
 		t.Fatal(err)
 	}
