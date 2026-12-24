@@ -46,22 +46,7 @@ func (e *Engine) startLoginHelperLocked() error {
 	e.loginProc = proc
 
 	// Pump helper events (notify / prompt / ready) into the actor.
-	go func() {
-		for ev := range client.Events() {
-			select {
-			case e.inbox <- loginEventInput{ev: ev}:
-			case <-e.done:
-				return
-			}
-		}
-	}()
-	go func() {
-		<-client.Exited()
-		select {
-		case e.inbox <- loginGoneInput{err: client.ExitErr()}:
-		case <-e.done:
-		}
-	}()
+	pumpClient(e, client, func(ev pilogin.Event) input { return loginEventInput{ev: ev} }, func(err error) input { return loginGoneInput{err: err} })
 	return nil
 }
 
