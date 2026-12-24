@@ -133,34 +133,46 @@ in a second one.
     `--namespace=<name>` and `--super-prefix=<path>`) are skipped before the
     subcommand is resolved, so `git --no-pager diff --output=<file>` gates
     exactly like `git diff --output=<file>`; an unrecognized leading git
-    option gates instead of falling through to extras. `-c <k=v>`,
-    `--config-env`, and the repository/config-relocating `-C <dir>`,
-    `--git-dir=<dir>`, and `--work-tree=<dir>` are **always gated** (like
-    unrecognized options, they never skip the approval dialog):
-    - `-c`/`--config-env` inject config that can make a "read-only"
+    option gates instead of falling through to extras.
+
+    Global options that inject config, or that relocate the repository /
+    working tree, are **always gated**: like an unrecognized leading option,
+    they never skip the approval dialog.
+
+    - `-c <k=v>` / `--config-env` inject config that can make a "read-only"
       subcommand execute an external program (`core.fsmonitor`,
       `diff.external`, `core.pager`), so every use of them takes the
       approval dialog (conservative false positive for
       `git -c core.pager=cat diff --stat`).
-    - `-C <dir>` runs as if git started in `<dir>`, and `--git-dir=<dir>` /
-      `--work-tree=<dir>` point git at a repository/working tree — git then
-      reads that directory's `config`, whose `core.fsmonitor` /
-      `diff.external` keys likewise execute an external program. A repo can
-      ship a differently-named copy of a real `.git` (e.g. `fixture-git/`)
-      as tracked files, so `git --git-dir=fixture-git status` would run
-      attacker config under a benign whitelisted command (#214); every use
-      of these options reaches the approval dialog instead. `git show`/`git log` additionally accept HEAD-relative refs
+    - `-C <dir>`, `--git-dir=<dir>`, and `--work-tree=<dir>` are
+      repository/config-relocating: `-C <dir>` runs as if git started in
+      `<dir>`, and `--git-dir=<dir>` / `--work-tree=<dir>` point git at a
+      repository/working tree — git then reads that directory's `config`,
+      whose `core.fsmonitor` / `diff.external` keys likewise execute an
+      external program. A repo can ship a differently-named copy of a real
+      `.git` (e.g. `fixture-git/`) as tracked files, so
+      `git --git-dir=fixture-git status` would run attacker config under a
+      benign whitelisted command (#214); every use of these options reaches
+      the approval dialog instead.
+
+    `git show`/`git log` additionally accept HEAD-relative refs
     (`HEAD`, `HEAD~1`, …); `git status HEAD` / `git diff HEAD~1` still gate
-    (conservative false positives). Tokens carrying **shell expansion** syntax
+    (conservative false positives).
+
+    Tokens carrying **shell expansion** syntax
     (`$VAR`, `${...}`, `{a,b}`) in curated `find` or `git` arguments —
     including `--flag=value` value parts and git global-option values — are
-    never treated as inert operands and gate for approval: the shell field-splits or expands
-    them before the command runs, so `find . $IFS-delete` and `find . {,-}delete`
-    become `find . -delete`, and `git diff --unified=$IFS--output=<file>`
-    becomes `git diff --unified= --output=<file>`, at execution time (tilde
-    expansion is the one exception — `find ~ -name '*.md'` stays silent because `~` can only
-    produce a path, never an option; git's own parenthesised format syntax
-    like `--format=%(refname)` is NOT expansion and stays silent). Legitimate forms stay silent:
+    never treated as inert operands and gate for approval: the shell
+    field-splits or expands them before the command runs, so `find . $IFS-delete`
+    and `find . {,-}delete` become `find . -delete`, and
+    `git diff --unified=$IFS--output=<file>` becomes
+    `git diff --unified= --output=<file>`, at execution time (tilde
+    expansion is the one exception — `find ~ -name '*.md'` stays silent because
+    `~` can only produce a path, never an option; git's own parenthesised
+    format syntax like `--format=%(refname)` is NOT expansion and stays
+    silent).
+
+    Legitimate forms stay silent:
     `find . -name '*.ts'`, `git diff --stat`, `git log --oneline`,
     `git show HEAD`, `git status`, `ls -la`.
 - **`COCONUT_BASH_WHITELIST`**: comma-separated extra argv prefixes (e.g.
@@ -173,8 +185,8 @@ in a second one.
   quoted/escaped (`find . "-exec" …`), path-qualified
   (`/usr/bin/git branch -D victim`), or preceded by git global options
   (`git --no-pager diff --output=<file>`; the relocating `-C`/`--git-dir`/
-  `--work-tree` forms gate outright as always-gated options). **Known exec wrappers are never
-  whitelisted at all** — not even under `*`: shells (`sh`/`bash`/`zsh`/`dash`/
+  `--work-tree` forms gate outright as always-gated options).
+  **Known exec wrappers are never whitelisted at all** — not even under `*`: shells (`sh`/`bash`/`zsh`/`dash`/
   `ksh`/`fish`/… including `-c` strings), interpreters (`python3 -c`,
   `perl -e`, `awk`, `node -e`, `ruby -e`, …), command runners (`exec`,
   `command`, `env`, `nohup`, `xargs`, `parallel`, `timeout`, `time`, `watch`,
