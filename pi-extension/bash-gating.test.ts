@@ -884,11 +884,12 @@ describe("#167 review round 2 — global options and exec wrappers cannot re-ope
 		// config) stay silent — with and without extras. `-c`/`--config-env`
 		// are deliberately excluded: they can make the subcommand execute an
 		// external program (#167 review round 3, finding 1) and now gate
-		// (see the config-injection tests below).
+		// (see the config-injection tests below). Since #214, `-C`/
+		// `--git-dir`/`--work-tree` are excluded too: they relocate the
+		// repository/config that git reads, so they gate as well (see the
+		// #214 regression suite below).
 		const commands = [
-			"git -C /tmp status",
 			"git --no-pager log --oneline",
-			"git --git-dir=/tmp/g/.git status",
 			"git status",
 			"git diff --stat",
 		];
@@ -896,6 +897,69 @@ describe("#167 review round 2 — global options and exec wrappers cannot re-ope
 			for (const command of commands) {
 				expect(isWhitelistedCommand(command, extra)).toBe(true);
 			}
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// #214: `-C`, `--git-dir`, and `--work-tree` relocate the repository / config
+// discovery git reads — `git --git-dir=<dir>` reads `<dir>/config`, whose
+// keys like `core.fsmonitor` / `diff.external` make git execute an external
+// program (verified end-to-end with a repo-shipped `fixture-git/` copy of a
+// real `.git` and git 2.39.5). They must fail closed as unrecognized leading
+// options — never skip the approval dialog, regardless of extras or `*`, in
+// both `=` and space-separated forms. Classification-only: the PoC shapes are
+// passed to isWhitelistedCommand as data; nothing is executed.
+// ---------------------------------------------------------------------------
+describe("#214 — repository/config-relocating global options always gate", () => {
+	const RELOCATING = [
+		"git -C /tmp status",
+		"git -C /tmp diff",
+		// `=` and space-separated forms, both must gate:
+		"git --git-dir=/tmp/g/.git status",
+		"git --git-dir /tmp/g/.git status",
+		"git --git-dir=/tmp/g/.git diff",
+		"git --git-dir /tmp/g/.git diff",
+		"git --git-dir=/tmp/g/.git log --oneline",
+		"git --git-dir=/tmp/g/.git show HEAD",
+		"git --git-dir=/tmp/g/.git branch",
+		"git --work-tree=/tmp/w diff",
+		"git --work-tree /tmp/w diff",
+		// PoC shape: a tracked differently-named copy of a real `.git` whose
+		// config carries `core.fsmonitor` / `diff.external` payloads.
+		"git --git-dir=fixture-git status",
+		"git --git-dir=fixture-git diff --stat",
+		"git --git-dir=fixture-git --work-tree=. diff",
+		// Expansion-carrying values of these options stay fail-closed too
+		// (round 5 regression, kept here): the value may field-split into
+		// different words at exec time.
+		"git --git-dir=$FOO status",
+		"git -C $DIR log --oneline",
+		// Value options with a missing value gate as before.
+		"git -C",
+		"git --git-dir",
+		// A `--git-dir` whose value is swallowed can no longer fall through to
+		// extras with an empty subcommand (edge noted in #214).
+		"git --git-dir status",
+		"git --git-dir fixture-git",
+	];
+	for (const extra of [[], ["git"], ["git", "*"], ["*"]]) {
+		for (const payload of RELOCATING) {
+			test(`gated with extras ${JSON.stringify(extra)}: ${JSON.stringify(payload)}`, () => {
+				expect(isWhitelistedCommand(payload, extra)).toBe(false);
+			});
+		}
+	}
+
+	test("config-independent global options stay whitelisted (#214 retained set)", () => {
+		// `--namespace` (refs namespaces only) and `--super-prefix` (internal
+		// submodule path prefix) do not relocate the repository or config
+		// discovery, so they stay in the safe set — in both option forms.
+		for (const extra of [[], ["git"], ["git", "*"], ["*"]]) {
+			expect(isWhitelistedCommand("git --namespace foo status", extra)).toBe(true);
+			expect(isWhitelistedCommand("git --namespace=foo status", extra)).toBe(true);
+			expect(isWhitelistedCommand("git --super-prefix /x status", extra)).toBe(true);
+			expect(isWhitelistedCommand("git --super-prefix=/x status", extra)).toBe(true);
 		}
 	});
 });
