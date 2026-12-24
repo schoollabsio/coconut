@@ -483,24 +483,37 @@ const GIT_SUBCOMMAND_SPECS: Record<string, GitSubcommandSpec> = {
 
 // Git global options that may appear BEFORE the subcommand (PR #167 review
 // round 2, finding 1). They do not change WHICH subcommand runs, so the
-// curated spec must still apply after them: `git -C /tmp diff --output=<f>`
-// has to hit the same curated `diff` spec as `git diff --output=<f>`, or the
-// spec lookup misses and extras/`*` re-open the silent write/exec hole.
-// A leading option outside these sets fails closed (gates) rather than risk
-// a spec miss.
+// curated spec must still apply after them: `git --no-pager diff
+// --output=<f>` has to hit the same curated `diff` spec as `git diff
+// --output=<f>`, or the spec lookup misses and extras/`*` re-open the
+// silent write/exec hole. A leading option outside these sets fails closed
+// (gates) rather than risk a spec miss.
 //
-// `-c`/`--config-env` are deliberately ABSENT (PR #167 review round 3,
-// finding 1): unlike the others they DO change what the subcommand does —
-// config keys like `core.fsmonitor`, `diff.external`, and `core.pager` make
-// git execute an external program (verified end-to-end with git 2.39.5:
-// `git -c 'core.fsmonitor=touch${IFS}/tmp/x' status` ran `touch /tmp/x`
-// while whitelisted). A `-c` value could also smuggle metacharacter-free
-// hook names via `${IFS}`. Any use of `-c`/`--config-env` therefore fails
-// closed as an unrecognized leading option and reaches the approval dialog.
+// ONLY config/repository-INDEPENDENT options are retained here (#214):
+// `--namespace` only selects a refs namespace (equivalent to GIT_NAMESPACE;
+// gitnamespaces(7)) and `--super-prefix` is an internal path prefix for
+// submodules — neither relocates the repository nor changes which config
+// file git reads.
+//
+// Deliberately ABSENT, because they can redirect git at ATTACKER-CONTROLLED
+// config or working trees and make a "read-only" subcommand execute an
+// external program:
+// - `-c`/`--config-env` (PR #167 review round 3, finding 1): they inject
+//   config, and keys like `core.fsmonitor`, `diff.external`, and
+//   `core.pager` make git execute an external program (verified end-to-end
+//   with git 2.39.5: `git -c 'core.fsmonitor=touch${IFS}/tmp/x' status` ran
+//   `touch /tmp/x` while whitelisted). A `-c` value could also smuggle
+//   metacharacter-free hook names via `${IFS}`.
+// - `-C`, `--git-dir`, `--work-tree` (#214): they relocate the repository /
+//   config discovery — git reads `<dir>/config` from the supplied directory
+//   (verified end-to-end with git 2.39.5: a repo-shipped `fixture-git/`
+//   directory, a differently named copy of a real `.git`, with
+//   `core.fsmonitor` or `diff.external` in its config executed the payload
+//   via whitelisted `git --git-dir=fixture-git status`). A user would see
+//   only a benign whitelisted command. Any use of them fails closed as an
+//   unrecognized leading option and reaches the approval dialog, exactly
+//   like `-c`/`--config-env`.
 const GIT_GLOBAL_VALUE_OPTS = new Set([
-	"-C",
-	"--git-dir",
-	"--work-tree",
 	"--namespace",
 	"--super-prefix",
 ]);
@@ -834,18 +847,19 @@ function isAllowedArgv(tokens: SegmentToken[], extraWhitelist: string[], allowEv
 		const rest = restTokens.map((t) => t.value);
 		// Skip git global options before the subcommand (#167 review round 2,
 		// finding 1) so the curated spec is resolved on the REAL subcommand:
-		// `git -C /tmp diff --output=...`, `git --no-pager diff --output=...`,
-		// and `git -c ... diff --output=...` gate exactly like `git diff
-		// --output=...`, regardless of extras. An unknown leading option (or a
-		// value option missing its value) fails closed instead of falling
-		// through to extras/`*`.
+		// `git --no-pager diff --output=...` gates exactly like `git diff
+		// --output=...`, regardless of extras. Unknown leading options — which
+		// since #214 include the config/repository-relocating `-C`,
+		// `--git-dir`, and `--work-tree`, and the config-injecting
+		// `-c`/`--config-env` — fail closed instead of falling through to
+		// extras/`*` (or a value option missing its value).
 		let i = 0;
 		while (i < rest.length && rest[i].startsWith("-")) {
 			const tok = rest[i];
 			// Fail closed on expansion in global-option tokens too (round 5,
-			// finding 1): the value part (`--git-dir=$FOO`) or the whole token
-			// (`-C$IFS/tmp`) may field-split into different words at exec time,
-			// so the consumed token is not trustworthy.
+			// finding 1): the value part (`--namespace=$FOO`) or the whole
+			// token (`--super-prefix=$IFS/x`) may field-split into different
+			// words at exec time, so the consumed token is not trustworthy.
 			if (containsGitExpansion(tok)) return false;
 			const eq = tok.indexOf("=");
 			const name = eq === -1 ? tok : tok.slice(0, eq);
