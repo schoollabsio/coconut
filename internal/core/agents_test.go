@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -117,7 +118,7 @@ func TestScanAgentsIsPureRead(t *testing.T) {
 	}
 
 	// Filesystem unchanged: legacy tree intact, no agents/ created.
-	if !fileExists(filepath.Join(legacyDir, "old.jsonl")) {
+	if !bundled.RegularFile(filepath.Join(legacyDir, "old.jsonl")) {
 		t.Fatal("legacy session was moved/removed by the scan")
 	}
 	if !dirExists(legacyDir) {
@@ -152,7 +153,7 @@ func TestEnsureWorkspaceLayoutLockedMigrates(t *testing.T) {
 	}
 
 	// The legacy tree moved into the agents layout, legacy root removed.
-	if !fileExists(filepath.Join(sessionsDirFor(workspace, "legacy-bot"), "old.jsonl")) {
+	if !bundled.RegularFile(filepath.Join(sessionsDirFor(workspace, "legacy-bot"), "old.jsonl")) {
 		t.Fatal("legacy session not moved into agents layout")
 	}
 	if dirExists(filepath.Join(workspace, ".coconut", "sessions")) {
