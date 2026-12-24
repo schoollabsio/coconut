@@ -44,6 +44,18 @@ describe('custom-provider form conversion', () => {
     expect(payload.models).toEqual([{ id: 'm1', reasoning: true }, { id: 'm2', reasoning: false }])
   })
 
+  it('round-trips an explicit reasoning off through form and save', () => {
+    // The backend list payload now carries an explicit `reasoning: false`;
+    // feeding that straight back into the save payload must keep it off
+    // instead of defaulting to on.
+    const form = formFromProvider(provider)
+    const payload = buildSavePayload(form, { 'X-Tenant': 'blue' }, form.models)
+    expect(payload.models).toEqual([
+      { id: 'm1', name: 'm1', contextWindow: undefined, reasoning: false },
+      { id: 'm2', name: 'm2', contextWindow: undefined, reasoning: true },
+    ])
+  })
+
   it('uses providerId for saved-credential discovery without sending a token', () => {
     const form = formFromProvider(provider)
     expect(discoverPayload(form, { 'X-Tenant': 'blue' })).toEqual({

@@ -136,7 +136,9 @@ func providerEntryModels(providerID string, entries []map[string]any) []protocol
 			model.Name = id
 		}
 		if reasoning, ok := m["reasoning"].(bool); ok {
-			model.Reasoning = reasoning
+			// Pointer, so an explicit reasoning: false survives the wire
+			// instead of being dropped by omitempty and defaulted back on.
+			model.Reasoning = &reasoning
 		}
 		if cw, ok := m["contextWindow"].(int); ok {
 			model.ContextWindow = cw

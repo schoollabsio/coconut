@@ -88,7 +88,7 @@ func TestStructuredCustomProviderSaveListRemove(t *testing.T) {
 	if provider.Headers["X-Tenant"] != "blue" || len(provider.Headers) != 1 {
 		t.Fatalf("non-secret headers = %+v", provider.Headers)
 	}
-	if len(provider.Models) != 2 || !provider.Models[0].Reasoning || provider.Models[1].Reasoning {
+	if len(provider.Models) != 2 || !derefBool(provider.Models[0].Reasoning) || derefBool(provider.Models[1].Reasoning) {
 		t.Fatalf("model Reasoning values = %+v", provider.Models)
 	}
 	rawResponse, _ := json.Marshal(listResp.Payload)

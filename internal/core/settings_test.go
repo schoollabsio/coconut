@@ -412,6 +412,8 @@ providers:
 
 func boolPtr(b bool) *bool { return &b }
 
+func derefBool(b *bool) bool { return b != nil && *b }
+
 func TestValidateCustomModelReasoningWarns(t *testing.T) {
 	yaml := `
 provider: radiance

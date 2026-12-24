@@ -556,8 +556,17 @@ type AuthModel struct {
 	Name          string `json:"name"`
 	Provider      string `json:"provider"`
 	ContextWindow int    `json:"contextWindow,omitempty"`
-	Reasoning     bool   `json:"reasoning,omitempty"`
+	// Reasoning is a pointer so an explicit false survives the wire: a plain
+	// bool with omitempty drops false, and consumers read the missing key as
+	// "default on", silently re-enabling thinking for a model the user
+	// deliberately disabled. A nil pointer (key absent) keeps the default-on
+	// meaning; an explicit false is always serialized.
+	Reasoning *bool `json:"reasoning,omitempty"`
 }
+
+// BoolPtr returns a pointer to b, for the optional *bool payload fields whose
+// explicit false must not be lost to an omitempty bool.
+func BoolPtr(b bool) *bool { return &b }
 
 // ---------------------------------------------------------------------------
 // Domain view models (event payloads + snapshot state)

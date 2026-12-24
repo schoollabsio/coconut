@@ -97,7 +97,7 @@ func ensureConfigurationBackup(configDir string, original []byte) error {
 		if bytes.Equal(existing, original) {
 			return nil
 		}
-		return fmt.Errorf("%s already exists but does not match settings.yaml; restore the backup or remove it before migrating", configurationBackupName)
+		return fmt.Errorf("%s already exists but does not match settings.yaml; remove it to migrate the current file, or restore it to undo an earlier migration attempt", configurationBackupName)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("configuration backup check failed: %v", err)
 	}
@@ -222,7 +222,9 @@ func loadStructuredConfiguration(configDir string) (Settings, string, map[string
 	if readErr == nil {
 		_, problems := parseSettingsYAML(string(original))
 		if HasErrors(problems) {
-			warning := "Legacy settings.yaml is invalid; it was left untouched. Restore the backup or fix the file before using structured configuration."
+			// No backup exists yet at this point (the migration has not run),
+			// so the message must not offer to restore one.
+			warning := "Legacy settings.yaml is invalid; it was left untouched. Fix the file before using structured configuration."
 			return cfg, raw, credentials, warning, ""
 		}
 	}

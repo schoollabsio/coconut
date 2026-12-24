@@ -101,7 +101,7 @@ func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayloa
 
 	models := make([]protocol.AuthModel, 0, len(ids))
 	for _, id := range ids {
-		models = append(models, protocol.AuthModel{ID: id, Name: id, Provider: "", Reasoning: true})
+		models = append(models, protocol.AuthModel{ID: id, Name: id, Provider: "", Reasoning: protocol.BoolPtr(true)})
 	}
 	return models, nil
 }
