@@ -302,12 +302,14 @@ export class UIStore implements EventCtx {
 
   setAgent(patch: Partial<UIState['agent']>) {
     this.state = { ...this.state, agent: { ...this.state.agent, ...patch } }
+    this.notify()
   }
 
   pushNotification(level: Notification['level'], message: string) {
-    if (!message) return
+    if (!message) return // empty message is a no-op: nothing to notify about
     const n: Notification = { id: ++this.notifCounter, level, message }
     this.state = { ...this.state, notifications: [...this.state.notifications, n].slice(-5) }
+    this.notify()
   }
 
   // ------------------------------------------------------------------

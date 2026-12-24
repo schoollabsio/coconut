@@ -262,6 +262,42 @@ describe('UIStore', () => {
   })
 })
 
+describe('notifying mutations (#230)', () => {
+  it('surfaces a backend error envelope: listeners fire and notifications grow', () => {
+    const s = new UIStore()
+    let fired = 0
+    const unsub = s.subscribe(() => fired++)
+    const before = s.state.notifications.length
+    s.applyBackendMessage({ type: 'error', code: 'boom', message: 'something broke' })
+    unsub()
+    expect(s.state.notifications.length).toBe(before + 1)
+    expect(s.state.notifications.at(-1)).toMatchObject({ level: 'error', message: 'boom: something broke' })
+    expect(fired).toBeGreaterThan(0)
+  })
+
+  it('setAgent notifies listeners', () => {
+    const s = new UIStore()
+    let fired = 0
+    const unsub = s.subscribe(() => fired++)
+    s.setAgent({ status: 'idle' })
+    unsub()
+    expect(fired).toBe(1)
+  })
+
+  it('pushNotification notifies listeners, but an empty message mutates nothing', () => {
+    const s = new UIStore()
+    let fired = 0
+    const unsub = s.subscribe(() => fired++)
+    s.pushNotification('info', 'hello')
+    expect(fired).toBe(1)
+    expect(s.state.notifications).toHaveLength(1)
+    s.pushNotification('info', '')
+    expect(fired).toBe(1) // no-op path: no notify, no mutation
+    expect(s.state.notifications).toHaveLength(1)
+    unsub()
+  })
+})
+
 describe('window-sender filtering', () => {
   function snapTagged(seq: number): SnapshotMessage {
     return { ...snap(seq), windowName: 'main' }

@@ -88,7 +88,7 @@ type EngineConfig struct {
 	// resolution+assembly. Tests may inject a builder that returns a
 	// sentinel spec, bypassing every concrete resolution and assembly call
 	// before the SidecarFactory seam is consulted.
-	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, sessionDir string) piadapter.LaunchSpec
+	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) piadapter.LaunchSpec
 
 	// LoginHelperResolver is the optional resolution seam for the login
 	// helper's binary/env (issue #224). When nil, startLoginHelperLocked

@@ -62,7 +62,7 @@ func TestEngineInjectedSentinelLaunchSpec(t *testing.T) {
 		Updater:   noopUpdater{},
 		// Resolution seam: a sentinel builder that ignores cfg/settings and
 		// never consults the concrete piadapter resolution/assembly.
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, sessionDir string) piadapter.LaunchSpec {
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, sessionDir string) piadapter.LaunchSpec {
 			mu.Lock()
 			builderCalls++
 			builderSessionDirs = append(builderSessionDirs, sessionDir)
@@ -245,7 +245,7 @@ func TestEngineFullyInjectedLifecycle(t *testing.T) {
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
 		Updater:   noopUpdater{},
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string) piadapter.LaunchSpec {
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) piadapter.LaunchSpec {
 			return sentinelSpec
 		},
 		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
