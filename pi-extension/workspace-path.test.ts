@@ -178,4 +178,13 @@ describe("isInsideWorkspace", () => {
 		// What "../outside.txt" canonicalizes to (see canonicalizeTarget above).
 		expect(isInsideWorkspace("/home/user/outside.txt", ws)).toBe(false);
 	});
+
+	test("a workspace at the filesystem root contains every absolute path (no \"//\" prefix)", () => {
+		// Review finding: with ws = "/" a naive ws+sep prefix becomes "//" and
+		// EVERY absolute path classifies as outside — which would disable the
+		// env-containment checks when "/" is opened as a workspace.
+		expect(isInsideWorkspace("/", "/")).toBe(true);
+		expect(isInsideWorkspace("/etc/hosts", "/")).toBe(true);
+		expect(isInsideWorkspace("/home/user/project/src/app.ts", "/")).toBe(true);
+	});
 });
