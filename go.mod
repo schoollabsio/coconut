@@ -6,7 +6,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/jedisct1/go-minisign v0.3.2
 	github.com/sergi/go-diff v1.4.5
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/wailsapp/wails/v3 v3.2.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
