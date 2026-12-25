@@ -47,11 +47,21 @@
  *      "Coconut environment" guidance.
  *   7. project_trust — always "no": the app isolates the agent from
  *      project-local pi settings/extensions.
+ *
+ * This file is the registration/wiring layer: schemas, the pi.registerTool
+ * calls, and the pi.on hooks live here; the per-concern policies live in
+ * flat sibling modules that coconut.ts wires together (each importable and
+ * unit-testable on its own — see <module>.unit.test.ts): proposal-edit.ts
+ * (edit application), run-exec.ts (command execution: 60s default timeout,
+ * background detach, .coconut/logs/ log files), agent-env.ts (the agent env
+ * file: path resolution, the session-approved state, the approval-gated
+ * writer), plus the pre-existing hashline.ts, workspace-path.ts, and
+ * bash-gating.ts. This file remains the only one importing
+ * @earendil-works/pi-coding-agent and typebox.
  */
 
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname } from "node:path";
 import {
 	type ExtensionAPI,
 	withFileMutationQueue,
@@ -60,11 +70,23 @@ import {
 	createFindTool,
 	createLsTool,
 } from "@earendil-works/pi-coding-agent";
+// Canonicalize BEFORE any read, edit-validation, or write (issue #151): see
+// workspace-path.ts for the full contract.
+import { canonicalizeTarget } from "./workspace-path.ts";
 // Hashline addressing — the hash column read shows and the resolver
 // propose_edit uses. Shared with the Go backend through
 // testdata/hashline_golden.json; see hashline.ts for the contract.
-import { applyHashlineEdit, withHashColumn } from "./hashline.ts";
-import { canonicalizeTarget, isInsideWorkspace } from "./workspace-path.ts";
+import { cleanPath, applyProposalEdits, annotateReadResult } from "./proposal-edit.ts";
+// The `run` tool's command-execution policy (60s default timeout, background
+// detach, .coconut/logs/ log files): see run-exec.ts. DEFAULT_RUN_TIMEOUT_SECONDS
+// is referenced by the parameter schemas below, which must stay byte-identical
+// to the behavior described there.
+import { executeRun, DEFAULT_RUN_TIMEOUT_SECONDS } from "./run-exec.ts";
+// The agent env-file policy (issue #213): path resolution, the session-approved
+// state, and the approval-gated writer. createAgentEnv() owns one session state
+// per instance; the extension creates exactly one instance at registration time
+// and wires it into the `run` and `set_agent_env` tools. See agent-env.ts.
+import { createAgentEnv, MAX_AGENT_ENV_CHARS } from "./agent-env.ts";
 // The `run` tool's approval whitelist. Fail-closed: whitelisted commands skip
 // the approval dialog, so anything that could smuggle in a second command
 // (bare `&`, `$(`, backticks, `<`, `>`, newlines) is never whitelisted, and
@@ -72,8 +94,6 @@ import { canonicalizeTarget, isInsideWorkspace } from "./workspace-path.ts";
 // bash-gating.ts for the full rationale.
 import { isWhitelistedCommand } from "./bash-gating.ts";
 import { Type, type Static } from "typebox";
-import { exec, spawn } from "node:child_process";
-import { promisify } from "node:util";
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -133,8 +153,6 @@ const ShowContentParamsSchema = Type.Object({
 	),
 });
 export type ShowContentParams = Static<typeof ShowContentParamsSchema>;
-
-const DEFAULT_RUN_TIMEOUT_SECONDS = 60;
 
 const RunParamsSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute." }),
@@ -231,107 +249,6 @@ const LsSchemaWithWhatWhy = Type.Object({
 		description: "Short label to group this call with related calls; defaults to _default if omitted.",
 	}),
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-// Some models prefix path arguments with "@"; built-in tools strip it, so do we.
-function cleanPath(p: string): string {
-	return p.startsWith("@") ? p.slice(1) : p;
-}
-
-function toAbsolute(cwd: string, p: string): string {
-	return isAbsolute(p) ? p : resolve(cwd, p);
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-	let count = 0;
-	let idx = 0;
-	while (true) {
-		idx = haystack.indexOf(needle, idx);
-		if (idx === -1) return count;
-		count++;
-		idx += needle.length;
-	}
-}
-
-// Slice-based replacement so `$`-patterns in `replacement` stay literal
-// (String.replace would interpret "$&", "$1", ...).
-function replaceFirst(haystack: string, needle: string, replacement: string): string {
-	const idx = haystack.indexOf(needle);
-	if (idx === -1) return haystack;
-	return haystack.slice(0, idx) + replacement + haystack.slice(idx + needle.length);
-}
-
-function preview(s: string, max = 80): string {
-	const oneLine = s.replace(/\n/g, "\\n");
-	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max)}…`;
-}
-
-/**
- * Apply a whole propose_edit batch sequentially and return the resulting text.
- * Hashline anchors resolve against the file as it stands at that point in the
- * batch, which is what keeps them pointing at the same line after an earlier
- * edit inserts or deletes above them. Legacy exact-match edits behave as
- * before. Throws on the first anchor that cannot be resolved, so callers can
- * dry-run a proposal before asking the user to approve it.
- */
-function applyProposalEdits(content: string, edits: ProposeEditParams["edits"], notes: string[] = []): string {
-	let next = content;
-	for (let i = 0; i < edits.length; i++) {
-		const edit = edits[i];
-		if (edit.hash !== undefined) {
-			next = applyHashlineEdit(
-				next,
-				{ hash: edit.hash, endHash: edit.endHash, insert: edit.insert, newText: edit.newText },
-				i + 1,
-			);
-			continue;
-		}
-
-		const oldText = edit.oldText as string;
-		const occurrences = countOccurrences(next, oldText);
-		if (occurrences === 0) throw new Error(`edit #${i + 1}: oldText not found: "${preview(oldText)}"`);
-		if (occurrences > 1) notes.push(`edit #${i + 1}: oldText occurred ${occurrences} times; replaced the first occurrence only`);
-		next = replaceFirst(next, oldText, edit.newText);
-	}
-	return next;
-}
-
-/**
- * Prefix a built-in read result with the hash column propose_edit anchors to.
- *
- * The column is computed from the FILE, not from the output: only output lines
- * that verbatim match the file's own lines get a hash, so pi's appended
- * "[Showing lines …]" notices never look like anchors and an offset read still
- * numbers its lines by their real position. When the file cannot be re-read
- * (missing, unreadable, replaced mid-call) the result passes through
- * unannotated — a worse lookup, never a wrong one.
- */
-async function annotateReadResult(result: unknown, cwd: string, path: unknown, offset = 1): Promise<unknown> {
-	if (!result || typeof result !== "object") return result;
-	const items = (result as { content?: unknown }).content;
-	if (!Array.isArray(items) || typeof path !== "string" || path === "") return result;
-	let fileContent: string;
-	try {
-		fileContent = await readFile(toAbsolute(cwd, cleanPath(path)), "utf8");
-	} catch {
-		return result;
-	}
-	const startLine = Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 1;
-	let annotated = false;
-	const next = items.map((item) => {
-		if (!item || typeof item !== "object") return item;
-		const entry = item as { type?: string; text?: unknown };
-		if (entry.type !== "text" || typeof entry.text !== "string") return item;
-		annotated = true;
-		return { ...entry, text: withHashColumn(entry.text, fileContent, startLine) };
-	});
-	return annotated ? { ...(result as object), content: next } : result;
-}
-
-const execAsync = promisify(exec);
 
 // ---------------------------------------------------------------------------
 // System-prompt guidance
@@ -570,67 +487,12 @@ export default function (pi: ExtensionAPI) {
 	// simply runs WITHOUT the persisted env (fail closed, R4).
 	// -----------------------------------------------------------------------
 
-	// Session state for the agent env (R3): the content the user last approved
-	// for this session, and the path it was approved for. null until the first
-	// use adopts the persisted file (which was itself approval-gated when it
-	// was written).
-	let sessionEnv: { path: string; content: string } | null = null;
-
-	/**
-	 * Resolve the agent env file for a run, or null when it must not be applied.
-	 * Fail closed (R1/R4): empty/unset path, a relative path, anything that
-	 * resolves inside the untrusted workspace, or any resolution error means
-	 * "no env for this command" — never an error surfaced to the agent.
-	 */
-	function resolveAgentEnvPath(cwd: string): string | null {
-		const envFile = process.env.COCONUT_AGENT_ENV ?? "";
-		if (envFile === "" || !isAbsolute(envFile)) return null;
-		try {
-			const canonicalEnv = canonicalizeTarget(cwd, envFile);
-			const canonicalWs = canonicalizeTarget(cwd, ".");
-			if (isInsideWorkspace(canonicalEnv, canonicalWs)) return null;
-			return canonicalEnv;
-		} catch {
-			return null;
-		}
-	}
-
-	/**
-	 * Build the script for one run command: the command itself, prefixed with
-	 * the approved agent env file (if any) — see the section header above.
-	 */
-	function applyAgentEnv(cwd: string, command: string): string {
-		const envPath = resolveAgentEnvPath(cwd);
-		if (envPath === null) {
-			sessionEnv = null; // the configured path is unusable: drop any stale session state
-			return command;
-		}
-		let current: string;
-		try {
-			current = readFileSync(envPath, "utf8");
-		} catch {
-			return command; // missing/unreadable: run without env, never error (R4)
-		}
-		if (sessionEnv === null || sessionEnv.path !== envPath) {
-			// First use this session (or the configured path changed): adopt the
-			// persisted file — it was written through the approval-gated
-			// set_agent_env channel, so its content was seen by the user when
-			// approved.
-			sessionEnv = { path: envPath, content: current };
-		}
-		if (current !== sessionEnv.content) {
-			// The file changed out-of-band after approval: fail closed and run
-			// WITHOUT the env rather than executing unseen content (R3).
-			return command;
-		}
-		// POSIX single-quote escaping: inside single quotes the shell treats
-		// every character literally except ' itself, which we close, escape and
-		// reopen ('\''). Without this, `$`, backticks or a bare " in the path
-		// would be interpreted inside the double quotes (`. "${envPath}"`) and a
-		// path containing $(...) would execute.
-		const quotedEnvPath = `'${envPath.replace(/'/g, `'\\''`)}'`;
-		return `. ${quotedEnvPath} 2>/dev/null; ${command}`;
-	}
+	// The agent env policy (path resolution, the session-approved state, and the
+	// approval-gated writer) lives in agent-env.ts. The factory instance owns one
+	// session state (the content the user last approved for this session, and the
+	// path it was approved for); the extension creates exactly one instance at
+	// registration time and wires it into the `run` and `set_agent_env` tools.
+	const agentEnv = createAgentEnv();
 
 	pi.registerTool({
 		name: "run",
@@ -678,73 +540,11 @@ export default function (pi: ExtensionAPI) {
 			// user-approved env file is ever sourced, and only when it resolves
 			// OUTSIDE the untrusted workspace and its content still matches what
 			// the user approved. Everything else runs the bare command (R4).
-			const script = applyAgentEnv(ctx.cwd, command);
+			const script = agentEnv.applyAgentEnv(ctx.cwd, command);
 
-			// Detached launch: spawn with stdio directed at a log file (never the
-			// session pipe), fully detached and unref'd, so the tool returns
-			// immediately. The approval gate above still applies — a background
-			// launch is still an executable side effect. Long-running servers
-			// (dev servers, watchers, builds) belong here, never in the foreground.
-			if (background) {
-				const logDir = join(ctx.cwd, ".coconut", "logs");
-				mkdirSync(logDir, { recursive: true });
-				const log = join(logDir, `${Date.now()}-${process.pid}.log`);
-				const out = openSync(log, "a");
-				const child = spawn(script, {
-					cwd: ctx.cwd,
-					shell: true,
-					detached: true,
-					stdio: ["ignore", out, out],
-					env: { ...process.env },
-				});
-				closeSync(out);
-				child.unref();
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Background launch: ${command}\n\nLaunched (pid ${child.pid}); output is appended to ${log}\n\nFollow it with read; the command is still running — do NOT wait on it and do NOT re-run it.`,
-						},
-					],
-					details: { command, approved: true, background: true, log },
-				};
-			}
-
-			// Execute the command via Node's child_process, killed after
-			// timeoutSeconds (default 60s) so a genuinely hung command cannot
-			// block the session. Long-running servers use background: true instead.
-			// execAsync resolves with { stdout, stderr } on success and rejects on
-			// non-zero exit or timeout (err.killed / err.signal mark the latter).
-			let stdout = "";
-			let stderr = "";
-			let exitCode = 0;
-			let timedOut = false;
-			const timeoutSecondsUsed = Math.max(1, timeoutSeconds ?? DEFAULT_RUN_TIMEOUT_SECONDS);
-			try {
-				const result = await execAsync(script, {
-					cwd: ctx.cwd,
-					timeout: timeoutSecondsUsed * 1000,
-				});
-				stdout = result.stdout;
-				stderr = result.stderr;
-			} catch (err: any) {
-				stdout = err.stdout ?? "";
-				stderr = err.stderr ?? "";
-				timedOut = err.killed === true || err.signal === "SIGTERM";
-				exitCode = typeof err.code === "number" ? err.code : 1;
-			}
-
-			return {
-				content: [
-					{
-						type: "text",
-						text: timedOut
-							? `Command: ${command}\n\nTimed out after ${timeoutSecondsUsed}s — killed.\n\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}\n\nExit code: ${exitCode}`
-							: `Command: ${command}\n\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}\n\nExit code: ${exitCode}`,
-					},
-				],
-				details: { command, exitCode, approved: true, timedOut },
-			};
+			// Execute the command (60s default timeout, background detach, log
+			// files under .coconut/logs/) — see run-exec.ts.
+			return executeRun({ command, script, cwd: ctx.cwd, timeoutSeconds, background });
 		},
 		});
 
@@ -761,8 +561,6 @@ export default function (pi: ExtensionAPI) {
 	// in a coconut://set_agent_env dialog, and only approved content is ever
 	// written (app-owned, mode 0600) and applied to run commands (R2/R3).
 	// -----------------------------------------------------------------------
-
-	const MAX_AGENT_ENV_CHARS = 64 * 1024;
 
 	pi.registerTool({
 		name: "set_agent_env",
@@ -790,32 +588,10 @@ export default function (pi: ExtensionAPI) {
 			// Fail closed (R1/R2): the env file must be an absolute path that does
 			// NOT resolve inside the untrusted workspace. Anything else — unset,
 			// relative, workspace-resolvable, unresolvable — is refused here and
-			// never written.
-			const envFile = process.env.COCONUT_AGENT_ENV ?? "";
-			if (envFile === "") {
-				throw new Error("set_agent_env: no agent env file is configured (COCONUT_AGENT_ENV is unset) — env persistence is unavailable; use absolute paths in commands instead.");
-			}
-			if (!isAbsolute(envFile)) {
-				throw new Error("set_agent_env: refusing — COCONUT_AGENT_ENV must be an absolute path outside the workspace.");
-			}
-			let canonicalEnv: string;
-			try {
-				canonicalEnv = canonicalizeTarget(ctx.cwd, envFile);
-				const canonicalWs = canonicalizeTarget(ctx.cwd, ".");
-				if (isInsideWorkspace(canonicalEnv, canonicalWs)) {
-					throw new Error("set_agent_env: refusing — the agent env path resolves inside the untrusted workspace.");
-				}
-			} catch (err) {
-				if (err instanceof Error && err.message.startsWith("set_agent_env:")) throw err;
-				throw new Error("set_agent_env: refusing — the agent env path cannot be resolved safely.");
-			}
+			// never written (requireAgentEnvPath throws the tool-facing errors).
+			const canonicalEnv = agentEnv.requireAgentEnvPath(ctx.cwd);
 
-			let current = "";
-			try {
-				current = await readFile(canonicalEnv, "utf8");
-			} catch (err) {
-				if ((err as { code?: string } | undefined)?.code !== "ENOENT") throw err;
-			}
+			const current = await agentEnv.readCurrentContent(canonicalEnv);
 			// The identical-content shortcut only applies to content the USER has
 			// already approved FOR THIS SESSION: the on-disk file must match the
 			// proposal AND the session-approved state must match it too. If the
@@ -825,11 +601,7 @@ export default function (pi: ExtensionAPI) {
 			// must never launder an unapproved change into the session-approved
 			// state without the user seeing it. Everything else goes through the
 			// confirmation gate below.
-			const alreadySessionApproved =
-				sessionEnv !== null &&
-				sessionEnv.path === canonicalEnv &&
-				sessionEnv.content === content;
-			if (alreadySessionApproved && current === content) {
+			if (agentEnv.isSessionApproved(canonicalEnv, content) && current === content) {
 				// True no-op: the file already holds the exact content the user
 				// approved this session; nothing to change, no dialog.
 				return {
@@ -860,16 +632,8 @@ export default function (pi: ExtensionAPI) {
 
 			// Approved: write the app-managed env file (owner-only mode) and mark
 			// this content as the session-approved env (R3: applied for the
-			// remainder of the session).
-			await mkdir(dirname(canonicalEnv), { recursive: true, mode: 0o700 });
-			await writeFile(canonicalEnv, content, "utf8");
-			try {
-				chmodSync(canonicalEnv, 0o600);
-			} catch {
-				// Best effort: the location (app config dir) and the approval gate
-				// are the security boundary; the mode is defense in depth.
-			}
-			sessionEnv = { path: canonicalEnv, content };
+			// remainder of the session) — see agent-env.ts.
+			await agentEnv.writeApprovedContent(canonicalEnv, content);
 			return {
 				content: [{ type: "text", text: `Approved agent env content written to ${canonicalEnv}; it applies to subsequent run commands.` }],
 				details: { path: canonicalEnv, applied: true },

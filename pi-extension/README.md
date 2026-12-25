@@ -2,12 +2,15 @@
 
 The Coconut desktop app runs the real [`pi` coding agent](https://github.com/earendil-works/pi-mono)
 as an RPC sidecar. `coconut.ts` is the agent-side enforcement + tooling layer
-loaded into that pi process. It is a single TypeScript entry point — pi loads it via
+loaded into that pi process. It is the TypeScript **entry point**: the
+registration/wiring layer that pulls together the per-concern modules described
+below. pi loads it via
 [jiti](https://github.com/unjs/jiti), so there is no build step and no
 `node_modules/` in this directory. External runtime imports are limited to
 `node:fs`, `node:path`, `typebox`, and `@earendil-works/pi-coding-agent` (all
-provided by the host pi installation), plus local modules (`hashline.ts`,
-`bash-gating.ts`) that pi's loader resolves relative to this file.
+provided by the host pi installation); `coconut.ts` is the only file that
+imports the latter two. Every other module imports only `node:` built-ins and
+local modules, which pi's loader resolves relative to this file.
 
 ## How the app launches pi
 
@@ -27,6 +30,26 @@ pi --mode rpc --no-extensions \
   the app's own directory instead of `~/.pi`.
 
 ## What each piece does
+
+The extension is split into flat, sibling per-concern modules, all living beside
+`coconut.ts` (no subdirectories: the sidecar bundler, `scripts/build-sidecar.sh`,
+copies only top-level `pi-extension/*.ts` files, and pi's loader resolves local
+imports relative to the entry). Each policy module is directly unit-testable —
+direct import, no mocks, no boot harness (`<module>.unit.test.ts` suites) — and
+imports only `node:` built-ins and other local modules, never `typebox` or
+`@earendil-works/pi-coding-agent`.
+
+| Module | Concern |
+| --- | --- |
+| `coconut.ts` | Entry point, and the registration/wiring layer: the tool schemas, the 8 `pi.registerTool` calls, the 3 `pi.on` hooks, and the system-prompt assembly. Sole importer of `@earendil-works/pi-coding-agent` and `typebox`. |
+| `proposal-edit.ts` | The edit-application logic behind `propose_edit`: `applyProposalEdits` and the hashline/legacy anchor logic, alongside the string helpers (`cleanPath`, `toAbsolute`, `countOccurrences`, `replaceFirst`, `preview`, `annotateReadResult`). |
+| `run-exec.ts` | Command execution behind the `run` tool: the 60s default timeout, the background detach, and the log files under `.coconut/logs/`. |
+| `agent-env.ts` | The agent env file (issue #213): path resolution, the session-approved state (factory-owned per instance, one `createAgentEnv()` per session), and the approval-gated writer (mode 0600, 64 KiB cap, fail-closed). |
+| `hashline.ts` | Hashline addressing — the hash column `read` shows and the anchors `propose_edit` uses, shared with the Go backend through `testdata/hashline_golden.json`. |
+| `workspace-path.ts` | Canonicalization and workspace containment (issue #151). |
+| `bash-gating.ts` | The fail-closed whitelist behind the `run` tool's approval gate (#149, #150). |
+
+The numbered sections below describe the tool and policy behavior in detail.
 
 ### 1. `propose_edit` tool (approval-gated file modification)
 
@@ -337,3 +360,10 @@ Run the test suite (CI runs this in `pi-extension/`):
 ```bash
 bun test
 ```
+
+The `*.test.ts` suites boot the whole extension into a fake pi and mock the
+pi host packages (`agent-env.test.ts`, `coconut-run.test.ts`, `run-gate.test.ts`).
+The `*.unit.test.ts` suites (`proposal-edit.unit.test.ts`, `run-exec.unit.test.ts`,
+`agent-env.unit.test.ts`) instead import their module directly — no mocks, no
+boot harness — the pattern `hashline.test.ts` and `workspace-path.test.ts`
+already follow.
