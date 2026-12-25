@@ -50,8 +50,8 @@ func discoveryClient(injected *http.Client) *http.Client {
 // exposes: `GET {baseUrl}/models` with an optional bearer token. The
 // response is expected in the OpenAI shape `{"data": [{"id": ...}]}`; a
 // bare array is also accepted for compatibility with simpler servers.
-// Discovered models carry reasoning:false — thinking stays limited to off
-// until the model is hand-edited in the Advanced pane.
+// Discovered models carry reasoning:true; the structured per-model checkbox
+// can explicitly disable reasoning afterward.
 // The bearer token is sent unless the payload's AuthHeader is explicitly
 // false — mirroring the sidecar, which honors authHeader:false by omitting
 // the Authorization header when materializing models.json (a provider that
@@ -84,8 +84,7 @@ func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayloa
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("discovery: GET %s returned %s: %s", endpoint, resp.Status, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("discovery: GET %s returned %s", endpoint, resp.Status)
 	}
 
 	var body []byte
@@ -102,7 +101,7 @@ func discoverModels(ctx context.Context, p protocol.CustomProviderDiscoverPayloa
 
 	models := make([]protocol.AuthModel, 0, len(ids))
 	for _, id := range ids {
-		models = append(models, protocol.AuthModel{ID: id, Name: id, Provider: "", Reasoning: false})
+		models = append(models, protocol.AuthModel{ID: id, Name: id, Provider: "", Reasoning: protocol.BoolPtr(true)})
 	}
 	return models, nil
 }
@@ -141,7 +140,7 @@ func parseModelList(body []byte) ([]string, error) {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(body, &bare); err != nil {
-		return nil, fmt.Errorf("discovery: unrecognized models response: %s", truncate(string(body), 200))
+		return nil, fmt.Errorf("discovery: unrecognized models response")
 	}
 	ids := make([]string, 0, len(bare))
 	for _, m := range bare {
@@ -163,11 +162,4 @@ func dedupeSortedIDsSlice(ids []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

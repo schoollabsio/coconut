@@ -289,6 +289,52 @@ type UIStateSnapshot = {
 }
 ```
 
+### 4.5 Structured provider configuration
+
+The Advanced raw YAML editor is removed. Snapshots expose `settings` as a
+secret-free `ConfigurationPayload` (`provider`, `model`, `bashWhitelist`,
+`environmentWhitelist`, and `warning`); they do not expose raw YAML, tokens, or
+secret headers. The legacy `settings.get`, `settings.validate`, and
+`settings.save` protocol routes are disabled with `command_disabled`.
+
+| Command | Payload | Purpose |
+|---------|---------|---------|
+| `configuration.get` | `{}` | Read the structured configuration snapshot. |
+| `configuration.select` | `{provider, model}` | Select a provider/model, retaining the cheap in-flight path for ordinary literal model switches. |
+| `configuration.whitelist.save` | `{entries}` | Save the Bash / CLI command whitelist without persisting environment additions. |
+| `custom_provider.list` | `{}` | List redacted custom providers and form metadata. |
+| `custom_provider.save` | structured provider draft | Save endpoint, models, Reasoning flags, and backend-side credentials. |
+| `custom_provider.remove` | `{id}` | Remove a provider and its saved credentials. |
+| `custom_provider.discover_models` | base URL/API or `providerId` | Discover models for `openai-completions` and `openai-responses`; saved credentials can be injected by the backend. |
+
+Supported legacy YAML is migrated once, with a backup at
+`settings.yaml.pre-ui-config-backup` and the `provider-configuration-v1`
+marker. Invalid YAML remains untouched with a migration warning; structured
+writes return `configuration_migration_required` until the legacy file is
+repaired and Coconut is restarted. Custom credentials live in `custom-credentials.json`
+with mode `0600`, and custom-provider save/remove rolls back credential changes
+when the accompanying settings write fails. A legacy built-in top-level `apiKey`
+is copied best-effort to `auth.json` but retained in private `settings.yaml` as
+a sidecar environment/`models.json` compatibility fallback; snapshots never
+return it. Unsupported raw-pi `provider.Extra` fields are omitted from the
+regenerated configuration and `models.json`; the original remains in the backup.
+
+New and discovered models default to **Reasoning** on. The checkbox controls pi
+reasoning metadata and the live thinking selector; unchecked models are Off-only.
+Legacy auto-discovered `reasoning:false` values migrate to on exactly once.
+Automatic discovery is limited to the two OpenAI-compatible API formats. Other
+API formats use manual model rows with add/remove, ID/display-name editing, and
+blank-ID validation; an empty row list still permits automatic discovery.
+
+Custom-provider saves force a sidecar restart so pi reloads `models.json` and
+saved credentials. Ordinary literal provider/model selection does not restart
+the sidecar or restore the transcript. Model glob patterns are resolved at
+launch time rather than sent through in-flight `set_model`.
+
+The **Bash / CLI** sidebar edits the saved command whitelist. Entries supplied
+by `COCONUT_BASH_WHITELIST` remain runtime-only and are merged only into the
+launch-only sidecar configuration.
+
 ---
 
 ## 5. Communication Protocol
@@ -430,6 +476,7 @@ High-frequency streams are delivered as separate message types to avoid blocking
 | `file.tree.updated`      | No      | No           | File tree changed (patched).                     |
 | `agent.started`          | No      | Yes          | Agent session started.                           |
 | `agent.status.changed`   | No      | Yes          | Agent status updated.                            |
+| `agent.model.changed`    | No      | Yes          | Live model configuration switched without a sidecar restart.    |
 | `agent.message.appended` | No      | Yes          | New message in agent conversation.               |
 | `agent.token`            | Yes     | Yes          | LLM token streamed.                              |
 | `agent.tool.started`     | No      | Yes          | Tool call began.                                 |

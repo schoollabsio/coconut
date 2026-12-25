@@ -61,6 +61,9 @@ export const AGENT_EVENT_HANDLERS: Record<string, EventHandler> = {
     ctx.set({ thinkingLevel: p.level })
   },
 
+  // The thinking-level hook subscribes directly to invalidate its cache.
+  [Ev.AgentModelChanged]: () => {},
+
   // Finalize anything still streaming: a RAF-buffered token stream may have
   // set streaming:true just before this landed.
   [Ev.AgentCompleted]: (ctx) => {

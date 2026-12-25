@@ -63,7 +63,7 @@ flowchart LR
 - Sends commands and requests snapshots through `src/backend.ts` over Wails IPC.
 - Chat + content modal layout: a full-width chat timeline with a floating
   content modal (`components/content-modal.tsx`), plus a settings modal
-  (structured `provider/` UI + raw-YAML Advanced pane).
+  (structured `provider/`, `bash-cli-panel.tsx`, and Updates panels).
 
 ### Go Backend (`app.go`, `internal/`)
 - `app.go` — Wails-bound facade and multi-window manager. Protocol-pure bound

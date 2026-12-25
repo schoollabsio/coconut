@@ -41,6 +41,11 @@ with a short definition over omitting it.
 - **`seq`** — the global sequence number the Engine assigns to every command,
   event, and snapshot. Sequencing is done by the single-writer actor, so `seq`
   gives a total order across everything.
+- **`agent.model.changed`** — backend event emitted after an in-flight model or
+  model-suffix switch completes. The frontend uses it to invalidate
+  model-scoped thinking-level capabilities without restarting the sidecar or
+  restoring the session.
+
 - **snapshot** — a serialized, point-in-time copy of Engine domain state, served
   to the frontend on connect and on demand so a fresh window can catch up
   without replaying history.
@@ -54,19 +59,40 @@ with a short definition over omitting it.
 - **login helper** (`pi-login/helper.ts`, compiled to `coconut-login`) — a small
   JSONL driver over pi's `ModelRuntime` that performs provider OAuth handshakes
   and API-key storage on the backend's behalf (pi's RPC mode has no login
-  command). Spawned on demand, one process per operation. Credentials land in
-  pi's credential store (`auth.json`), never in `settings.yaml`.
+  command). Spawned on demand, one process per operation. New credentials land in
+  pi's credential store (`auth.json`); legacy built-in top-level keys may remain
+  in private `settings.yaml` as a compatibility fallback.
 - **provider** — the AI model provider a user signs in with (e.g. GitHub
   Copilot, using a GitHub Copilot device-code OAuth flow). The header dot shows
   the current provider's credential status at a glance.
-- **custom provider** — a provider defined under `providers:` in
-  `settings.yaml` (baseUrl, api format, optional apiKey/headers, models),
-  managed from the Settings → Provider panel and listed in the provider
-  pickers alongside signed-in built-ins. Its entry is translated into pi's
-  `models.json` for the sidecar; its token (if any) stays in the entry, not in
-  the credential store. Commands: `custom_provider.list` (the entries + form
-  metadata) and `custom_provider.discover_models` (automatic model discovery —
-  `GET {baseUrl}/models` for the OpenAI-compatible formats only).
+- **custom provider** — a provider managed from **Settings → Provider**. Its
+  base URL, API format, model list, and non-secret headers are held in private
+  `settings.yaml`; API tokens and secret headers are held in the backend-only
+  credential store. The entry is translated into pi's private `models.json`
+  for the sidecar. Commands: `custom_provider.list` (redacted entries and form
+  metadata), `custom_provider.save` / `custom_provider.remove`, and
+  `custom_provider.discover_models` (automatic discovery — `GET {baseUrl}/models`
+  for the OpenAI-compatible formats only). Models can also be added, removed,
+  renamed, or assigned a Reasoning flag manually; blank model IDs are rejected.
+
+## Configuration
+
+- **structured configuration** — the secret-free `configuration` snapshot and
+  `configuration.*` command API. Raw `settings.get`, `settings.validate`, and
+  `settings.save` commands are disabled; the Advanced YAML editor is removed.
+  One-time migration removes unsupported raw-pi provider passthrough fields;
+  the original YAML is retained in the migration backup.
+- **custom credentials** — `custom-credentials.json` in the isolated Coconut
+  config directory, stored with mode `0600`. Tokens and secret headers never
+  appear in frontend responses or logs. Pi receives them only through a
+  private `0600` `models.json` handoff.
+- **Reasoning** — a per-model checkbox, defaulting on for new and discovered
+  models. Checked supplies pi reasoning metadata and enables the live thinking
+  selector; unchecked means Off-only. Legacy auto-discovered `reasoning:false`
+  values migrate to on exactly once.
+- **Bash / CLI** — the settings sidebar panel for the saved command whitelist.
+  `COCONUT_BASH_WHITELIST` additions remain runtime-only and are merged into a
+  launch-only sidecar settings copy, not persisted into the saved whitelist.
 
 ## Frontend
 

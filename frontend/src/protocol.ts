@@ -16,6 +16,10 @@
  *       setStatus and carried verbatim in snapshots — state.go:157).
  */
 
+import type { AuthEvent, AuthPrompt, CredentialInfo } from './auth-protocol'
+
+export * from './auth-protocol'
+
 // ---------------------------------------------------------------------------
 // Envelopes
 // ---------------------------------------------------------------------------
@@ -91,6 +95,9 @@ export const Cmd = {
   SettingsGet: 'settings.get',
   SettingsSave: 'settings.save',
   SettingsValidate: 'settings.validate',
+  ConfigurationGet: 'configuration.get',
+  ConfigurationSelect: 'configuration.select',
+  ConfigurationWhitelistSave: 'configuration.whitelist.save',
   WindowNew: 'window.new',
   AppVersion: 'app.version',
 
@@ -106,6 +113,8 @@ export const Cmd = {
   // Custom providers (settings.yaml providers: entries — issue #105)
   CustomProviderList: 'custom_provider.list',
   CustomProviderDiscover: 'custom_provider.discover_models',
+  CustomProviderSave: 'custom_provider.save',
+  CustomProviderRemove: 'custom_provider.remove',
 
   // Update (issue #102) — engine-level commands, intercepted off-actor in
   // Engine.HandleCommand (the workspace.pick pattern). update.check forwards
@@ -143,6 +152,7 @@ export const Ev = {
   AgentThinkingCompleted: 'agent.thinking.completed',
   AgentPromptChanged: 'agent.prompt.changed',
   AgentThinkingChanged: 'agent.thinking.changed',
+  AgentModelChanged: 'agent.model.changed',
 
   // Auth login flow (all carry a loginId)
   AuthLoginStarted: 'auth.login.started',
@@ -298,6 +308,25 @@ export interface ConfigProblem {
   message: string
 }
 
+export interface ConfigurationPayload {
+  provider: string
+  model: string
+  bashWhitelist: string[]
+  environmentWhitelist?: string[]
+  /** Blocks structured saves until settings.yaml is repaired. */
+  warning?: string
+  /** Informational: lists what the one-time configuration migration changed. */
+  notice?: string
+}
+
+export interface ConfigurationSelectPayload {
+  provider: string
+  model: string
+}
+
+export interface ConfigurationWhitelistSavePayload {
+  entries: string[]
+}
 export interface SettingsValidateResult {
   valid: boolean
   problems: ConfigProblem[]
@@ -349,11 +378,6 @@ export interface AuthProviderStatus {
   type?: 'oauth' | 'api_key' | 'custom'
 }
 
-export interface CredentialInfo {
-  providerId: string
-  type: 'oauth' | 'api_key'
-}
-
 export interface AuthStatusResult {
   providers: AuthProviderStatus[]
   credentials: CredentialInfo[]
@@ -377,27 +401,6 @@ export interface AuthModel {
 // ---------------------------------------------------------------------------
 export * from './custom-provider-protocol'
 // pi AuthEvent / AuthPrompt shapes (forwarded by the helper)
-export interface AuthEvent {
-  type: 'info' | 'auth_url' | 'device_code' | 'progress'
-  message?: string
-  url?: string
-  /** pi's device-code flows carry the sign-in page here (e.g. github.com/login/device). */
-  verificationUri?: string
-  userCode?: string
-  verifier?: string
-  interval?: number
-  expiresInSeconds?: number
-}
-
-export interface AuthPrompt {
-  type: 'text' | 'secret' | 'select' | 'manual_code'
-  /** The question (pi uses `message`; `label` kept as fallback). */
-  message?: string
-  label?: string
-  placeholder?: string
-  options?: { id: string; label: string }[]
-}
-
 export interface AuthLoginStepPayload {
   loginId: string
   event: AuthEvent
@@ -443,11 +446,6 @@ import type { UpdateCheckResult } from './update-protocol'
 
 export * from './update-protocol'
 
-/** settings.get response / settings.save request+response payload. */
-export interface SettingsYAML {
-  yaml: string
-}
-
 export interface AgentState {
   status: AgentStatus
   messages: ChatMessage[]
@@ -490,7 +488,7 @@ export interface SnapshotState {
   content: ContentDoc | null
   contentLibrary?: ContentEntry[]
   pendingApprovals: ApprovalRequest[]
-  settingsYaml: string
+  settings: ConfigurationPayload
   thinkingLevel?: string
   /** Update-feature slice (issue #102): always present on the wire; the
    *  store handler + snapshot patch are #103's scope. */
@@ -534,6 +532,9 @@ export interface ThinkingGetResult {
   level: string
   levels: string[]
 }
+
+/** agent.model.changed event payload. */
+export type ModelChangedPayload = { provider: string; model: string }
 
 /** agent.thinking.changed event payload. */
 export interface ThinkingChangedPayload {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
@@ -38,8 +39,8 @@ func (e *Engine) cmdAgentThinkingSet(cmd protocol.Command, respond chan []byte) 
 }
 
 // cmdAgentThinkingGet reports the live level and the levels the current model
-// supports. Levels are fetched lazily (on popover open) so the common path
-// never pays for a round-trip.
+// supports. The frontend fetches them while the control is mounted; RPC and
+// response-shape failures stay explicit so they can be retried.
 func (e *Engine) cmdAgentThinkingGet(cmd protocol.Command, respond chan []byte) {
 	if !e.piUp || e.pi == nil {
 		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
@@ -47,29 +48,57 @@ func (e *Engine) cmdAgentThinkingGet(cmd protocol.Command, respond chan []byte) 
 	}
 	e.viaPi(cmd, respond, "get_available_thinking_levels", nil,
 		func(resp piadapter.Response, err error) []byte {
-			levels := parseAvailableLevels(resp)
-			return respondOK(cmd, protocol.ThinkingGetResult{
-				Level:  e.state.thinkingLevel,
-				Levels: levels,
-			})
+			return thinkingGetResponse(cmd, resp, err, e.state.thinkingLevel)
 		})
 }
 
-// parseAvailableLevels tolerates the two plausible response shapes (an object
-// with a levels array or a bare string array); returns nil on failure.
-func parseAvailableLevels(resp piadapter.Response) []string {
+// thinkingGetResponse keeps transport/RPC failures and malformed payloads out
+// of the successful result path. In particular, an empty result is only OK when
+// pi returned a valid empty levels array.
+func thinkingGetResponse(cmd protocol.Command, resp piadapter.Response, err error, level string) []byte {
+	if err != nil || !resp.Success {
+		message := errString(err, resp.Err)
+		if message == "" {
+			message = "thinking levels request failed"
+		}
+		return respondErr(cmd, "pi_internal_error", message)
+	}
+	levels, parseErr := parseAvailableLevels(resp)
+	if parseErr != nil {
+		return respondErr(cmd, "pi_internal_error", parseErr.Error())
+	}
+	return respondOK(cmd, protocol.ThinkingGetResult{
+		Level:  level,
+		Levels: levels,
+	})
+}
+
+// parseAvailableLevels accepts both pi response shapes: an object containing a
+// levels array, or a bare string array. It rejects missing, null, and malformed
+// values instead of confusing them with a valid empty list.
+func parseAvailableLevels(resp piadapter.Response) ([]string, error) {
 	if !resp.Success || len(resp.Data) == 0 {
-		return nil
+		return nil, fmt.Errorf("invalid thinking levels response")
 	}
 	var wrapped struct {
-		Levels []string `json:"levels"`
+		Levels json.RawMessage `json:"levels"`
 	}
-	if err := json.Unmarshal(resp.Data, &wrapped); err == nil && len(wrapped.Levels) > 0 {
-		return wrapped.Levels
+	if err := json.Unmarshal(resp.Data, &wrapped); err == nil && wrapped.Levels != nil {
+		return decodeThinkingLevels(wrapped.Levels)
 	}
-	var bare []string
-	if err := json.Unmarshal(resp.Data, &bare); err == nil && len(bare) > 0 {
-		return bare
+	return decodeThinkingLevels(resp.Data)
+}
+
+func decodeThinkingLevels(data json.RawMessage) ([]string, error) {
+	if len(data) == 0 || string(data) == "null" {
+		return nil, fmt.Errorf("invalid thinking levels response")
 	}
-	return nil
+	var levels []string
+	if err := json.Unmarshal(data, &levels); err != nil {
+		return nil, fmt.Errorf("invalid thinking levels response: %w", err)
+	}
+	if levels == nil {
+		levels = make([]string, 0)
+	}
+	return levels, nil
 }

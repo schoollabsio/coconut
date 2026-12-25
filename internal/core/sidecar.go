@@ -35,7 +35,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	// until discovery runs — validation only warns, so remind the user at
 	// agent-start time that the provider cannot serve a model yet.
 	if p, custom := s.Providers[s.Provider]; custom && !isKnownProvider(s.Provider) && len(p.Models) == 0 {
-		e.notify("warning", fmt.Sprintf("custom provider %q has no models yet — run discovery in Settings → Provider or add models in Advanced before using it", s.Provider))
+		e.notify("warning", fmt.Sprintf("custom provider %q has no models yet — run discovery in Settings → Provider before using it", s.Provider))
 	}
 	ws := e.state.app.ws(e.state.workspacePath)
 	agent := ws.agent(agentSlug)
@@ -87,7 +87,9 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 		buildSpec = e.cfg.LaunchSpecBuilder
 	}
 	spec := buildSpec(e.cfg, s, agent.Name, e.state.workspacePath, agentSlug, sessionDir)
-	if err := prepareSidecarConfig(e.cfg.ConfigDir, s); err != nil {
+	// Saved custom-provider credentials must be materialized into the
+	// sidecar config alongside the settings.
+	if err := prepareSidecarConfigWithCredentials(e.cfg.ConfigDir, s, e.state.customCredentials); err != nil {
 		if done != nil {
 			done(err)
 		}
@@ -346,6 +348,9 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSl
 		}
 	}
 
+	launchSettings := s
+	launchSettings.BashWhitelist = append([]string(nil), s.BashWhitelist...)
+	launchSettings.EnsureBashWhitelist(environmentBashWhitelist()...)
 	return piadapter.BuildLaunchSpec(piadapter.SidecarSettings{
 		Provider: s.Provider,
 		Model:    s.Model,
@@ -353,7 +358,7 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSl
 		// APIKeyEnv intentionally unset: piadapter resolves the env var names
 		// from its canonical provider table (with the conventional fallback
 		// for custom providers).
-		BashWhitelist:    s.BashWhitelist,
+		BashWhitelist:    launchSettings.BashWhitelist,
 		AgentEnvFile:     agentEnvFile,
 		SystemPromptFile: filepath.Join(filepath.Dir(sessionDir), "system-prompt.md"),
 		SessionName:      agentName,

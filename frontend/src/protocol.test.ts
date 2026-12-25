@@ -170,7 +170,7 @@ describe('SnapshotMessage wire shape (Go: Snapshot + SnapshotState)', () => {
       "agent": { "status": "idle", "messages": [], "toolCalls": [] },
       "content": null,
       "pendingApprovals": [],
-      "settingsYaml": "model: x"
+      "settings": { "provider": "anthropic", "model": "x", "bashWhitelist": [] }
     }
   }`) as SnapshotMessage
 
@@ -190,7 +190,7 @@ describe('SnapshotMessage wire shape (Go: Snapshot + SnapshotState)', () => {
       'agentSlug',
       'content',
       'pendingApprovals',
-      'settingsYaml',
+      'settings',
       'workspace',
     ])
     expect(snapshot.state.content).toBeNull()
@@ -211,7 +211,7 @@ describe('SnapshotMessage wire shape (Go: Snapshot + SnapshotState)', () => {
         "pendingApprovals": [
           { "id": "a1", "kind": "bash", "title": "ls", "toolCallId": "t1", "command": "ls" }
         ],
-        "settingsYaml": "",
+        "settings": { "provider": "anthropic", "model": "", "bashWhitelist": [] },
         "contentLibrary": [{ "name": "report.md", "format": "markdown", "sizeBytes": 10, "updatedAt": 20 }],
         "thinkingLevel": "medium"
       }
@@ -229,7 +229,7 @@ describe('name registries stay in sync with the Go constants', () => {
   // direction must fail this test, not just a subset of the dispatch surface.
   // Keep in sync manually: the Go file is the source of truth.
 
-  it('pins every Cmd name (32) to the Go constants', () => {
+  it('pins every Cmd name (37) to the Go constants', () => {
     expect(Cmd).toEqual({
       SessionRestore: 'session.restore',
       AgentOpen: 'agent.open',
@@ -249,6 +249,9 @@ describe('name registries stay in sync with the Go constants', () => {
       SettingsGet: 'settings.get',
       SettingsSave: 'settings.save',
       SettingsValidate: 'settings.validate',
+      ConfigurationGet: 'configuration.get',
+      ConfigurationSelect: 'configuration.select',
+      ConfigurationWhitelistSave: 'configuration.whitelist.save',
       WindowNew: 'window.new',
       AppVersion: 'app.version',
       // diagnostics.log was removed with the TEMP flicker-diagnosis plumbing
@@ -263,13 +266,15 @@ describe('name registries stay in sync with the Go constants', () => {
       AuthModels: 'auth.models',
       CustomProviderList: 'custom_provider.list',
       CustomProviderDiscover: 'custom_provider.discover_models',
+      CustomProviderSave: 'custom_provider.save',
+      CustomProviderRemove: 'custom_provider.remove',
       UpdateCheck: 'update.check',
       UpdateInstall: 'update.install',
       UpdateOpenRelease: 'update.open_release',
     })
   })
 
-  it('pins every Ev name (29) to the Go constants', () => {
+  it('pins every Ev name (30) to the Go constants', () => {
     expect(Ev).toEqual({
       SessionRestored: 'session.restored',
       WorkspaceChanged: 'workspace.changed',
@@ -293,6 +298,7 @@ describe('name registries stay in sync with the Go constants', () => {
       AgentThinkingCompleted: 'agent.thinking.completed',
       AgentPromptChanged: 'agent.prompt.changed',
       AgentThinkingChanged: 'agent.thinking.changed',
+      AgentModelChanged: 'agent.model.changed',
       AuthLoginStarted: 'auth.login.started',
       AuthLoginStep: 'auth.login.step',
       AuthLoginPrompt: 'auth.login.prompt',

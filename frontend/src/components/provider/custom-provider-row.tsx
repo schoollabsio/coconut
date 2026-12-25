@@ -1,5 +1,5 @@
 import type { CustomProviderInfo } from '../../protocol'
-import { DISCOVERABLE_APIS } from './custom-provider-utils'
+import { ProviderRowActions } from './provider-row-actions'
 
 /** One listed custom provider: endpoint summary + Edit / Remove / Refresh. */
 export function ProviderRow({
@@ -17,8 +17,6 @@ export function ProviderRow({
   onRemove: () => void
   onRefreshModels: () => void
 }) {
-  const buttonClass =
-    'rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50'
   return (
     <div className="rounded-xl border border-line bg-base/60 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
@@ -28,33 +26,19 @@ export function ProviderRow({
             {provider.baseUrl || 'no base URL'} · {provider.api || 'no api'}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {provider.baseUrl && provider.api && DISCOVERABLE_APIS.has(provider.api) && (
-            <button
-              onClick={onRefreshModels}
-              disabled={busy}
-              title="Re-run model discovery"
-              className={buttonClass}
-            >
-              {discovering ? 'discovering…' : 'Refresh models'}
-            </button>
-          )}
-          <button onClick={onEdit} disabled={busy} className={buttonClass}>
-            Edit
-          </button>
-          <button
-            onClick={onRemove}
-            disabled={busy}
-            className="rounded-lg border border-line px-2 py-1 text-xs text-danger hover:bg-surface2 transition-colors disabled:opacity-50"
-          >
-            Remove
-          </button>
-        </div>
+        <ProviderRowActions
+          provider={provider}
+          busy={busy}
+          discovering={discovering}
+          onEdit={onEdit}
+          onRemove={onRemove}
+          onRefreshModels={onRefreshModels}
+        />
       </div>
       <div className="text-xs text-faint">
-        {provider.models?.length
-          ? `${provider.models.length} models`
-          : 'no models yet — run discovery or add them in Advanced'}
+        {provider.models?.length ? `${provider.models.length} models` : 'no models yet — run discovery'}
+        {provider.hasApiKey ? ' · token saved' : ''}
+        {provider.protectedHeaders?.length ? ` · ${provider.protectedHeaders.length} protected header(s)` : ''}
       </div>
     </div>
   )

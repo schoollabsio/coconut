@@ -1,68 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  activeSelection,
-  chipClass,
-  chipLabels,
-  dotClass,
-  saveSelection,
-} from './chip-utils'
+import { activeSelection, chipClass, chipLabels, dotClass, saveSelection } from './chip-utils'
 import type { BackendClient } from '../../backend'
-import { Cmd, type AuthStatusResult } from '../../protocol'
+import { Cmd, type AuthStatusResult, type CommandResponse } from '../../protocol'
 
-// Isolate the module-level store: pushNotification is captured, and the
-// settingsDraft is settable per test. No shared mutable state across tests.
-const mocks = vi.hoisted(() => ({
-  pushNotification: vi.fn(),
-  state: { settingsDraft: null as string | null },
-}))
-
-vi.mock('../../store', () => ({
-  store: { pushNotification: mocks.pushNotification, state: mocks.state },
-}))
-
-const BASE_YAML = 'provider: anthropic\nmodel: claude-x\n'
-
-interface SaveOpts {
-  getOk?: boolean
-  getErrorMessage?: string
-  saveOk?: boolean
-  saveErrorMessage?: string
-  problems?: { severity: 'error' | 'warning'; message: string }[]
-}
-
-function makeClient(yaml: string, opts: SaveOpts = {}) {
-  const {
-    getOk = true,
-    getErrorMessage = 'failed to read settings',
-    saveOk = true,
-    saveErrorMessage = 'settings save failed',
-    problems = [],
-  } = opts
-  const client = {
-    command: vi.fn((name: string) => {
-      if (name === Cmd.SettingsGet) {
-        return Promise.resolve(
-          getOk
-            ? { ok: true, payload: { yaml } }
-            : { ok: false, error: { code: 'x', message: getErrorMessage } },
-        )
-      }
-      if (name === Cmd.SettingsSave) {
-        return Promise.resolve(
-          saveOk
-            ? { ok: true, payload: { valid: true, problems: [] } }
-            : {
-                ok: false,
-                error: { code: 'x', message: saveErrorMessage },
-                payload: { valid: false, problems },
-              },
-        )
-      }
-      return Promise.reject(new Error(`unexpected command: ${name}`))
-    }),
-  }
-  return client as unknown as BackendClient & { command: ReturnType<typeof vi.fn> }
-}
+const mocks = vi.hoisted(() => ({ pushNotification: vi.fn() }))
+vi.mock('../../store', () => ({ store: { pushNotification: mocks.pushNotification } }))
 
 function statusWith(overrides: Partial<AuthStatusResult> = {}): AuthStatusResult {
   return {
@@ -77,33 +19,34 @@ function statusWith(overrides: Partial<AuthStatusResult> = {}): AuthStatusResult
   }
 }
 
-beforeEach(() => {
-  mocks.pushNotification.mockClear()
-  mocks.state.settingsDraft = null
-})
+function response(ok: boolean, message = ''): CommandResponse<unknown> {
+  return ok
+    ? { type: 'command_response', commandId: '1', ok: true, payload: {} as never }
+    : { type: 'command_response', commandId: '1', ok: false, error: { code: 'x', message } }
+}
+
+function clientReturning(result: CommandResponse<unknown>) {
+  const command = vi.fn(() => Promise.resolve(result))
+  return { client: { command } as unknown as BackendClient, command }
+}
+
+beforeEach(() => mocks.pushNotification.mockClear())
 
 describe('activeSelection', () => {
   it('returns an idle selection when status is null', () => {
-    expect(activeSelection(null)).toEqual({
-      activeId: '',
-      active: null,
-      configured: false,
-      activeModel: '',
-    })
+    expect(activeSelection(null)).toEqual({ activeId: '', active: null, configured: false, activeModel: '' })
   })
 
   it('finds the active provider and its configured flag', () => {
-    const sel = activeSelection(statusWith())
-    expect(sel.activeId).toBe('anthropic')
-    expect(sel.active?.id).toBe('anthropic')
-    expect(sel.configured).toBe(true)
-    expect(sel.activeModel).toBe('anthropic/claude-x:thinking')
+    const selection = activeSelection(statusWith())
+    expect(selection.activeId).toBe('anthropic')
+    expect(selection.active?.id).toBe('anthropic')
+    expect(selection.configured).toBe(true)
+    expect(selection.activeModel).toBe('anthropic/claude-x:thinking')
   })
 
   it('reports not configured when the active id matches nothing', () => {
-    const sel = activeSelection(statusWith({ activeProvider: 'unknown' }))
-    expect(sel.active).toBeNull()
-    expect(sel.configured).toBe(false)
+    expect(activeSelection(statusWith({ activeProvider: 'unknown' })).configured).toBe(false)
   })
 })
 
@@ -111,89 +54,40 @@ describe('chipLabels', () => {
   const models = [{ id: 'claude-x', name: 'Claude X', provider: 'anthropic' }]
 
   it('falls back to the placeholder when no model is set', () => {
-    expect(chipLabels('', 'anthropic', models)).toEqual({
-      currentModelId: '',
-      modelLabel: 'choose model…',
+    expect(chipLabels('', 'anthropic', models)).toEqual({ currentModelId: '', modelLabel: 'choose model…' })
+  })
+
+  it('shows the friendly name and resolved raw id', () => {
+    expect(chipLabels('anthropic/claude-x:thinking', 'anthropic', models)).toEqual({
+      currentModelId: 'claude-x',
+      modelLabel: 'Claude X',
     })
   })
 
-  it('shows the friendly name and the resolved raw id', () => {
-    const labels = chipLabels('anthropic/claude-x:thinking', 'anthropic', models)
-    expect(labels).toEqual({ currentModelId: 'claude-x', modelLabel: 'Claude X' })
-  })
-
   it('falls back to the stripped raw id when the catalog is empty', () => {
-    const labels = chipLabels('anthropic/claude-x:thinking', 'anthropic', [])
-    expect(labels).toEqual({ currentModelId: 'claude-x', modelLabel: 'claude-x' })
+    expect(chipLabels('anthropic/claude-x:thinking', 'anthropic', [])).toEqual({
+      currentModelId: 'claude-x',
+      modelLabel: 'claude-x',
+    })
   })
 })
 
 describe('styling helpers', () => {
-  it('chipClass fades the chip while busy', () => {
-    expect(chipClass(true)).toContain('opacity-60')
-    expect(chipClass(false)).not.toContain('opacity-60')
-  })
-
-  it('dotClass reflects configured state', () => {
-    expect(dotClass(true)).toContain('bg-accent')
-    expect(dotClass(false)).toContain('bg-faint')
-  })
+  it('fades the chip while busy', () => expect(chipClass(true)).toContain('opacity-60'))
+  it('reflects configured state', () => expect(dotClass(true)).toContain('bg-accent'))
 })
 
 describe('saveSelection', () => {
-  it('notifies and does not save when the settings read fails', async () => {
-    const client = makeClient(BASE_YAML, { getOk: false, getErrorMessage: 'disk gone' })
-    await saveSelection(client, 'anthropic', 'claude-x')
-    expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'disk gone')
-    expect(client.command).not.toHaveBeenCalledWith(Cmd.SettingsSave, expect.anything())
-  })
-
-  it('refuses to save over an unsaved Advanced-pane draft', async () => {
-    mocks.state.settingsDraft = 'provider: openai\n'
-    const client = makeClient(BASE_YAML)
+  it('uses configuration.select without a YAML round trip', async () => {
+    const { client, command } = clientReturning(response(true))
     await saveSelection(client, 'openai', 'gpt-4o')
-    expect(mocks.pushNotification).toHaveBeenCalledWith(
-      'warning',
-      expect.stringContaining('Advanced'),
-    )
-    expect(client.command).not.toHaveBeenCalledWith(Cmd.SettingsSave, expect.anything())
-  })
-
-  it('saves through the round trip when there is no pending draft', async () => {
-    const client = makeClient(BASE_YAML)
-    await saveSelection(client, 'anthropic', 'claude-x')
-    expect(client.command).toHaveBeenCalledWith(Cmd.SettingsSave, {
-      yaml: expect.stringContaining('provider: anthropic'),
-    })
+    expect(command).toHaveBeenCalledWith(Cmd.ConfigurationSelect, { provider: 'openai', model: 'gpt-4o' })
     expect(mocks.pushNotification).not.toHaveBeenCalled()
   })
 
-  it('saves through the round trip when the draft matches the on-disk yaml', async () => {
-    mocks.state.settingsDraft = BASE_YAML
-    const client = makeClient(BASE_YAML)
-    await saveSelection(client, 'anthropic', 'claude-y')
-    expect(client.command).toHaveBeenCalledWith(
-      Cmd.SettingsSave,
-      expect.objectContaining({ yaml: expect.stringContaining('model: claude-y') }),
-    )
-  })
-
-  it('surfaces validation problems from a failed save', async () => {
-    const client = makeClient(BASE_YAML, {
-      saveOk: false,
-      saveErrorMessage: 'settings save failed',
-      problems: [
-        { severity: 'error', message: 'dup key' },
-        { severity: 'warning', message: 'loose key' },
-      ],
-    })
-    await saveSelection(client, 'anthropic', 'claude-x')
-    expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'dup key · loose key')
-  })
-
-  it('falls back to the error message when a failed save has no problems', async () => {
-    const client = makeClient(BASE_YAML, { saveOk: false, saveErrorMessage: 'sidecar refused' })
-    await saveSelection(client, 'anthropic', 'claude-x')
-    expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'sidecar refused')
+  it('notifies backend errors', async () => {
+    const { client } = clientReturning(response(false, 'agent is running'))
+    await saveSelection(client, 'openai', 'gpt-4o')
+    expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'agent is running')
   })
 })

@@ -361,10 +361,10 @@ func TestWriteModelsJSON(t *testing.T) {
 	}
 }
 
-// settings.save must materialize models.json even when the sidecar is down —
-// the agent directory is normally rewritten on every sidecar boot, but with
-// no boot there would be no other write.
-func TestSettingsSaveMaterializesModelsJSONWithNoSidecar(t *testing.T) {
+// A structured configuration save must materialize models.json even when the
+// sidecar is down — the agent directory is normally rewritten on every
+// sidecar boot, but with no boot there would be no other write.
+func TestConfigurationSaveMaterializesModelsJSONWithNoSidecar(t *testing.T) {
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit, Updater: noopUpdater{}})
 	if err != nil {
@@ -379,10 +379,15 @@ providers:
     models:
       - id: m1
 `
-	payload, _ := json.Marshal(protocol.SettingsSavePayload{YAML: raw})
-	cmd := protocol.Command{Name: protocol.CmdSettingsSave, Payload: payload}
+	if _, _, err := saveSettingsYAML(engine.cfg.ConfigDir, raw); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadSettingsYAML(engine.cfg.ConfigDir)
+	cmd := protocol.Command{Name: protocol.CmdConfigurationWhitelist, ID: "whitelist-save"}
 	respCh := make(chan []byte, 1)
-	engine.cmdSettingsSave(cmd, respCh)
+	if !engine.persistConfiguration(cmd, respCh, cfg) {
+		t.Fatal("save failed")
+	}
 	var resp protocol.CommandResponse
 	if err := json.Unmarshal(<-respCh, &resp); err != nil {
 		t.Fatal(err)
@@ -406,6 +411,8 @@ providers:
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+func derefBool(b *bool) bool { return b != nil && *b }
 
 func TestValidateCustomModelReasoningWarns(t *testing.T) {
 	yaml := `

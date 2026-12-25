@@ -42,7 +42,7 @@ function snap(seq: number, messages: SnapshotMessage['state']['agent']['messages
       agent: { status: 'idle', messages, toolCalls: [] },
       content: null,
       pendingApprovals: [],
-      settingsYaml: '',
+      settings: { provider: 'anthropic', model: '', bashWhitelist: [] },
     },
   }
 }

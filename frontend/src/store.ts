@@ -33,7 +33,6 @@ import {
   syncClocks as syncAutoClocks,
   type ClockTimers,
 } from './store-clocks'
-import * as settingsDrafts from './store-draft'
 import * as authActions from './store-auth'
 import { loadDismissedUpdateKey } from './store-update'
 
@@ -120,12 +119,6 @@ export class UIStore implements EventCtx {
     this.set({ contentModalOpen: open })
   }
 
-  /** Advanced-pane working draft (settings.yaml text the user is editing).
-   *  Kept in the store so it survives tab switches and modal close/reopen.
-   *  Passing null discards it. */
-  setSettingsDraft(text: string | null) {
-    settingsDrafts.setSettingsDraft(this, text)
-  }
 
   focusApproval(id: string | null) {
     // Content pin + diff pin survive: approval focus is chat-only (⌘⏎ + ring).

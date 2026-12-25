@@ -24,8 +24,8 @@ Architecture:
   `seq`, serves snapshots, and bridges approvals. Single-writer actor.
 - **React frontend** (`frontend/`) — event-driven UI: a full-width chat
   timeline with a floating content modal (`components/content-modal.tsx`),
-  plus a sidebar settings modal (structured **Provider** UI split into
-  `components/provider/` + raw YAML **Advanced** pane).
+  plus a sidebar settings modal with structured **Provider**, **Bash / CLI**,
+  and **Updates** panels; raw YAML editing is no longer exposed.
 
 Read `docs/plans/PLAN.md` (the full technical spec) and `README.md` first.
 
@@ -123,8 +123,8 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 │   │   ├── store-streams.ts   # cumulative token/thinking payload application
 │   │   ├── app.tsx            # Orchestrator: connect → snapshot → live events
 │   │   ├── use-auth-status.ts # header chip: keep provider credential status fresh
-│   │   ├── yaml-patch.ts      # pure settings.yaml provider/model rewrite (tested)
-│   │   ├── components/        # Chat, ContentModal, Header, SettingsModal, AdvancedPanel
+│   │   ├── auth-protocol.ts   # auth wire shapes (re-exported by protocol.ts)
+│   │   ├── components/        # Chat, ContentModal, Header, SettingsModal, BashCliPanel
 │   │   │   ├── chat/          # chat-list, chat-form, rail rows, chat-utils
 │   │   │   ├── content/       # tool-call-view, content-picker, diff-view,
 │   │   │   │                  # html-preview, empty-panel, panel-header…
@@ -300,9 +300,13 @@ All messages share the base envelope: `{type, id?, payload, correlationId?, erro
 | `agent.start` | `{prompt}` | Start an agent run |
 | `agent.cancel` | `{}` | Cancel current agent run |
 | `agent.approval.respond` | `{approvalId, decision}` | Respond to an approval |
-| `settings.get` | `{}` | Get current settings.yaml text |
-| `settings.validate` | `{yaml}` | Dry-run validate YAML |
-| `settings.save` | `{yaml}` | Validate + persist + restart sidecar |
+| `configuration.get` | `{}` | Read secret-free structured provider/model/whitelist state |
+| `configuration.select` | `{provider, model}` | Select provider/model; literal model switches can avoid restart |
+| `configuration.whitelist.save` | `{entries}` | Save the Bash / CLI command whitelist |
+| `custom_provider.list` | `{}` | List redacted custom providers |
+| `custom_provider.save` | structured provider draft | Save provider, models, Reasoning, and backend credentials |
+| `custom_provider.remove` | `{id}` | Remove a custom provider and its credentials |
+| `custom_provider.discover_models` | base URL/API or `providerId` | Discover OpenAI-compatible models |
 | `auth.status` | `{}` | Providers + auth capabilities + credential status + active provider/model (no secrets) |
 | `auth.login` | `{provider, authType}` | Start a login (OAuth or API-key); responds immediately with `loginId`, progress via `auth.login.*` events |
 | `auth.login.prompt` | `{promptId, value?, cancel?}` | Answer a pending login prompt |
@@ -435,10 +439,10 @@ Provider credentials are managed by a second helper process, the
   over pipes) and opt-in real-helper tests in
   `internal/core/auth_integration_test.go` (set
   `COCONUT_LOGIN_HELPER` + `COCONUT_TEST_AGENT_DIR`).
-- **Migration**: a top-level `settings.yaml` `apiKey` for a built-in
-  provider is deprecated — `settings.save` best-effort copies it into
-  `auth.json` (notified), and validation warns. Custom providers keep
-  their key in their `providers:` entry (models.json).
+- **Migration**: supported legacy YAML is migrated once with a backup and
+  marker. Custom provider tokens and secret headers move to the backend-only
+  `custom-credentials.json` store (mode `0600`); invalid YAML is left untouched
+  and surfaces a warning that blocks structured writes.
 
 ### Agent + session storage (`internal/core/slug.go`, `agents.go`)
 The top-left name is a persistent, workspace-scoped AGENT identity; each
@@ -469,13 +473,20 @@ empty launch transcripts (pi creates one per process start, then
 `switch_session` walks away) are hidden. Agent display names resolve:
 state.json → newest session's `session_info.name` → humanized slug.
 
-### Settings (`internal/core/settings.go`)
-`settings.yaml` is user-editable YAML. Backend owns parsing and validation:
-- Unknown top-level keys rejected (strict YAML).
-- Provider config (`providers:`) translated to pi's `models.json`.
-- Built-in provider API keys sent via env, not files.
-- `COCONUT_BASH_WHITELIST` adds extra whitelist prefixes.
-- Errors block saving; warnings are informational.
+### Settings (`internal/core/settings.go`, `configuration_store.go`)
+`settings.yaml` is private backend persistence, not a frontend editor. The
+structured `configuration.*` and `custom_provider.*` commands own writes:
+- Supported legacy YAML is migrated once, with a backup and marker; invalid
+  YAML remains byte-for-byte untouched and returns a migration warning.
+- A migration warning blocks later structured saves until the file is fixed or
+  reloaded, preventing an inadvertent overwrite.
+- Provider config (`providers:`) is translated to pi's private `models.json`;
+  custom tokens and secret headers are injected only into that private file.
+- Custom credentials live in backend-only `custom-credentials.json` (mode
+  `0600`), never in frontend payloads or logs.
+- Built-in provider API keys use pi's credential helper; `COCONUT_BASH_WHITELIST`
+  entries are merged into a launch-only sidecar copy, not saved by the UI.
+- Persistence errors block saving; migration warnings require recovery.
 
 ### Diff (`internal/core/diff.go`)
 - `applyEdits` — sequential hashline edits (`{hash, endHash?, insert?, newText}`,
@@ -559,8 +570,8 @@ effects. Cleanup must fully undo setup; setup must be safe to run twice.
   `resolvePanelView`; approvals are chat-only and never occupy the modal) and the dot/file/status it prints
   (`panel-header.ts`). Every view lives in `content/`: `tool-call-view.tsx` (what/why/steps/command), `html-preview.tsx`,
   `empty-panel.tsx`, `content-picker.tsx` (the library dropdown), `diff-view.tsx`, and the shared `Field`/`Prose`/`Meta` blocks in `fields.tsx`.
-- **settings-modal.tsx** — sidebar shell: **Provider** (default) and
-  **Advanced** panes; defaults back to Provider on each open.
+- **settings-modal.tsx** — sidebar shell: **Provider** (default), **Bash / CLI**,
+  and **Updates** panes; defaults back to Provider on each open.
 - **provider/** — the structured provider UI, split out of the old single
   provider panel: `provider-panel.tsx` composes `provider-select.tsx`,
   `credential-card.tsx` (status chip, sign-out, OAuth sign-in, API-key entry),
@@ -570,15 +581,14 @@ effects. Cleanup must fully undo setup; setup must be safe to run twice.
   `auth.login.*` events (device code / auth URL / prompt forms,
   submit/skip/cancel, outcome banner). Shared state lives in
   `use-provider-auth.ts` (status + models fetch, the selection tracked across both
-  dropdowns); the Apply round-trip is `apply-provider-model.ts` — it rewrites the
-  top-level `provider:`/`model:` lines via `withProviderModel` in `yaml-patch.ts`
-  → `settings.save`.
-- **advanced-panel.tsx** — raw YAML editor with live validation (debounced),
-  errors block save, warnings are informational.
+  dropdowns); the Apply round-trip is `apply-provider-model.ts`, which calls
+  `configuration.select` with the literal provider and model refs.
+- **bash-cli-panel.tsx** — structured saved-whitelist editing plus a read-only
+  list of runtime-only `COCONUT_BASH_WHITELIST` entries.
 - **provider-model-picker.tsx** — header chip showing the live session's
   `<provider> / <model>`; each half is a quick picker (signed-in providers
   + "Manage providers…" / the provider's models) that applies via
-  `settings.save`. Driven by `auth.status` (`use-auth-status.ts` hook: fetches
+  `configuration.select`. Driven by `auth.status` (`use-auth-status.ts` hook: fetches
   once, refetches on `settings.changed`), so it tracks the live session.
   Model refs are normalized by `model-ref.ts` (strip provider prefix /
   `:thinking` suffix; friendly display names).

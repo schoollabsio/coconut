@@ -11,9 +11,12 @@ import (
 
 // domainState is owned exclusively by the actor goroutine.
 type domainState struct {
-	settings    Settings // parsed settings.yaml
-	settingsRaw string   // raw YAML text (round-trips comments)
-	app         appState // persisted app bookkeeping (state.json)
+	settings             Settings // private backend persistence (legacy YAML format)
+	settingsRaw          string   // private raw YAML; never serialized
+	customCredentials    map[string]customCredential
+	configurationWarning string
+	configurationNotice  string
+	app                  appState // persisted app bookkeeping (state.json)
 
 	workspacePath string
 	agentSlug     string
@@ -127,6 +130,17 @@ func (s *domainState) workspaceInfo() protocol.WorkspaceInfo {
 	}
 }
 
+func (s *domainState) configurationPayload() protocol.ConfigurationPayload {
+	return protocol.ConfigurationPayload{
+		Provider:             s.settings.Provider,
+		Model:                s.settings.Model,
+		BashWhitelist:        append([]string(nil), s.settings.BashWhitelist...),
+		EnvironmentWhitelist: environmentBashWhitelist(),
+		Warning:              s.configurationWarning,
+		Notice:               s.configurationNotice,
+	}
+}
+
 func (s *domainState) snapshot() protocol.SnapshotState {
 	msgs := make([]protocol.ChatMessage, len(s.messages))
 	copy(msgs, s.messages)
@@ -163,7 +177,7 @@ func (s *domainState) snapshot() protocol.SnapshotState {
 		Content:          content,
 		ContentLibrary:   library,
 		PendingApprovals: appr,
-		SettingsYAML:     s.settingsRaw,
+		Settings:         s.configurationPayload(),
 		ThinkingLevel:    s.thinkingLevel,
 		Update:           s.update,
 	}

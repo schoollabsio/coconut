@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/jschool/coconut/internal/piadapter"
@@ -250,10 +249,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		helperConts:    map[int64]func(resp pilogin.Response, err error){},
 		pendingStreams: map[string]any{},
 	}
-	e.state.settings, e.state.settingsRaw = loadSettingsYAML(cfg.ConfigDir)
-	if extra := os.Getenv("COCONUT_BASH_WHITELIST"); extra != "" {
-		e.state.settings.EnsureBashWhitelist(strings.Split(extra, ",")...)
-	}
+	e.state.settings, e.state.settingsRaw, e.state.customCredentials, e.state.configurationWarning, e.state.configurationNotice = loadStructuredConfiguration(cfg.ConfigDir)
 	e.state.app = loadState(cfg.ConfigDir)
 	if boot := cfg.Boot; boot != nil && boot.Fresh {
 		// Fresh window (issue #106): never inherit the shared last
@@ -329,11 +325,6 @@ func (e *Engine) HandleCommand(ctx context.Context, raw []byte) []byte {
 	// on the actor goroutine. Intercept here instead.
 	if cmd.Name == protocol.CmdWorkspacePick {
 		return e.handleWorkspacePickOffActor(cmd)
-	}
-
-	// Model discovery is an HTTP call (seconds at worst); same treatment.
-	if cmd.Name == protocol.CmdCustomProviderDiscover {
-		return e.handleCustomProviderDiscoverOffActor(cmd)
 	}
 
 	// update.* (issue #102) intercepts off-actor, the workspace.pick

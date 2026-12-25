@@ -81,26 +81,29 @@ type ErrorMessage struct {
 // ---------------------------------------------------------------------------
 
 const (
-	CmdSessionRestore   = "session.restore" // startup bootstrap: reopen last agent
-	CmdAgentOpen        = "agent.open"      // open an agent (+ optional session)
-	CmdAgentRename      = "agent.rename"
-	CmdAgentReset       = "agent.reset"        // new underlying pi session, same agent
-	CmdAgentList        = "agent.list"         // scan workspace agents + sessions
-	CmdAgentPromptGet   = "agent.prompt.get"   // read an agent's custom system prompt
-	CmdAgentPromptSet   = "agent.prompt.set"   // write (or clear) an agent's custom system prompt
-	CmdAgentThinkingSet = "agent.thinking.set" // set the live thinking level (runtime, no restart)
-	CmdAgentThinkingGet = "agent.thinking.get" // current level + the levels the model supports
-	CmdWorkspacePick    = "workspace.pick"     // opens native dir picker
-	CmdWorkspaceSet     = "workspace.set"
-	CmdAgentStart       = "agent.start"
-	CmdAgentCancel      = "agent.cancel"
-	CmdApprovalRespond  = "agent.approval.respond"
-	CmdContentSelect    = "content.select" // display a content-library entry
-	CmdSettingsGet      = "settings.get"
-	CmdSettingsSave     = "settings.save"
-	CmdSettingsValidate = "settings.validate"
-	CmdWindowNew        = "window.new"  // open an agent in a NEW window
-	CmdAppVersion       = "app.version" // stamped binary version (manager-level; no engine)
+	CmdSessionRestore         = "session.restore" // startup bootstrap: reopen last agent
+	CmdAgentOpen              = "agent.open"      // open an agent (+ optional session)
+	CmdAgentRename            = "agent.rename"
+	CmdAgentReset             = "agent.reset"        // new underlying pi session, same agent
+	CmdAgentList              = "agent.list"         // scan workspace agents + sessions
+	CmdAgentPromptGet         = "agent.prompt.get"   // read an agent's custom system prompt
+	CmdAgentPromptSet         = "agent.prompt.set"   // write (or clear) an agent's custom system prompt
+	CmdAgentThinkingSet       = "agent.thinking.set" // set the live thinking level (runtime, no restart)
+	CmdAgentThinkingGet       = "agent.thinking.get" // current level + the levels the model supports
+	CmdWorkspacePick          = "workspace.pick"     // opens native dir picker
+	CmdWorkspaceSet           = "workspace.set"
+	CmdAgentStart             = "agent.start"
+	CmdAgentCancel            = "agent.cancel"
+	CmdApprovalRespond        = "agent.approval.respond"
+	CmdContentSelect          = "content.select" // display a content-library entry
+	CmdSettingsGet            = "settings.get"
+	CmdSettingsSave           = "settings.save"
+	CmdSettingsValidate       = "settings.validate"
+	CmdConfigurationGet       = "configuration.get"    // secret-free provider/model/whitelist state
+	CmdConfigurationSelect    = "configuration.select" // change provider/model, preserving the cheap model-switch path
+	CmdConfigurationWhitelist = "configuration.whitelist.save"
+	CmdWindowNew              = "window.new"  // open an agent in a NEW window
+	CmdAppVersion             = "app.version" // stamped binary version (manager-level; no engine)
 
 	// Auth (provider credentials via the coconut-login helper).
 	CmdAuthStatus      = "auth.status"       // providers + credential status
@@ -114,6 +117,8 @@ const (
 	// Custom providers (settings.yaml providers: entries; issue #105).
 	CmdCustomProviderList     = "custom_provider.list"            // custom providers defined under providers:
 	CmdCustomProviderDiscover = "custom_provider.discover_models" // GET {baseUrl}/models for OpenAI-compatible APIs
+	CmdCustomProviderSave     = "custom_provider.save"            // structured add/edit; secrets stay backend-side
+	CmdCustomProviderRemove   = "custom_provider.remove"
 
 	// Update (issue #102). Engine-level: intercepted off-actor in
 	// Engine.HandleCommand (the workspace.pick pattern) BEFORE the inbox.
@@ -154,6 +159,7 @@ const (
 	EvAgentThinkingCompleted = "agent.thinking.completed"
 	EvAgentPromptChanged     = "agent.prompt.changed"   // custom system prompt saved/cleared
 	EvAgentThinkingChanged   = "agent.thinking.changed" // live thinking-level changed (ThinkingChangedPayload)
+	EvAgentModelChanged      = "agent.model.changed"    // live model configuration switched (ModelChangedPayload)
 
 	// Auth login flow (all carry a loginId; the frontend renders the
 	// steps as they arrive).
@@ -227,6 +233,12 @@ type ThinkingSetPayload struct {
 type ThinkingGetResult struct {
 	Level  string   `json:"level"`
 	Levels []string `json:"levels"`
+}
+
+// ModelChangedPayload is the agent.model.changed event payload.
+type ModelChangedPayload struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
 }
 
 // ThinkingChangedPayload is the agent.thinking.changed event payload.
@@ -354,18 +366,50 @@ type ContentLibraryPayload struct {
 	Entries []ContentEntry `json:"entries"`
 }
 
-// SettingsYAMLPayload carries the raw settings.yaml text. The frontend
-// edits YAML directly; the backend owns parsing and validation.
+// SettingsYAMLPayload is a disabled legacy request shape. Raw settings YAML
+// commands return command_disabled; structured configuration is the active API.
 type SettingsYAMLPayload struct {
 	YAML string `json:"yaml"`
 }
 
+// SettingsSavePayload is retained only for disabled legacy command decoding.
 type SettingsSavePayload struct {
 	YAML string `json:"yaml"`
 }
 
+// SettingsValidatePayload is retained only for disabled legacy command decoding.
 type SettingsValidatePayload struct {
 	YAML string `json:"yaml"`
+}
+
+// ConfigurationPayload is the only settings shape exposed to the frontend.
+// It deliberately contains no provider tokens, header values, raw YAML, or
+// unknown pi fields. EnvironmentWhitelist identifies entries injected by
+// COCONUT_BASH_WHITELIST so the UI can mark them as runtime-only. Warning
+// blocks structured saves until settings.yaml is repaired; Notice is the
+// informational counterpart listing what the one-time migration changed.
+type ConfigurationPayload struct {
+	Provider             string   `json:"provider"`
+	Model                string   `json:"model"`
+	BashWhitelist        []string `json:"bashWhitelist"`
+	EnvironmentWhitelist []string `json:"environmentWhitelist,omitempty"`
+	Warning              string   `json:"warning,omitempty"`
+	Notice               string   `json:"notice,omitempty"`
+}
+
+type ConfigurationSelectPayload struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+type ConfigurationWhitelistSavePayload struct {
+	Entries []string `json:"entries"`
+}
+
+// SettingsChangedPayload announces a safe configuration selection change.
+type SettingsChangedPayload struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
 }
 
 // ConfigProblem is one settings validation finding; "error" blocks saving,
@@ -435,24 +479,43 @@ type AuthProviderStatus struct {
 // Custom providers (providers: entries in settings.yaml; issue #105)
 // ---------------------------------------------------------------------------
 
-// CustomProviderInfo is one custom provider as the settings UI sees it.
-// APIKey is included on purpose: the raw settings.yaml (with the key) is
-// already readable from the frontend via settings.get / the Advanced pane.
-// AuthHeader, Extra and RawModels carry the entry fields the add/edit form
-// does not surface (authHeader, inline passthrough keys, arbitrary
-// per-model keys like name/contextWindow) so a structured save can
-// round-trip the WHOLE entry instead of silently dropping them.
+// CustomProviderModelInput distinguishes an omitted Reasoning value (default
+// on for new/discovered models) from an explicit unchecked (false) value.
+type CustomProviderModelInput struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
+	Reasoning     *bool  `json:"reasoning"`
+}
+
+type CustomProviderSavePayload struct {
+	ID          string                     `json:"id"`
+	OriginalID  string                     `json:"originalId,omitempty"`
+	Name        string                     `json:"name,omitempty"`
+	BaseURL     string                     `json:"baseUrl"`
+	API         string                     `json:"api"`
+	AuthHeader  *bool                      `json:"authHeader,omitempty"`
+	APIKey      string                     `json:"apiKey,omitempty"` // empty preserves a saved token
+	ClearAPIKey bool                       `json:"clearApiKey,omitempty"`
+	Headers     map[string]string          `json:"headers,omitempty"`
+	Models      []CustomProviderModelInput `json:"models"`
+}
+
+type CustomProviderRemovePayload struct {
+	ID string `json:"id"`
+}
+
+// CustomProviderInfo is a secret-free custom-provider response.
 type CustomProviderInfo struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name,omitempty"`
-	BaseURL    string            `json:"baseUrl,omitempty"`
-	API        string            `json:"api,omitempty"`
-	APIKey     string            `json:"apiKey,omitempty"`
-	AuthHeader *bool             `json:"authHeader,omitempty"`
-	Extra      map[string]any    `json:"extra,omitempty"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Models     []AuthModel       `json:"models,omitempty"`
-	RawModels  []map[string]any  `json:"rawModels,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name,omitempty"`
+	BaseURL          string            `json:"baseUrl,omitempty"`
+	API              string            `json:"api,omitempty"`
+	HasAPIKey        bool              `json:"hasApiKey"`
+	ProtectedHeaders []string          `json:"protectedHeaders,omitempty"`
+	AuthHeader       *bool             `json:"authHeader,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	Models           []AuthModel       `json:"models,omitempty"`
 }
 
 type CustomProviderListResult struct {
@@ -464,16 +527,16 @@ type CustomProviderListResult struct {
 type CustomProviderDiscoverPayload struct {
 	BaseURL string `json:"baseUrl"`
 	API     string `json:"api"`
-	APIKey  string `json:"apiKey,omitempty"`
-	// AuthHeader mirrors the entry's authHeader flag: discovery must not send
-	// an Authorization header when the provider deliberately disabled it
-	// (nil = default: send "Authorization: Bearer <apiKey>" when a key exists).
+	// Deprecated request-only compatibility. New UI uses ProviderID so the
+	// backend can supply the saved credential without returning it.
+	APIKey     string            `json:"apiKey,omitempty"`
+	ProviderID string            `json:"providerId,omitempty"`
 	AuthHeader *bool             `json:"authHeader,omitempty"`
 	Headers    map[string]string `json:"headers,omitempty"`
 }
 
 type CustomProviderDiscoverResult struct {
-	Models []AuthModel `json:"models"` // discovered ids, reasoning:false
+	Models []AuthModel `json:"models"` // discovered ids default to reasoning:true
 }
 
 type AuthStatusResult struct {
@@ -493,8 +556,17 @@ type AuthModel struct {
 	Name          string `json:"name"`
 	Provider      string `json:"provider"`
 	ContextWindow int    `json:"contextWindow,omitempty"`
-	Reasoning     bool   `json:"reasoning,omitempty"`
+	// Reasoning is a pointer so an explicit false survives the wire: a plain
+	// bool with omitempty drops false, and consumers read the missing key as
+	// "default on", silently re-enabling thinking for a model the user
+	// deliberately disabled. A nil pointer (key absent) keeps the default-on
+	// meaning; an explicit false is always serialized.
+	Reasoning *bool `json:"reasoning,omitempty"`
 }
+
+// BoolPtr returns a pointer to b, for the optional *bool payload fields whose
+// explicit false must not be lost to an omitempty bool.
+func BoolPtr(b bool) *bool { return &b }
 
 // ---------------------------------------------------------------------------
 // Domain view models (event payloads + snapshot state)
@@ -630,15 +702,16 @@ type AgentState struct {
 
 // SnapshotState is the backend-derivable state tree (docs/plans/PLAN.md §4.4, v1 subset).
 type SnapshotState struct {
-	AgentName        string            `json:"agentName"`
-	AgentSlug        string            `json:"agentSlug"`
-	Workspace        WorkspaceInfo     `json:"workspace"`
-	Agent            AgentState        `json:"agent"`
-	Content          *ContentDoc       `json:"content"`
-	ContentLibrary   []ContentEntry    `json:"contentLibrary,omitempty"`
-	PendingApprovals []ApprovalRequest `json:"pendingApprovals"`
-	SettingsYAML     string            `json:"settingsYaml"`
-	ThinkingLevel    string            `json:"thinkingLevel,omitempty"`
+	AgentName        string               `json:"agentName"`
+	AgentSlug        string               `json:"agentSlug"`
+	Workspace        WorkspaceInfo        `json:"workspace"`
+	Agent            AgentState           `json:"agent"`
+	Content          *ContentDoc          `json:"content"`
+	ContentLibrary   []ContentEntry       `json:"contentLibrary,omitempty"`
+	PendingApprovals []ApprovalRequest    `json:"pendingApprovals"`
+	Settings         ConfigurationPayload `json:"settings"`
+	SettingsYAML     string               `json:"-"` // deprecated; never serialized
+	ThinkingLevel    string               `json:"thinkingLevel,omitempty"`
 	// Update is the update-feature slice (issue #102): ALWAYS present
 	// (no omitempty) — defaults to {available:false, currentVersion:<stamped>}
 	// until a check runs. Seeded at NewEngine from the shared cache-read

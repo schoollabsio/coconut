@@ -30,7 +30,7 @@ Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, 
   lifecycle.
 - **React frontend** (`frontend/`) — event-driven UI: a full-width chat
   timeline with a floating content modal, plus a sidebar
-  settings modal (structured Provider panel + raw YAML Advanced pane).
+  settings modal (structured Provider, Bash / CLI, and Updates panels).
 - **Per-agent system prompts** — each agent can carry custom instructions
   (`.coconut/agents/<slug>/system-prompt.md`), editable from the Agents &
   sessions dialog. The extension appends them to the system prompt on every

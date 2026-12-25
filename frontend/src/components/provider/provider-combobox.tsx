@@ -75,8 +75,9 @@ function comboboxView(
  * The composer's provider/model picker: one "<provider> / <model>" button
  * opening a filterable combobox — a search field plus a single list of every
  * signed-in provider's models, grouped by provider (Copilot-style). Picking an
- * entry applies provider + model together through settings.save (the
- * dirty-Advanced-pane guard in saveSelection stays). Models for all signed-in
+ * entry applies provider + model together through configuration.select; the
+ * backend chooses an in-flight literal switch or a restart when required.
+ * Models for all signed-in
  * providers are fetched on popover open and cached per provider in the store;
  * useAuthStatus lives here now and clears that cache + re-resolves status on
  * every settings.changed, so reopening revalidates.
