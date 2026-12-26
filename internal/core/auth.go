@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ func (e *Engine) startLoginHelperLocked() error {
 	e.loginProc = proc
 
 	// Pump helper events (notify / prompt / ready) into the actor.
-	pumpClient(e, client, func(ev pilogin.Event) input { return loginEventInput{ev: ev} }, func(err error) input { return loginGoneInput{err: err} })
+	pumpClient(e, client, func(ev wire.Event) input { return loginEventInput{ev: ev} }, func(err error) input { return loginGoneInput{err: err} })
 	return nil
 }
 
@@ -61,7 +61,7 @@ func (e *Engine) stopLoginHelperLocked() {
 // sendHelper issues a helper request; the continuation runs back on the
 // actor goroutine (same pattern as sendPi). Logins can take minutes
 // (device-code polling), so the wait bound is generous.
-func (e *Engine) sendHelper(name string, fields map[string]any, cont func(resp pilogin.Response, err error)) {
+func (e *Engine) sendHelper(name string, fields map[string]any, cont func(resp wire.LoginResponse, err error)) {
 	e.sendHelperWithID("", name, fields, cont)
 }
 
@@ -70,9 +70,9 @@ func (e *Engine) sendHelper(name string, fields map[string]any, cont func(resp p
 // and in the login response, so it must equal the loginId the frontend
 // flow is keyed by (the command id). cancel/prompt_response relay the
 // same id back, so all three stay in one id space.
-func (e *Engine) sendHelperWithID(helperID, name string, fields map[string]any, cont func(resp pilogin.Response, err error)) {
+func (e *Engine) sendHelperWithID(helperID, name string, fields map[string]any, cont func(resp wire.LoginResponse, err error)) {
 	if e.loginClient == nil {
-		cont(pilogin.Response{}, errors.New("login helper not running"))
+		cont(wire.LoginResponse{}, errors.New("login helper not running"))
 		return
 	}
 	e.helperContCounter++
@@ -105,7 +105,7 @@ func (e *Engine) sendHelperRaw(obj map[string]any) {
 
 // handleLoginHelperEvent bridges asynchronous helper records to frontend
 // events. Only notify/prompt are expected; ready is startup noise.
-func (e *Engine) handleLoginHelperEvent(ev pilogin.Event) {
+func (e *Engine) handleLoginHelperEvent(ev wire.Event) {
 	switch ev.Type {
 	case "notify":
 		var rec struct {
@@ -172,7 +172,7 @@ func (e *Engine) migrateYAMLApiKeyLocked(cfg Settings) {
 		return
 	}
 	e.sendHelper("set_api_key", map[string]any{"provider": cfg.Provider, "key": cfg.APIKey},
-		func(resp pilogin.Response, err error) {
+		func(resp wire.LoginResponse, err error) {
 			if err != nil || !resp.OK {
 				e.notify("warning", "apiKey migration to credential store failed: "+errString(err, resp.Message))
 				return
@@ -213,7 +213,7 @@ func (e *Engine) cmdAuthStatus(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "helper_failed", err.Error())
 		return
 	}
-	e.sendHelper("status", nil, func(resp pilogin.Response, err error) {
+	e.sendHelper("status", nil, func(resp wire.LoginResponse, err error) {
 		if err != nil || !resp.OK {
 			respond <- respondErr(cmd, "auth_status_failed", errString(err, resp.Message))
 			return
@@ -287,7 +287,7 @@ func (e *Engine) cmdAuthModels(cmd protocol.Command, respond chan []byte) {
 	if p.Provider != "" {
 		fields["provider"] = p.Provider
 	}
-	e.sendHelper("models", fields, func(resp pilogin.Response, err error) {
+	e.sendHelper("models", fields, func(resp wire.LoginResponse, err error) {
 		if err != nil || !resp.OK {
 			respond <- respondErr(cmd, "auth_models_failed", errString(err, resp.Message))
 			return
@@ -338,7 +338,7 @@ func (e *Engine) cmdAuthLogin(cmd protocol.Command, respond chan []byte) {
 	}, cmd.ID)
 
 	e.sendHelperWithID(loginID, "login", map[string]any{"provider": p.Provider, "authType": authType},
-		func(resp pilogin.Response, err error) {
+		func(resp wire.LoginResponse, err error) {
 			e.activeLoginID = ""
 			e.activeLoginProvider = ""
 			switch {
@@ -405,7 +405,7 @@ func (e *Engine) cmdAuthSetApiKey(cmd protocol.Command, respond chan []byte) {
 		return
 	}
 	e.sendHelper("set_api_key", map[string]any{"provider": p.Provider, "key": p.Key},
-		func(resp pilogin.Response, err error) {
+		func(resp wire.LoginResponse, err error) {
 			if err != nil || !resp.OK {
 				respond <- respondErr(cmd, "auth_set_key_failed", errString(err, resp.Message))
 				return
@@ -427,7 +427,7 @@ func (e *Engine) cmdAuthLogout(cmd protocol.Command, respond chan []byte) {
 		return
 	}
 	e.sendHelper("logout", map[string]any{"provider": p.Provider},
-		func(resp pilogin.Response, err error) {
+		func(resp wire.LoginResponse, err error) {
 			if err != nil || !resp.OK {
 				respond <- respondErr(cmd, "auth_logout_failed", errString(err, resp.Message))
 				return

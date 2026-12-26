@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // routeCommand dispatches one frontend command on the actor goroutine.
@@ -94,8 +94,8 @@ func respondErr(cmd protocol.Command, code, message string) []byte {
 }
 
 // viaPi sends a pi command whose continuation computes the response.
-func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, fields map[string]any, cont func(resp piadapter.Response, err error) []byte) {
-	e.sendPi(name, fields, func(resp piadapter.Response, err error) {
+func (e *Engine) viaPi(cmd protocol.Command, respond chan []byte, name string, fields map[string]any, cont func(resp wire.SidecarResponse, err error) []byte) {
+	e.sendPi(name, fields, func(resp wire.SidecarResponse, err error) {
 		respond <- cont(resp, err)
 	})
 }
@@ -214,7 +214,7 @@ func (e *Engine) cmdAgentReset(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
 		return
 	}
-	e.viaPi(cmd, respond, "new_session", nil, func(resp piadapter.Response, err error) []byte {
+	e.viaPi(cmd, respond, "new_session", nil, func(resp wire.SidecarResponse, err error) []byte {
 		if err != nil || !resp.Success {
 			return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
 		}
@@ -223,7 +223,7 @@ func (e *Engine) cmdAgentReset(cmd protocol.Command, respond chan []byte) {
 			SessionFile string `json:"sessionFile"`
 		}
 		// new_session's response has no file; ask get_state.
-		e.sendPi("get_state", nil, func(gs piadapter.Response, gerr error) {
+		e.sendPi("get_state", nil, func(gs wire.SidecarResponse, gerr error) {
 			if gerr == nil && gs.Success {
 				_ = json.Unmarshal(gs.Data, &st)
 				if st.SessionFile != "" {
@@ -282,7 +282,7 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 		return
 	}
 	e.viaPi(cmd, respond, "set_session_name", map[string]any{"name": p.Name},
-		func(resp piadapter.Response, err error) []byte {
+		func(resp wire.SidecarResponse, err error) []byte {
 			if err != nil || !resp.Success {
 				return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
 			}
@@ -389,7 +389,7 @@ func (e *Engine) cmdAgentStart(cmd protocol.Command, respond chan []byte) {
 		fields["streamingBehavior"] = "followUp"
 	}
 
-	e.viaPi(cmd, respond, "prompt", fields, func(resp piadapter.Response, err error) []byte {
+	e.viaPi(cmd, respond, "prompt", fields, func(resp wire.SidecarResponse, err error) []byte {
 		if err != nil {
 			return respondErr(cmd, "pi_internal_error", err.Error())
 		}
@@ -406,7 +406,7 @@ func (e *Engine) cmdAgentCancel(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
 		return
 	}
-	e.viaPi(cmd, respond, "abort", nil, func(resp piadapter.Response, err error) []byte {
+	e.viaPi(cmd, respond, "abort", nil, func(resp wire.SidecarResponse, err error) []byte {
 		if err != nil || !resp.Success {
 			return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
 		}
@@ -491,7 +491,7 @@ func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, 
 		// Change the model in flight; the session keeps its transcript and
 		// history. Failure falls back to the restart path.
 		e.sendPi("set_model", map[string]any{"provider": cfg.Provider, "modelId": newModelId},
-			func(resp piadapter.Response, err error) {
+			func(resp wire.SidecarResponse, err error) {
 				if err != nil || !resp.Success {
 					e.restartForSettingsSave(cmd, respond)
 					return
@@ -517,7 +517,7 @@ func (e *Engine) applyThinkingSuffix(cmd protocol.Command, respond chan []byte, 
 		return
 	}
 	e.sendPi("set_thinking_level", map[string]any{"level": newSuffix},
-		func(resp piadapter.Response, err error) {
+		func(resp wire.SidecarResponse, err error) {
 			if err != nil || !resp.Success {
 				e.restartForSettingsSave(cmd, respond)
 				return

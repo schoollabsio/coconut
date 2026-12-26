@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 type thinkingResponseEnvelope struct {
@@ -27,14 +27,14 @@ func decodeThinkingResponse(t *testing.T, raw []byte) thinkingResponseEnvelope {
 func TestThinkingGetResponseRejectsFailures(t *testing.T) {
 	tests := []struct {
 		name string
-		resp piadapter.Response
+		resp wire.SidecarResponse
 		err  error
 	}{
-		{name: "rpc failure", resp: piadapter.Response{Success: false, Err: "model unavailable"}},
-		{name: "transport failure", resp: piadapter.Response{Success: true}, err: errors.New("sidecar exited")},
-		{name: "empty data", resp: piadapter.Response{Success: true}},
-		{name: "null levels", resp: piadapter.Response{Success: true, Data: json.RawMessage(`{"levels":null}`)}},
-		{name: "wrong level type", resp: piadapter.Response{Success: true, Data: json.RawMessage(`{"levels":"off"}`)}},
+		{name: "rpc failure", resp: wire.SidecarResponse{Success: false, Err: "model unavailable"}},
+		{name: "transport failure", resp: wire.SidecarResponse{Success: true}, err: errors.New("sidecar exited")},
+		{name: "empty data", resp: wire.SidecarResponse{Success: true}},
+		{name: "null levels", resp: wire.SidecarResponse{Success: true, Data: json.RawMessage(`{"levels":null}`)}},
+		{name: "wrong level type", resp: wire.SidecarResponse{Success: true, Data: json.RawMessage(`{"levels":"off"}`)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestThinkingGetResponseValidLevelArrays(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := decodeThinkingResponse(t, thinkingGetResponse(
 				protocol.Command{ID: "test"},
-				piadapter.Response{Success: true, Data: json.RawMessage(tt.data)},
+				wire.SidecarResponse{Success: true, Data: json.RawMessage(tt.data)},
 				nil,
 				"off",
 			))
