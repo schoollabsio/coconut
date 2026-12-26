@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@ func TestEngineNilSeamsFallBackToDefaultWiring(t *testing.T) {
 	t.Setenv("COCONUT_LOGIN_HELPER", helperBinary)
 
 	var mu sync.Mutex
-	var specs []piadapter.LaunchSpec
+	var specs []wire.LaunchSpec
 	var helperBinaries []string
 	var helperEnvs [][]string
 
@@ -66,7 +66,7 @@ func TestEngineNilSeamsFallBackToDefaultWiring(t *testing.T) {
 		Updater:   noopUpdater{},
 		// No LaunchSpecBuilder / LoginHelperResolver: the default wiring
 		// must run for both legs.
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			mu.Lock()
 			specs = append(specs, spec)
 			mu.Unlock()

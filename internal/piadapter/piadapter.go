@@ -1,10 +1,12 @@
 // Package piadapter wraps the pi sidecar process and its JSONL RPC
 // protocol (pi docs/rpc.md). The generic JSONL client mechanics (pipes,
 // framing, command/response correlation, process lifecycle) live in
-// internal/jsonlclient; this package contributes only the pi-specific
-// pieces: the response envelope decoding, record classification, and the
-// "c%d" id scheme. It deliberately knows nothing about coconut's domain;
-// normalization lives in internal/core.
+// internal/jsonlclient, and the shape of the records this package produces
+// (the response envelope, the event record, the launch spec) is owned by
+// internal/wire; this package contributes only the pi-specific pieces: the
+// response envelope decoding, record classification, and the "c%d" id
+// scheme. It deliberately knows nothing about coconut's domain; normalization
+// lives in internal/core.
 package piadapter
 
 import (
@@ -15,25 +17,12 @@ import (
 	"time"
 
 	"github.com/jschool/coconut/internal/jsonlclient"
+	"github.com/jschool/coconut/internal/wire"
 )
-
-// Event is a single non-response JSONL record from pi (agent events,
-// extension_ui_request dialogs, etc.). Raw carries the full record for
-// the normalizer.
-type Event = jsonlclient.Event
-
-// Response answers a command sent via Command().
-type Response struct {
-	ID      string
-	Command string
-	Success bool
-	Data    json.RawMessage
-	Err     string
-}
 
 // Client is a single pi sidecar session. Not safe to reuse after exit.
 type Client struct {
-	client *jsonlclient.Client[Response]
+	client *jsonlclient.Client[wire.SidecarResponse]
 }
 
 // wireResponse mirrors pi's response envelope on the wire.
@@ -50,8 +39,8 @@ func newClient(stdin io.WriteCloser, stdout io.Reader) *Client {
 	return &Client{client: newSharedClient(stdin, stdout)}
 }
 
-func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client[Response] {
-	cfg := jsonlclient.Config[Response]{
+func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client[wire.SidecarResponse] {
+	cfg := jsonlclient.Config[wire.SidecarResponse]{
 		Prefix:         "piadapter: ",
 		NotRunning:     "sidecar not running",
 		MidCommandExit: "sidecar exited mid-command",
@@ -68,7 +57,7 @@ func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
 }
 
 // Events returns the raw event stream. Closed when the sidecar exits.
-func (c *Client) Events() <-chan Event { return c.client.Events() }
+func (c *Client) Events() <-chan wire.Event { return c.client.Events() }
 
 // Exited is closed when the read loop ends (process exited or streams
 // closed). ExitErr reports why, if known.
@@ -80,7 +69,7 @@ func (c *Client) ExitErr() error { return c.client.ExitErr() }
 // Command sends a pi command and waits for its response. The ctx bounds
 // the wait. fields are merged into the command object (e.g. "message"
 // for "prompt").
-func (c *Client) Command(ctx context.Context, name string, fields map[string]any) (Response, error) {
+func (c *Client) Command(ctx context.Context, name string, fields map[string]any) (wire.SidecarResponse, error) {
 	id := c.client.NewID("c")
 
 	obj := map[string]any{"type": name, "id": id}
@@ -113,7 +102,7 @@ func (c *Client) WaitForExit(timeout time.Duration) bool {
 // iff it carries the "response" envelope type (resolved by id); anything
 // else is an event. Malformed records surface as synthetic events so the
 // core can log them without killing the stream.
-func classify(line []byte) jsonlclient.ClassResult[Response] {
+func classify(line []byte) jsonlclient.ClassResult[wire.SidecarResponse] {
 	// Cheap classification: responses always carry "type":"response".
 	var head struct {
 		Type string `json:"type"`
@@ -122,19 +111,19 @@ func classify(line []byte) jsonlclient.ClassResult[Response] {
 	if err := json.Unmarshal(line, &head); err != nil {
 		// Not valid JSON: surface as a synthetic event so the core can
 		// log it without killing the stream.
-		return jsonlclient.ClassResult[Response]{Event: &jsonlclient.Event{Type: "malformed_line", Raw: json.RawMessage(strQuote(string(line)))}}
+		return jsonlclient.ClassResult[wire.SidecarResponse]{Event: &jsonlclient.Event{Type: "malformed_line", Raw: json.RawMessage(strQuote(string(line)))}}
 	}
 
 	if head.Type == "response" {
 		var wr wireResponse
 		if err := json.Unmarshal(line, &wr); err != nil {
-			return jsonlclient.ClassResult[Response]{Event: &jsonlclient.Event{Type: "malformed_response", Raw: json.RawMessage(strQuote(string(line)))}}
+			return jsonlclient.ClassResult[wire.SidecarResponse]{Event: &jsonlclient.Event{Type: "malformed_response", Raw: json.RawMessage(strQuote(string(line)))}}
 		}
-		resp := Response{ID: wr.ID, Command: wr.Command, Success: wr.Success, Data: wr.Data, Err: wr.Error}
-		return jsonlclient.ClassResult[Response]{IsResponse: true, ID: wr.ID, Response: resp}
+		resp := wire.SidecarResponse{ID: wr.ID, Command: wr.Command, Success: wr.Success, Data: wr.Data, Err: wr.Error}
+		return jsonlclient.ClassResult[wire.SidecarResponse]{IsResponse: true, ID: wr.ID, Response: resp}
 	}
 
-	return jsonlclient.ClassResult[Response]{Event: &jsonlclient.Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))}}
+	return jsonlclient.ClassResult[wire.SidecarResponse]{Event: &jsonlclient.Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))}}
 }
 
 func strQuote(s string) string {
@@ -157,7 +146,7 @@ type ProcessConfig struct {
 // StartProcess spawns the sidecar and returns a ready Client plus the
 // underlying cmd for lifecycle management.
 func StartProcess(cfg ProcessConfig, extraEnv []string) (*Client, *exec.Cmd, error) {
-	c, cmd, err := jsonlclient.StartProcess[Response](
+	c, cmd, err := jsonlclient.StartProcess[wire.SidecarResponse](
 		jsonlclient.ProcessConfig{Binary: cfg.Binary, Args: cfg.Args, Dir: cfg.Dir},
 		extraEnv, "piadapter: ", newSharedClient,
 	)

@@ -8,16 +8,8 @@ import (
 
 	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/jsonlclient"
+	"github.com/jschool/coconut/internal/wire"
 )
-
-// LaunchSpec captures everything needed to start the sidecar for a
-// workspace. Built by BuildLaunchSpec from app settings.
-type LaunchSpec struct {
-	Binary string
-	Args   []string
-	Env    []string // merged over os.Environ
-	Dir    string   // workspace cwd
-}
 
 // SidecarSettings is the subset of app settings that shapes the launch.
 type SidecarSettings struct {
@@ -95,7 +87,7 @@ func ResolveExtensionPath(selfPath string) string {
 // COCONUT_BASH_WHITELIST, COCONUT_AGENT_ENV (app-managed env file in the
 // config dir — see SidecarSettings.AgentEnvFile), COCONUT_SYSTEM_PROMPT_FILE,
 // PI_SKIP_VERSION_CHECK=1.
-func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensionPath, binary string) LaunchSpec {
+func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensionPath, binary string) wire.LaunchSpec {
 	args := []string{
 		"--mode", "rpc",
 		"--no-extensions",
@@ -155,7 +147,7 @@ func BuildLaunchSpec(s SidecarSettings, workspace, agentDir, sessionDir, extensi
 		}
 	}
 
-	return LaunchSpec{Binary: binary, Args: args, Env: env, Dir: workspace}
+	return wire.LaunchSpec{Binary: binary, Args: args, Env: env, Dir: workspace}
 }
 
 // providerEnvVars is the single table mapping pi's built-in provider ids to

@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // rebuildMessagesLocked fetches pi's message history into domain state.
 func (e *Engine) rebuildMessagesLocked(done func()) {
-	e.sendPi("get_messages", nil, func(resp piadapter.Response, err error) {
+	e.sendPi("get_messages", nil, func(resp wire.SidecarResponse, err error) {
 		if err == nil && resp.Success {
 			e.state.messages = parsePiMessages(resp.Data)
 		}

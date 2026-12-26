@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // feedNorm pushes raw pi events straight through the normalizer.
 func feedNorm(e *Engine, typ, raw string) {
-	e.normalizePiEvent(piadapter.Event{Type: typ, Raw: json.RawMessage(raw)})
+	e.normalizePiEvent(wire.Event{Type: typ, Raw: json.RawMessage(raw)})
 }
 
 // Tool-call-only assistant turns (message_start → toolcall updates →
