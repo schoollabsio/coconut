@@ -115,7 +115,7 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 │   │   ├── store.ts           # UIStore (single client-side state store; auth slice)
 │   │   ├── store.test.ts      # Vitest tests for the store
 │   │   ├── store-state.ts     # UIState / auth / notification types + initial value
-│   │   ├── store-events.ts    # EventCtx + event-name → handler registry
+│   │   ├── store-events.ts    # event-name → handler registry over per-domain ctx slices
 │   │   ├── store-agent-events.ts # agent run / message / tool + approval handlers
 │   │   ├── store-content-events.ts # content / settings / session / workspace handlers
 │   │   ├── store-auth-events.ts # auth.login.* flow handlers
@@ -524,22 +524,28 @@ used to inline lives in the `store*` modules beside it.
 - `store-state.ts` — `UIState` / `AuthState` / `AuthLoginFlow` / `Notification`
   plus `initialState`, no behavior. `store.ts` re-exports the types so
   components still import them from `'./store'`; helper modules import them here.
-- `store-events.ts` — `EventCtx` (the narrow slice of the store a handler may
-  touch) plus the composed `Ev.*` → handler registry. The domain tables:
-  `store-agent-events.ts` (agent run, messages, tool calls, approvals),
+- `store-events.ts` — the composed `Ev.*` → handler registry. Each domain
+  declares the slice of the store its handlers may touch, and types its own
+  handler with it: `AgentEventCtx` (`state`, `set`, `setAgent`,
+  `pushNotification`, `syncClocks`, `finalized`), `ContentEventCtx` (`set`,
+  `pushNotification`), `SessionEventCtx` (`state`, `set`, `finalized`,
+  `resync`), `AuthEventCtx` (`state`, `set`, `beginAuthLogin`), `StreamCtx`
+  and `UpdateTarget`. `EventCtx` is the aggregate of those slices. The domain
+  tables: `store-agent-events.ts` (agent run, messages, tool calls, approvals),
   `store-content-events.ts` (content / library / settings / window / notification,
   workspace / session-restore / reset), `store-auth-events.ts` (the six
   `auth.login.*` events; terminal ones guarded by `loginId`).
-  UIStore `implements EventCtx` and passes itself, so handlers read live state.
-  `set` / `setAgent` / `finalized` are public only because those modules live
-  outside the class — treat them as store-internal.
+  UIStore `implements` the aggregate and passes itself, so handlers read live
+  state. `set` / `setAgent` / `finalized` are public only because those modules
+  live outside the class — treat them as store-internal.
 - `store-snapshot.ts` — `snapshotPatch(prev, snap)`: the authoritative snapshot
   expressed as a pure patch. Focus ids are reconciled against the snapshot's own
   lists (a stale id would block auto-focus forever) and a content pin survives
   only while its document does.
 - `store-streams.ts` — `applyStreamPayload(ctx, name, payload)` applies the
   cumulative payloads once `bufferStream` has coalesced them per
-  `requestAnimationFrame`; both branches tolerate landing after the finalizing
+  `requestAnimationFrame`. The module declares its own `StreamCtx` (`state`,
+  `setAgent`, `finalized`). Both branches tolerate landing after the finalizing
   event (never reviving a terminal status or a finalized message id).
 - Does NOT own domain truth; derives UI state from backend messages.
 
@@ -619,8 +625,8 @@ cd frontend && npx vitest run       # UI store tests
   pin survival, and the races where an unsequenced stream flushes after the
   finalizing event.
 - The extracted store modules (`store-snapshot.ts`, `store-streams.ts`, the
-  handler tables) take an `EventCtx` or plain args, so new logic there is
-  unit-testable without a store round-trip.
+  handler tables) take a per-domain context slice or plain args, so new logic
+  there is unit-testable without a store round-trip.
 - `testdata/scenarios/*.json` drive fakepi for integration scenarios.
 
 ### Writing a fakepi scenario
