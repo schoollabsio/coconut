@@ -6,7 +6,17 @@
  */
 import { Stream } from './protocol'
 import type { ThinkingPayload } from './protocol'
-import type { EventCtx } from './store-events'
+import type { UIState } from './store-state'
+
+/** The slice the stream application may touch: the message list it writes to
+ *  and the finalized set that tells it when a flush is too late. */
+export interface StreamCtx {
+  state: UIState
+  /** Patch the agent slice (notifies listeners). */
+  setAgent(patch: Partial<UIState['agent']>): void
+  /** Ids finalized by `agent.message.appended`; guards late stream flushes. */
+  finalized: Set<string>
+}
 
 interface TextStreamPayload {
   messageId: string
@@ -14,12 +24,12 @@ interface TextStreamPayload {
 }
 
 /** Apply one coalesced stream payload; unknown stream names are ignored. */
-export function applyStreamPayload(ctx: EventCtx, name: string, payload: unknown): void {
+export function applyStreamPayload(ctx: StreamCtx, name: string, payload: unknown): void {
   if (name === Stream.AgentThinking) applyThinking(ctx, payload as ThinkingPayload)
   else if (name === Stream.AgentToken) applyToken(ctx, payload as TextStreamPayload)
 }
 
-function applyThinking(ctx: EventCtx, { messageId, text }: ThinkingPayload): void {
+function applyThinking(ctx: StreamCtx, { messageId, text }: ThinkingPayload): void {
   if (ctx.finalized.has(messageId)) return // late flush after finalization
   const messages = [...ctx.state.agent.messages]
   const idx = messages.findIndex((m) => m.id === messageId)
@@ -32,7 +42,7 @@ function applyThinking(ctx: EventCtx, { messageId, text }: ThinkingPayload): voi
   ctx.setAgent({ messages })
 }
 
-function applyToken(ctx: EventCtx, { messageId, text }: TextStreamPayload): void {
+function applyToken(ctx: StreamCtx, { messageId, text }: TextStreamPayload): void {
   const { status } = ctx.state.agent
   // A RAF-buffered token stream can flush *after* agent.completed fires
   // (streams are unsequenced; events are processed synchronously). Guard

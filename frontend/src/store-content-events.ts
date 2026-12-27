@@ -1,13 +1,37 @@
 /**
  * Content-modal / session-lifecycle event handlers: what the modal shows,
  * workspace + session switches, and the local notification channel.
+ *
+ * Two tables, two slices: the content table only patches and notifies, while the
+ * session table reads current state, resets the finalized set and asks the
+ * bootstrapper for a fresh snapshot.
  */
 import { Ev } from './protocol'
 import type { CompactionPayload, ConfigurationPayload, ContentDoc, ContentLibraryPayload, WindowStatePayload, WorkspaceChangedPayload } from './protocol'
-import type { Notification } from './store-state'
-import type { EventHandler } from './store-events'
+import type { Notification, UIState } from './store-state'
 
-export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
+/** The slice the content handlers may touch: patch + notify, no state reads. */
+export interface ContentEventCtx {
+  set(patch: Partial<UIState>): void
+  pushNotification(level: Notification['level'], message: string): void
+}
+
+export type ContentEventHandler = (ctx: ContentEventCtx, payload: unknown) => void
+
+/** The slice the session handlers may touch: read the live session, reset it,
+ *  and trigger a snapshot re-read when the backend history moved. */
+export interface SessionEventCtx {
+  state: UIState
+  set(patch: Partial<UIState>): void
+  /** Ids finalized by `agent.message.appended`; cleared on session reset. */
+  finalized: Set<string>
+  /** Ask the bootstrapper for a fresh snapshot (history rebuilt behind us). */
+  resync: (() => void) | null
+}
+
+export type SessionEventHandler = (ctx: SessionEventCtx, payload: unknown) => void
+
+export const CONTENT_EVENT_HANDLERS: Record<string, ContentEventHandler> = {
   [Ev.ContentUpdated]: (ctx, payload) => {
     const doc = (payload as ContentDoc | null) ?? null
     // Fresh agent output shows itself (the modal is the document surface now,
@@ -43,7 +67,7 @@ export const CONTENT_EVENT_HANDLERS: Record<string, EventHandler> = {
   },
 }
 
-export const SESSION_EVENT_HANDLERS: Record<string, EventHandler> = {
+export const SESSION_EVENT_HANDLERS: Record<string, SessionEventHandler> = {
   [Ev.WorkspaceChanged]: (ctx, payload) => {
     const wc = payload as WorkspaceChangedPayload
     ctx.set({ workspace: wc.workspace, needsWorkspace: false, agentPickerOpen: false })

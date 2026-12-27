@@ -8,14 +8,15 @@
 import { Ev } from './protocol'
 import type { UpdateCheckResult } from './protocol'
 import type { UIState } from './store-state'
-import type { EventHandler } from './store-events'
 
 /** The slice of the store the update actions may touch (UIStore and the
- *  event-handler EventCtx both satisfy it structurally). */
+ *  event-handler context both satisfy it structurally). */
 export interface UpdateTarget {
   state: UIState
   set(patch: Partial<UIState>): void
 }
+
+export type UpdateEventHandler = (ctx: UpdateTarget, payload: unknown) => void
 
 /**
  * Wholesale-replace the `update` slice. ONE helper, TWO callers — the
@@ -30,7 +31,7 @@ export function applyUpdateResult(target: UpdateTarget, result: UpdateCheckResul
 
 /** update.* event table (dispatched via EVENT_HANDLERS, so the standard
  *  seq-gap/dedupe pipeline in UIStore.applyEvent applies). */
-export const UPDATE_EVENT_HANDLERS: Record<string, EventHandler> = {
+export const UPDATE_EVENT_HANDLERS: Record<string, UpdateEventHandler> = {
   [Ev.UpdateAvailable]: (ctx, payload) => {
     applyUpdateResult(ctx, payload as UpdateCheckResult)
   },

@@ -4,15 +4,34 @@
  */
 import { Ev } from './protocol'
 import type { AgentStatus, ApprovalRequest, ChatMessage, ThinkingChangedPayload, ThinkingCompletedPayload, ToolCall } from './protocol'
-import type { EventCtx, EventHandler } from './store-events'
+import type { Notification, UIState } from './store-state'
+
+/** The slice of the store the agent/approval handlers may touch — the members
+ *  this domain actually calls, nothing more. */
+export interface AgentEventCtx {
+  state: UIState
+  /** Patch top-level state (notifies listeners). */
+  set(patch: Partial<UIState>): void
+  /** Patch the agent slice (notifies listeners). */
+  setAgent(patch: Partial<UIState['agent']>): void
+  /** Push a notification (notifies listeners; an empty message is a no-op). */
+  pushNotification(level: Notification['level'], message: string): void
+  /** Re-derive the auto-approve clocks from the new pending set: arm what is
+   *  new, keep what is running, drop what is resolved. No-op while off. */
+  syncClocks(): void
+  /** Ids finalized by `agent.message.appended`; guards late stream flushes. */
+  finalized: Set<string>
+}
+
+export type AgentEventHandler = (ctx: AgentEventCtx, payload: unknown) => void
 
 /** Clear `streaming` without touching unchanged messages, so memoized chat
  *  blocks skip the settle pass. */
-function settledMessages(ctx: EventCtx) {
+function settledMessages(ctx: AgentEventCtx) {
   return ctx.state.agent.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m))
 }
 
-export const AGENT_EVENT_HANDLERS: Record<string, EventHandler> = {
+export const AGENT_EVENT_HANDLERS: Record<string, AgentEventHandler> = {
   // agent.started carries no state of its own: status arrives via
   // agent.status.changed. Listed so the omission is deliberate.
   [Ev.AgentStarted]: () => {},
@@ -81,7 +100,7 @@ export const AGENT_EVENT_HANDLERS: Record<string, EventHandler> = {
 }
 
 /** Pair an approval with the tool call that requested it. */
-function findPendingToolCall(ctx: EventCtx, req: ApprovalRequest): string | undefined {
+function findPendingToolCall(ctx: AgentEventCtx, req: ApprovalRequest): string | undefined {
   // Exact match first: the backend stamps the originating toolCallId.
   if (req.toolCallId) {
     const exact = ctx.state.agent.toolCalls.find((c) => c.id === req.toolCallId)
@@ -98,7 +117,7 @@ function findPendingToolCall(ctx: EventCtx, req: ApprovalRequest): string | unde
   return undefined
 }
 
-export const APPROVAL_EVENT_HANDLERS: Record<string, EventHandler> = {
+export const APPROVAL_EVENT_HANDLERS: Record<string, AgentEventHandler> = {
   [Ev.ApprovalRequested]: (ctx, payload) => {
     const req = payload as ApprovalRequest
     const pending = findPendingToolCall(ctx, req)
