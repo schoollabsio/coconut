@@ -490,7 +490,7 @@ func (e *Engine) sendPi(name string, fields map[string]any, cont func(resp wire.
 
 // sendPiRaw sends a fire-and-forget message (e.g. extension_ui_response).
 func (e *Engine) sendPiRaw(obj map[string]any) {
-	if e.pi == nil {
+	if !e.piRunning() {
 		return
 	}
 	_ = e.pi.Send(obj)

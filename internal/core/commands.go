@@ -130,16 +130,8 @@ func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
 			ws.agent(boot.AgentSlug).Name = boot.AgentName
 		}
 		_ = saveState(e.cfg.ConfigDir, e.state.app)
-		e.startSidecarLocked(boot.AgentSlug, boot.SessionFile, false, func(err error) {
-			if err != nil {
-				respond <- respondErr(cmd, "pi_start_failed", err.Error())
-				return
-			}
-			respond <- respondOK(cmd, map[string]any{
-				"needsWorkspace": false,
-				"agentName":      e.state.agentName,
-				"agentSlug":      e.state.agentSlug,
-			})
+		e.startSidecarAndRespond(cmd, respond, boot.AgentSlug, boot.SessionFile, false, func() []byte {
+			return respondOK(cmd, e.agentIdentityPayload(true))
 		})
 		return
 	}
@@ -147,28 +139,16 @@ func (e *Engine) cmdSessionRestore(cmd protocol.Command, respond chan []byte) {
 		respond <- respondOK(cmd, map[string]any{"needsWorkspace": true})
 		return
 	}
-	if e.piUp {
-		respond <- respondOK(cmd, map[string]any{
-			"needsWorkspace": false,
-			"agentName":      e.state.agentName,
-			"agentSlug":      e.state.agentSlug,
-		})
+	if e.piRunning() {
+		respond <- respondOK(cmd, e.agentIdentityPayload(true))
 		return
 	}
 	slug := e.state.app.ws(e.state.workspacePath).LastAgent
 	if slug == "" {
 		slug = "primary"
 	}
-	e.startSidecarLocked(slug, "", false, func(err error) {
-		if err != nil {
-			respond <- respondErr(cmd, "pi_start_failed", err.Error())
-			return
-		}
-		respond <- respondOK(cmd, map[string]any{
-			"needsWorkspace": false,
-			"agentName":      e.state.agentName,
-			"agentSlug":      e.state.agentSlug,
-		})
+	e.startSidecarAndRespond(cmd, respond, slug, "", false, func() []byte {
+		return respondOK(cmd, e.agentIdentityPayload(true))
 	})
 }
 
@@ -195,23 +175,15 @@ func (e *Engine) cmdAgentOpen(cmd protocol.Command, respond chan []byte) {
 	e.stopSidecarLocked()
 	e.state.resetAgent()
 	e.state.content = nil
-	e.startSidecarLocked(slug, p.SessionFile, p.New, func(err error) {
-		if err != nil {
-			respond <- respondErr(cmd, "pi_start_failed", err.Error())
-			return
-		}
-		respond <- respondOK(cmd, map[string]any{
-			"agentName": e.state.agentName,
-			"agentSlug": e.state.agentSlug,
-		})
+	e.startSidecarAndRespond(cmd, respond, slug, p.SessionFile, p.New, func() []byte {
+		return respondOK(cmd, e.agentIdentityPayload(false))
 	})
 }
 
 // cmdAgentReset starts a new underlying pi session for the current agent;
 // the old transcript stays on disk.
 func (e *Engine) cmdAgentReset(cmd protocol.Command, respond chan []byte) {
-	if !e.piUp || e.pi == nil {
-		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
+	if !e.requirePiUp(cmd, respond, "agent sidecar is not running") {
 		return
 	}
 	e.viaPi(cmd, respond, "new_session", nil, func(resp wire.SidecarResponse, err error) []byte {
@@ -242,10 +214,7 @@ func (e *Engine) cmdAgentReset(cmd protocol.Command, respond chan []byte) {
 				"agentSlug": e.state.agentSlug,
 			}, "")
 		})
-		return respondOK(cmd, map[string]any{
-			"agentName": e.state.agentName,
-			"agentSlug": e.state.agentSlug,
-		})
+		return respondOK(cmd, e.agentIdentityPayload(false))
 	})
 }
 
@@ -277,7 +246,7 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 	}
 	_ = saveState(e.cfg.ConfigDir, e.state.app)
 
-	if !e.piUp {
+	if !e.piRunning() {
 		respond <- respondOK(cmd, nil)
 		return
 	}
@@ -355,12 +324,8 @@ func (e *Engine) cmdWorkspaceSet(cmd protocol.Command, respond chan []byte) {
 		return
 	}
 	// Fresh workspace: start the default agent immediately.
-	e.startSidecarLocked("primary", "", false, func(err error) {
-		if err != nil {
-			respond <- respondErr(cmd, "pi_start_failed", err.Error())
-			return
-		}
-		respond <- respondOK(cmd, payload)
+	e.startSidecarAndRespond(cmd, respond, "primary", "", false, func() []byte {
+		return respondOK(cmd, payload)
 	})
 }
 
@@ -374,8 +339,7 @@ func (e *Engine) cmdAgentStart(cmd protocol.Command, respond chan []byte) {
 		respond <- respondErr(cmd, "bad_payload", "agent.start needs {prompt}")
 		return
 	}
-	if !e.piUp || e.pi == nil {
-		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running (pick a workspace first)")
+	if !e.requirePiUp(cmd, respond, "agent sidecar is not running (pick a workspace first)") {
 		return
 	}
 
@@ -402,8 +366,7 @@ func (e *Engine) cmdAgentStart(cmd protocol.Command, respond chan []byte) {
 }
 
 func (e *Engine) cmdAgentCancel(cmd protocol.Command, respond chan []byte) {
-	if !e.piUp || e.pi == nil {
-		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
+	if !e.requirePiUp(cmd, respond, "agent sidecar is not running") {
 		return
 	}
 	e.viaPi(cmd, respond, "abort", nil, func(resp wire.SidecarResponse, err error) []byte {
@@ -469,7 +432,7 @@ func (e *Engine) tryApplyModelSwitch(cmd protocol.Command, respond chan []byte, 
 	if !settingsEqualExceptModel(prev, cfg) {
 		return false
 	}
-	if !e.piUp || e.pi == nil {
+	if !e.piRunning() {
 		return false
 	}
 
@@ -542,17 +505,13 @@ func (e *Engine) emitModelChanged(cfg Settings, correlationID string) {
 // and restored at launch. An agent that is already down gets no restart —
 // the save just persists the config for the next launch.
 func (e *Engine) restartForSettingsSave(cmd protocol.Command, respond chan []byte) {
-	if !e.piUp {
+	if !e.piRunning() {
 		respond <- respondOK(cmd, e.state.configurationPayload())
 		return
 	}
 	e.stopSidecarLocked()
 	e.state.resetAgent()
-	e.startSidecarLocked(e.state.agentSlug, "", false, func(err error) {
-		if err != nil {
-			respond <- respondErr(cmd, "pi_start_failed", err.Error())
-			return
-		}
-		respond <- respondOK(cmd, e.state.configurationPayload())
+	e.startSidecarAndRespond(cmd, respond, e.state.agentSlug, "", false, func() []byte {
+		return respondOK(cmd, e.state.configurationPayload())
 	})
 }

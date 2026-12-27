@@ -22,8 +22,7 @@ func (e *Engine) cmdAgentThinkingSet(cmd protocol.Command, respond chan []byte) 
 		respond <- respondErr(cmd, "bad_payload", "agent.thinking.set needs {level}")
 		return
 	}
-	if !e.piUp || e.pi == nil {
-		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
+	if !e.requirePiUp(cmd, respond, "agent sidecar is not running") {
 		return
 	}
 	e.viaPi(cmd, respond, "set_thinking_level", map[string]any{"level": p.Level},
@@ -42,8 +41,7 @@ func (e *Engine) cmdAgentThinkingSet(cmd protocol.Command, respond chan []byte) 
 // supports. The frontend fetches them while the control is mounted; RPC and
 // response-shape failures stay explicit so they can be retried.
 func (e *Engine) cmdAgentThinkingGet(cmd protocol.Command, respond chan []byte) {
-	if !e.piUp || e.pi == nil {
-		respond <- respondErr(cmd, "pi_not_running", "agent sidecar is not running")
+	if !e.requirePiUp(cmd, respond, "agent sidecar is not running") {
 		return
 	}
 	e.viaPi(cmd, respond, "get_available_thinking_levels", nil,
