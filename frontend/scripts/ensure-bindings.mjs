@@ -69,9 +69,9 @@ if (isAvailable('wails3')) {
 console.error(
   'ensure-bindings: frontend/bindings/ is missing and could not be regenerated.\n' +
     'It is machine-generated and intentionally not tracked in git. Install the\n' +
-    'wails v3 CLI per README ## Develop (go install\n' +
-    'github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.19) — or go-task, which\n' +
-    'the canonical `task common:generate:bindings` task uses — then re-run\n' +
+    'wails v3 CLI at the version pinned in README ## Develop (the `go install`\n' +
+    'command there matches the wails/v3 Go module in go.mod) — or use go-task,\n' +
+    'which the canonical `task common:generate:bindings` task uses — then re-run\n' +
     '`npm run generate:bindings` (or just re-run npm test / npm run build).',
 )
 process.exit(1)
