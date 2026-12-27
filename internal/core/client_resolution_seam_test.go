@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -41,8 +41,8 @@ import (
 // Each call returns a FRESH struct with fresh slices, so a factory that
 // mutates (or merely retains) the spec can never corrupt what a later
 // call to the builder returns.
-func newSentinelSpec() piadapter.LaunchSpec {
-	return piadapter.LaunchSpec{
+func newSentinelSpec() wire.LaunchSpec {
+	return wire.LaunchSpec{
 		Binary: "/nonexistent/sentinel-pi-binary-do-not-spawn",
 		Args:   []string{"-sentinel-flag"},
 		Dir:    "/not/the/workspace",
@@ -67,7 +67,7 @@ func TestEngineInjectedSentinelLaunchSpec(t *testing.T) {
 	var mu sync.Mutex
 	var builderCalls int
 	var builderSessionDirs []string
-	var specs []piadapter.LaunchSpec
+	var specs []wire.LaunchSpec
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
@@ -75,7 +75,7 @@ func TestEngineInjectedSentinelLaunchSpec(t *testing.T) {
 		Updater:   noopUpdater{},
 		// Resolution seam: a sentinel builder that ignores cfg/settings and
 		// never consults the concrete piadapter resolution/assembly.
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, sessionDir string) piadapter.LaunchSpec {
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, sessionDir string) wire.LaunchSpec {
 			mu.Lock()
 			builderCalls++
 			builderSessionDirs = append(builderSessionDirs, sessionDir)
@@ -83,7 +83,7 @@ func TestEngineInjectedSentinelLaunchSpec(t *testing.T) {
 			return newSentinelSpec()
 		},
 		// Construction seam (#192, signature unchanged): records the spec.
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			mu.Lock()
 			n := len(specs)
 			specs = append(specs, spec)
@@ -251,17 +251,17 @@ func TestEngineFullyInjectedLifecycle(t *testing.T) {
 	helper := newFakeLoginHelper()
 
 	var mu sync.Mutex
-	var specs []piadapter.LaunchSpec
+	var specs []wire.LaunchSpec
 	var helperBinaries []string
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
 		Updater:   noopUpdater{},
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) piadapter.LaunchSpec {
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) wire.LaunchSpec {
 			return newSentinelSpec()
 		},
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			mu.Lock()
 			specs = append(specs, spec)
 			n := len(specs)
@@ -357,16 +357,16 @@ func TestEngineSeamFactoryErrorPropagates(t *testing.T) {
 
 	// Sidecar leg: the builder ran (its spec reached the factory), the
 	// factory failed, and the failure surfaced on the command response.
-	var sidecarSpecs []piadapter.LaunchSpec
+	var sidecarSpecs []wire.LaunchSpec
 	collector := &envelopeCollector{}
 	sidecarEngine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
 		Updater:   noopUpdater{},
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) piadapter.LaunchSpec {
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) wire.LaunchSpec {
 			return newSentinelSpec()
 		},
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			sidecarSpecs = append(sidecarSpecs, spec)
 			return nil, nil, factoryErr
 		},
@@ -465,10 +465,10 @@ func TestEngineSeamZeroValueResolution(t *testing.T) {
 		Updater:   noopUpdater{},
 		// Resolution seams: both return zero values (empty binary, nil
 		// env / zero-value spec).
-		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) piadapter.LaunchSpec {
-			return piadapter.LaunchSpec{}
+		LaunchSpecBuilder: func(_ EngineConfig, _ Settings, _ string, _ string, _ string, _ string) wire.LaunchSpec {
+			return wire.LaunchSpec{}
 		},
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			zeroBinaries <- spec.Binary
 			return newClient(spec.Binary)
 		},

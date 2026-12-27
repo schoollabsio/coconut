@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/jschool/coconut/internal/wire"
 	"io"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestCommandResponseCorrelation(t *testing.T) {
 	f := newFakeSidecar()
 	defer func() { _ = f.client.Close() }()
 
-	respCh := make(chan Response, 1)
+	respCh := make(chan wire.SidecarResponse, 1)
 	go func() {
 		resp, err := f.client.Command(context.Background(), "get_state", nil)
 		if err != nil {
@@ -113,7 +114,7 @@ func TestOutOfOrderResponses(t *testing.T) {
 	defer func() { _ = f.client.Close() }()
 
 	type result struct {
-		resp Response
+		resp wire.SidecarResponse
 		err  error
 	}
 	r1 := make(chan result, 1)

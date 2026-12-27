@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jschool/coconut/internal/piadapter"
-	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -34,19 +33,19 @@ type fakeSidecar struct {
 	commands []string
 	closed   bool
 
-	events chan piadapter.Event
+	events chan wire.Event
 	exited chan struct{}
 	once   sync.Once
 }
 
 func newFakeSidecar() *fakeSidecar {
 	return &fakeSidecar{
-		events: make(chan piadapter.Event, 16),
+		events: make(chan wire.Event, 16),
 		exited: make(chan struct{}),
 	}
 }
 
-func (f *fakeSidecar) Command(_ context.Context, name string, _ map[string]any) (piadapter.Response, error) {
+func (f *fakeSidecar) Command(_ context.Context, name string, _ map[string]any) (wire.SidecarResponse, error) {
 	f.mu.Lock()
 	f.commands = append(f.commands, name)
 	f.mu.Unlock()
@@ -59,12 +58,12 @@ func (f *fakeSidecar) Command(_ context.Context, name string, _ map[string]any) 
 	default:
 		data = `{}`
 	}
-	return piadapter.Response{Command: name, Success: true, Data: []byte(data)}, nil
+	return wire.SidecarResponse{Command: name, Success: true, Data: []byte(data)}, nil
 }
 
 func (f *fakeSidecar) Send(map[string]any) error { return nil }
 
-func (f *fakeSidecar) Events() <-chan piadapter.Event { return f.events }
+func (f *fakeSidecar) Events() <-chan wire.Event { return f.events }
 
 func (f *fakeSidecar) Exited() <-chan struct{} { return f.exited }
 
@@ -119,13 +118,13 @@ func TestEngineInjectedFakeSidecar(t *testing.T) {
 	second := newFakeSidecar()
 
 	var mu sync.Mutex
-	var specs []piadapter.LaunchSpec
+	var specs []wire.LaunchSpec
 	collector := &envelopeCollector{}
 	engine, err := NewEngine(EngineConfig{
 		ConfigDir: t.TempDir(),
 		Emit:      collector.emit,
 		Updater:   noopUpdater{},
-		SidecarFactory: func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+		SidecarFactory: func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 			mu.Lock()
 			n := len(specs)
 			specs = append(specs, spec)
@@ -204,37 +203,37 @@ type fakeLoginHelper struct {
 	commands []string
 	closed   bool
 
-	events chan pilogin.Event
+	events chan wire.Event
 	exited chan struct{}
 	once   sync.Once
 }
 
 func newFakeLoginHelper() *fakeLoginHelper {
 	return &fakeLoginHelper{
-		events: make(chan pilogin.Event, 16),
+		events: make(chan wire.Event, 16),
 		exited: make(chan struct{}),
 	}
 }
 
-func (f *fakeLoginHelper) CommandID(_ context.Context, _, name string, _ map[string]any) (pilogin.Response, error) {
+func (f *fakeLoginHelper) CommandID(_ context.Context, _, name string, _ map[string]any) (wire.LoginResponse, error) {
 	f.mu.Lock()
 	f.commands = append(f.commands, name)
 	f.mu.Unlock()
 	switch name {
 	case "status":
-		return pilogin.Response{
+		return wire.LoginResponse{
 			Type: "status_result",
 			OK:   true,
 			Raw:  []byte(`{"providers":[],"credentials":[]}`),
 		}, nil
 	default:
-		return pilogin.Response{Type: "ack", OK: true}, nil
+		return wire.LoginResponse{Type: "ack", OK: true}, nil
 	}
 }
 
 func (f *fakeLoginHelper) Send(map[string]any) error { return nil }
 
-func (f *fakeLoginHelper) Events() <-chan pilogin.Event { return f.events }
+func (f *fakeLoginHelper) Events() <-chan wire.Event { return f.events }
 
 func (f *fakeLoginHelper) Exited() <-chan struct{} { return f.exited }
 

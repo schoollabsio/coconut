@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,7 +27,7 @@ func (e *Engine) cmdAgentThinkingSet(cmd protocol.Command, respond chan []byte) 
 		return
 	}
 	e.viaPi(cmd, respond, "set_thinking_level", map[string]any{"level": p.Level},
-		func(resp piadapter.Response, err error) []byte {
+		func(resp wire.SidecarResponse, err error) []byte {
 			if err != nil || !resp.Success {
 				return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
 			}
@@ -47,7 +47,7 @@ func (e *Engine) cmdAgentThinkingGet(cmd protocol.Command, respond chan []byte) 
 		return
 	}
 	e.viaPi(cmd, respond, "get_available_thinking_levels", nil,
-		func(resp piadapter.Response, err error) []byte {
+		func(resp wire.SidecarResponse, err error) []byte {
 			return thinkingGetResponse(cmd, resp, err, e.state.thinkingLevel)
 		})
 }
@@ -55,7 +55,7 @@ func (e *Engine) cmdAgentThinkingGet(cmd protocol.Command, respond chan []byte) 
 // thinkingGetResponse keeps transport/RPC failures and malformed payloads out
 // of the successful result path. In particular, an empty result is only OK when
 // pi returned a valid empty levels array.
-func thinkingGetResponse(cmd protocol.Command, resp piadapter.Response, err error, level string) []byte {
+func thinkingGetResponse(cmd protocol.Command, resp wire.SidecarResponse, err error, level string) []byte {
 	if err != nil || !resp.Success {
 		message := errString(err, resp.Err)
 		if message == "" {
@@ -76,7 +76,7 @@ func thinkingGetResponse(cmd protocol.Command, resp piadapter.Response, err erro
 // parseAvailableLevels accepts both pi response shapes: an object containing a
 // levels array, or a bare string array. It rejects missing, null, and malformed
 // values instead of confusing them with a valid empty list.
-func parseAvailableLevels(resp piadapter.Response) ([]string, error) {
+func parseAvailableLevels(resp wire.SidecarResponse) ([]string, error) {
 	if !resp.Success || len(resp.Data) == 0 {
 		return nil, fmt.Errorf("invalid thinking levels response")
 	}

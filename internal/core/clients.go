@@ -8,26 +8,41 @@ import (
 
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/pilogin"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
-// Client seams (issue #192)
+// Client seams (issue #192, contract types from issue #252)
 //
 // The engine's lifecycle code (startSidecarLocked / stopSidecarLocked /
 // onSidecarGone and the login-helper equivalents) talks to these
-// interfaces instead of the concrete *piadapter.Client / *pilogin.Client,
-// so an alternative implementation can be injected via EngineConfig's
-// factory hooks without launching a real subprocess. The seam is about
-// construction only: the wire types (piadapter.Response/piadapter.Event,
-// pilogin.Response/pilogin.Event) are unchanged.
+// interfaces instead of the concrete adapter clients, so an alternative
+// implementation can be injected via EngineConfig's factory hooks without
+// launching a real subprocess.
+//
+// Every type name in a seam signature comes from internal/wire, the
+// types-only contract package the adapters and the engine both name
+// (wire.SidecarResponse / wire.LoginResponse / wire.Event /
+// wire.LaunchSpec). Neither package owns the vocabulary: internal/core
+// imports internal/piadapter / internal/pilogin for construction calls
+// only (defaultSidecarClient and friends below), never for a type name.
+//
+// The compile-time assertions below pin that both low-level clients still
+// satisfy their seam, so a future signature drift fails the build rather
+// than a review.
 // ---------------------------------------------------------------------------
+
+var (
+	_ SidecarClient     = (*piadapter.Client)(nil)
+	_ LoginHelperClient = (*pilogin.Client)(nil)
+)
 
 // SidecarClient is exactly what the engine consumes from the low-level
 // pi sidecar client. *piadapter.Client satisfies it as-is.
 type SidecarClient interface {
-	Command(ctx context.Context, name string, fields map[string]any) (piadapter.Response, error)
+	Command(ctx context.Context, name string, fields map[string]any) (wire.SidecarResponse, error)
 	Send(obj map[string]any) error
-	Events() <-chan piadapter.Event
+	Events() <-chan wire.Event
 	Exited() <-chan struct{}
 	ExitErr() error
 	Close() error
@@ -39,13 +54,14 @@ type SidecarClient interface {
 }
 
 // LoginHelperClient is exactly what the engine consumes from the
-// low-level login-helper client. *pilogin.Client satisfies it as-is.
+// low-level login-helper client. *pilogin.Client satisfies it as-is, and
+// the assertion above pins it.
 // No WaitForExit/process handle: the engine never kills the helper on
 // purpose (loginProc is assigned and never read).
 type LoginHelperClient interface {
-	CommandID(ctx context.Context, id, name string, fields map[string]any) (pilogin.Response, error)
+	CommandID(ctx context.Context, id, name string, fields map[string]any) (wire.LoginResponse, error)
 	Send(obj map[string]any) error
-	Events() <-chan pilogin.Event
+	Events() <-chan wire.Event
 	Exited() <-chan struct{}
 	ExitErr() error
 	Close() error
@@ -56,7 +72,7 @@ type LoginHelperClient interface {
 // (nil is allowed: Close + WaitForExit then stand alone). Implementations
 // must return a comparable dynamic type (e.g. a pointer), since the
 // onSidecarGone identity guard compares clients with !=.
-type SidecarFactory func(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error)
+type SidecarFactory func(spec wire.LaunchSpec) (SidecarClient, *os.Process, error)
 
 // LoginHelperFactory constructs the login-helper client for
 // startLoginHelperLocked. The *os.Process is currently unused by the
@@ -69,7 +85,7 @@ type LoginHelperFactory func(binary string, env []string) (LoginHelperClient, *o
 // honors COCONUT_PI_BINARY / COCONUT_PI_SCENARIO via buildLaunchSpec's
 // fakepi seam) is assembled by the caller; this only spawns the process
 // and adapts the returned *exec.Cmd to the seam's shapes.
-func defaultSidecarClient(spec piadapter.LaunchSpec) (SidecarClient, *os.Process, error) {
+func defaultSidecarClient(spec wire.LaunchSpec) (SidecarClient, *os.Process, error) {
 	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
 		Binary: spec.Binary,
 		Args:   spec.Args,

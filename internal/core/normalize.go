@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // normalizePiEvent translates one raw pi event into domain mutations
 // plus backend emissions (docs/plans/PLAN.md §3.2.3). Actor-only.
-func (e *Engine) normalizePiEvent(ev piadapter.Event) {
+func (e *Engine) normalizePiEvent(ev wire.Event) {
 	switch ev.Type {
 
 	case "agent_start":

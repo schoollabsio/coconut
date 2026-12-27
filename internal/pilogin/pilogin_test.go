@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/jschool/coconut/internal/wire"
 	"os"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestStatusRoundTrip(t *testing.T) {
 	}
 
 	// The ready event should have arrived on the event channel.
-	sel := make(chan Event, 1)
+	sel := make(chan wire.Event, 1)
 	go func() { sel <- <-client.Events() }()
 	select {
 	case ev := <-sel:

@@ -12,6 +12,7 @@ import (
 	"github.com/jschool/coconut/internal/bundled"
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -116,10 +117,10 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	e.piUp = true
 
 	// Pump pi events into the actor.
-	pumpClient(e, client, func(ev piadapter.Event) input { return piEventInput{ev: ev} }, func(err error) input { return piGoneInput{client: client, err: err} })
+	pumpClient(e, client, func(ev wire.Event) input { return piEventInput{ev: ev} }, func(err error) input { return piGoneInput{client: client, err: err} })
 
 	// Post-start: identify session, optionally restore, rebuild history.
-	e.sendPi("get_state", nil, func(resp piadapter.Response, err error) {
+	e.sendPi("get_state", nil, func(resp wire.SidecarResponse, err error) {
 		if err != nil || !resp.Success {
 			if done != nil {
 				if err != nil {
@@ -197,7 +198,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 			return
 		}
 
-		e.sendPi("switch_session", map[string]any{"sessionPath": restoreTo}, func(resp piadapter.Response, err error) {
+		e.sendPi("switch_session", map[string]any{"sessionPath": restoreTo}, func(resp wire.SidecarResponse, err error) {
 			if err != nil || !resp.Success {
 				// Restore failed — fall back to the fresh transcript.
 				e.notify("warning", "could not restore previous session; starting fresh")
@@ -213,7 +214,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 			_ = saveState(e.cfg.ConfigDir, e.state.app)
 			// Refresh the live thinking level (a new session may
 			// carry a different level) before restoring history.
-			e.sendPi("get_state", nil, func(r2 piadapter.Response, err2 error) {
+			e.sendPi("get_state", nil, func(r2 wire.SidecarResponse, err2 error) {
 				if err2 == nil && r2.Success {
 					var st2 struct {
 						ThinkingLevel string `json:"thinkingLevel"`
@@ -305,7 +306,7 @@ func (e *Engine) onSidecarGone(client SidecarClient, err error) {
 // launch spec assembly (incl. the fakepi dev seam)
 // ---------------------------------------------------------------------------
 
-func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) piadapter.LaunchSpec {
+func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) wire.LaunchSpec {
 	agentDir := filepath.Join(cfg.ConfigDir, "agent")
 
 	binary := os.Getenv("COCONUT_PI_BINARY")
@@ -340,7 +341,7 @@ func buildLaunchSpec(cfg EngineConfig, s Settings, agentName, workspace, agentSl
 		// BuildLaunchSpec): always emit COCONUT_AGENT_ENV, empty when the path
 		// is unusable, so an ambient value can never leak through.
 		env = append([]string{"COCONUT_AGENT_ENV=" + agentEnvFile}, env...)
-		return piadapter.LaunchSpec{
+		return wire.LaunchSpec{
 			Binary: binary,
 			Args:   args,
 			Dir:    workspace,

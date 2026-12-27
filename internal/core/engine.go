@@ -12,9 +12,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/jschool/coconut/internal/piadapter"
-	"github.com/jschool/coconut/internal/pilogin"
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // EngineConfig wires the engine to its environment. Emit is invoked on
@@ -94,7 +93,7 @@ type EngineConfig struct {
 	// construction seam verbatim, and a construction failure surfaces
 	// through the command channels (pi_start_failed on the workspace/agent
 	// command, "sidecar restart failed" on the restart path).
-	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) piadapter.LaunchSpec
+	LaunchSpecBuilder func(cfg EngineConfig, s Settings, agentName, workspace, agentSlug, sessionDir string) wire.LaunchSpec
 
 	// LoginHelperResolver is the optional resolution seam for the login
 	// helper's binary/env (issue #224). When nil, startLoginHelperLocked
@@ -149,7 +148,7 @@ type Engine struct {
 
 	// async helper command continuations
 	helperContCounter int64
-	helperConts       map[int64]func(resp pilogin.Response, err error)
+	helperConts       map[int64]func(resp wire.LoginResponse, err error)
 
 	// updater is the injected update-flow dependency (#193, from
 	// EngineConfig.Updater — never nil; NewEngine fails closed). See
@@ -163,7 +162,7 @@ type Engine struct {
 
 type contEntry struct {
 	name string
-	fn   func(resp piadapter.Response, err error)
+	fn   func(resp wire.SidecarResponse, err error)
 }
 
 type input interface{ coreInput() }
@@ -177,7 +176,7 @@ type snapshotInput struct {
 	respond chan []byte
 }
 
-type piEventInput struct{ ev piadapter.Event }
+type piEventInput struct{ ev wire.Event }
 
 // piGoneInput carries the sidecar client that exited, so the actor can
 // ignore exits from sidecars that were already intentionally stopped or
@@ -191,15 +190,15 @@ type piGoneInput struct {
 
 type piRespInput struct {
 	id   int64
-	resp piadapter.Response
+	resp wire.SidecarResponse
 	err  error
 }
 
-type loginEventInput struct{ ev pilogin.Event }
+type loginEventInput struct{ ev wire.Event }
 type loginGoneInput struct{ err error }
 type loginRespInput struct {
 	id   int64
-	resp pilogin.Response
+	resp wire.LoginResponse
 	err  error
 }
 
@@ -246,7 +245,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		done:           make(chan struct{}),
 		state:          newDomainState(),
 		conts:          map[int64]contEntry{},
-		helperConts:    map[int64]func(resp pilogin.Response, err error){},
+		helperConts:    map[int64]func(resp wire.LoginResponse, err error){},
 		pendingStreams: map[string]any{},
 	}
 	e.state.settings, e.state.settingsRaw, e.state.customCredentials, e.state.configurationWarning, e.state.configurationNotice = loadStructuredConfiguration(cfg.ConfigDir)
@@ -466,7 +465,7 @@ func (e *Engine) buildSnapshot() []byte {
 // ---------------------------------------------------------------------------
 
 // sendPi issues a pi command; the continuation runs back on the actor.
-func (e *Engine) sendPi(name string, fields map[string]any, cont func(resp piadapter.Response, err error)) {
+func (e *Engine) sendPi(name string, fields map[string]any, cont func(resp wire.SidecarResponse, err error)) {
 	e.contCounter++
 	id := e.contCounter
 	e.conts[id] = contEntry{name: name, fn: cont}
@@ -474,7 +473,7 @@ func (e *Engine) sendPi(name string, fields map[string]any, cont func(resp piada
 	pi := e.pi
 	if pi == nil {
 		delete(e.conts, id)
-		cont(piadapter.Response{}, errors.New("sidecar not running"))
+		cont(wire.SidecarResponse{}, errors.New("sidecar not running"))
 		return
 	}
 
