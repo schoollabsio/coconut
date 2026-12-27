@@ -48,10 +48,11 @@ Architecture (see [docs/architecture.md](docs/architecture.md) for the diagram, 
 
 ## Develop
 
-Requires Go ≥ 1.24, Node ≥ 20, Bun, and the wails **v3** CLI
-(`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.19`, which
-installs as `wails3`; ensure `~/go/bin` is on PATH). The v2 CLI (`wails`) does
-not understand a v3 go.mod.
+Requires Go ≥ 1.26.12 (the version `go.mod` declares), Node ≥ 20, Bun, and the
+wails **v3** CLI, pinned to the same release as the Go module
+(`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0`, which installs as
+`wails3`; ensure `~/go/bin` is on PATH). The v2 CLI (`wails`) does not
+understand a v3 go.mod.
 
 ```bash
 # 1. Token-free development against the scripted fake sidecar:

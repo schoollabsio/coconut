@@ -65,10 +65,12 @@ jobs:
       - name: install native toolchain packages
         run: sudo apt-get update && sudo apt-get install -y pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
 
-      # Pinned to the wails v3 CLI version documented in README ## Develop
-      # (no CLI version changes — the wails bump is #146's scope).
+      # Pinned to the same wails v3.2.0 release the Go module (go.mod) and the
+      # @wailsio/runtime JS dependency (frontend/package.json) resolve to, so
+      # the bindings generator regenerated here matches the framework the app
+      # is built against. Keep this pin, go.mod and README ## Develop in step.
       - name: install wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.19
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
       - name: add GOPATH/bin to PATH
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
