@@ -93,7 +93,143 @@ import { createAgentEnv, MAX_AGENT_ENV_CHARS } from "./agent-env.ts";
 // every whitelisted segment must match an exact-argv allowlist. See
 // bash-gating.ts for the full rationale.
 import { isWhitelistedCommand } from "./bash-gating.ts";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TArray, type TString } from "typebox";
+
+// ---------------------------------------------------------------------------
+// Shared tool-argument scaffolding
+//
+// Every registered tool requires the same argument trio (what/why/groupLabel —
+// see COCONUT_GUIDANCE below) and every registration repeats the same
+// prepareArguments skeleton; the four built-in-tool overrides additionally
+// repeat the same strip-and-delegate wrapper. These helpers own that shared
+// scaffolding, so a wording change or a fix to the defaulting logic happens
+// in exactly one place and each registration contributes only its per-tool
+// wording and defaults.
+// ---------------------------------------------------------------------------
+
+const GROUP_LABEL_DESCRIPTION = "Short label to group this call with related calls; defaults to _default if omitted.";
+
+// The shared tool-argument fields, declared once and used two ways below: the
+// runtime strip in withoutSharedArgs() removes exactly these keys, and that
+// function's return type removes exactly these keys at the type level. Keeping
+// both derived from this one list means the runtime and the type cannot drift.
+const SHARED_ARG_KEYS = ["what", "why", "groupLabel"] as const;
+type SharedArgKey = (typeof SHARED_ARG_KEYS)[number];
+
+// The four built-in-tool overrides (read/grep/find/ls) share one what/why
+// wording, defined here once; the four dedicated tools word theirs per tool
+// (passed inline at their schemas below).
+const BUILTIN_TOOL_WHAT = "Short summary of what this tool call does (shown to the user).";
+const BUILTIN_TOOL_WHY = "Rationale for why this tool call is needed (shown to the user).";
+
+// The wording a tool passes for its `steps` array (when it has one): the
+// per-step sentence and the array-level sentence, each shown to the user on
+// the approval card.
+interface StepsWords {
+	item: string;
+	array: string;
+}
+
+// The two fragment types sharedArgFields() can return. A single inferred
+// signature cannot express both: TypeScript reads the conditional spread as
+// one object type with an OPTIONAL `steps` key, and TypeBox treats an
+// optional-keyed property as a regular (required) one — so every composed
+// schema would report a phantom `steps: unknown` whether or not the runtime
+// fragment carries the key. Two overloads with distinct, explicitly declared
+// return types make the type-level key set exactly the runtime key set, per
+// call: a tool that declares steps wording sees the concrete array schema on
+// a required `steps` key, and a tool without steps sees no `steps` key at
+// all.
+type SharedArgsWithSteps = {
+	what: TString;
+	why: TString;
+	steps: TArray<TString>;
+	groupLabel: TString;
+};
+
+type SharedArgsWithoutSteps = {
+	what: TString;
+	why: TString;
+	groupLabel: TString;
+};
+
+/**
+ * Compose the shared tool-argument fields — what/why, the optional steps
+ * array, and groupLabel — as an ordered properties fragment for Type.Object.
+ * The field structure (steps: an array of ≥1 string) and the shared
+ * description live here exactly once; each tool passes its own wording.
+ */
+export function sharedArgFields(words: {
+	what: string;
+	why: string;
+	steps: StepsWords;
+}): SharedArgsWithSteps;
+export function sharedArgFields(words: {
+	what: string;
+	why: string;
+	steps?: undefined;
+}): SharedArgsWithoutSteps;
+export function sharedArgFields(words: {
+	what: string;
+	why: string;
+	steps?: StepsWords;
+}) {
+	return {
+		what: Type.String({ description: words.what }),
+		why: Type.String({ description: words.why }),
+		...(words.steps
+			? {
+					steps: Type.Array(Type.String({ description: words.steps.item }), {
+						minItems: 1,
+						description: words.steps.array,
+					}),
+			}
+			: {}),
+		groupLabel: Type.String({ description: GROUP_LABEL_DESCRIPTION }),
+	};
+}
+
+/**
+ * Returns a prepareArguments function that owns the shared skeleton: the
+ * non-object guard and the groupLabel "_default" fallback. Each registration
+ * contributes only its per-tool defaults via `toolDefaults`; the input object
+ * is mutated in place and returned, exactly as the inline skeletons did.
+ */
+export function defaultingPrepareArguments(toolDefaults?: (input: Record<string, unknown>) => void) {
+	return (args: unknown) => {
+		if (!args || typeof args !== "object") return args;
+		const input = args as Record<string, unknown>;
+		toolDefaults?.(input);
+		if (!input.groupLabel) input.groupLabel = "_default";
+		return input;
+	};
+}
+
+/**
+ * Strip the shared tool-argument fields from the params before delegating to
+ * a built-in tool (read/grep/find/ls), whose factory only ever sees its own
+ * arguments. `extras` parameterizes tool-specific private fields to strip too
+ * (read's `hashes`), so the strip list lives in exactly one place.
+ *
+ * The generic signature carries each tool's parameter type through the strip
+ * rather than erasing it: the result is `T` minus the shared keys plus the
+ * keys named in `extras`, which is exactly the set the runtime removes. So a
+ * caller reading `rest.path` still sees `string` (and `rest.offset` still sees
+ * `number | undefined`) instead of `unknown`, a stripped key such as read's
+ * `hashes` is genuinely absent from the type, and handing the stripped params
+ * to a built-in tool's `execute` stays type-checked — no `as string` /
+ * `as number` casts to recover the types.
+ */
+export function withoutSharedArgs<
+	T extends Record<string, unknown>,
+	const E extends readonly string[] = readonly [],
+>(params: T, extras?: E): Omit<T, SharedArgKey | E[number]> {
+	const rest: Record<string, unknown> = { ...params };
+	for (const key of [...SHARED_ARG_KEYS, ...(extras ?? [])]) {
+		delete rest[key];
+	}
+	return rest as Omit<T, SharedArgKey | E[number]>;
+}
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -103,14 +239,13 @@ const ProposeEditParamsSchema = Type.Object({
 	path: Type.String({
 		description: "Path of the file to modify, relative to the working directory or absolute.",
 	}),
-	what: Type.String({ description: "Short summary of what the change does (shown to the user)." }),
-	why: Type.String({ description: "Rationale for the change (shown to the user)." }),
-	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this proposal does (shown to the user in the approval card)." }), {
-		minItems: 1,
-		description: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Read App.tsx\", \"Update the handler\", \"Verify the build\". Shown to the user in the approval card.",
-	}),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
+	...sharedArgFields({
+		what: "Short summary of what the change does (shown to the user).",
+		why: "Rationale for the change (shown to the user).",
+		steps: {
+			item: "One short plain-language step describing what this proposal does (shown to the user in the approval card).",
+			array: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Read App.tsx\", \"Update the handler\", \"Verify the build\". Shown to the user in the approval card.",
+		},
 	}),
 	edits: Type.Array(
 		Type.Object({
@@ -141,10 +276,9 @@ const ShowContentParamsSchema = Type.Object({
 	file: Type.Optional(
 		Type.String({ description: "Path of an existing file to display (read directly from disk — no content needed)." }),
 	),
-	what: Type.String({ description: "Short summary of what this document conveys (shown to the user)." }),
-	why: Type.String({ description: "Rationale for why this document is being shown (shown to the user)." }),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
+	...sharedArgFields({
+		what: "Short summary of what this document conveys (shown to the user).",
+		why: "Rationale for why this document is being shown (shown to the user).",
 	}),
 	format: Type.Optional(
 		Type.String({
@@ -166,18 +300,13 @@ const RunParamsSchema = Type.Object({
 			description: "Launch the command fully detached and return immediately (for long-running servers). Output is appended to a log under .coconut/logs/; follow it with read. Ignores timeoutSeconds.",
 		}),
 	),
-	what: Type.String({
-		description: "Short summary of what this command does (shown to the user for approval).",
-	}),
-	why: Type.String({
-		description: "Rationale for why this command is needed (shown to the user for approval).",
-	}),
-	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this command is doing (shown to the user in the approval card)." }), {
-		minItems: 1,
-		description: "Step-by-step breakdown of what this command is doing — one short string per step, e.g. \"Check the deps\", \"Run the tests\". Shown to the user in the approval card.",
-	}),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
+	...sharedArgFields({
+		what: "Short summary of what this command does (shown to the user for approval).",
+		why: "Rationale for why this command is needed (shown to the user for approval).",
+		steps: {
+			item: "One short plain-language step describing what this command is doing (shown to the user in the approval card).",
+			array: "Step-by-step breakdown of what this command is doing — one short string per step, e.g. \"Check the deps\", \"Run the tests\". Shown to the user in the approval card.",
+		},
 	}),
 });
 export type RunParams = Static<typeof RunParamsSchema>;
@@ -186,14 +315,13 @@ const SetAgentEnvParamsSchema = Type.Object({
 	content: Type.String({
 		description: "The COMPLETE new content of the agent env file (shell lines such as `export PATH=\"/usr/local/go/bin:$PATH\"`). It replaces the file wholesale — the user reviews the full content in the approval dialog before anything is applied.",
 	}),
-	what: Type.String({ description: "Short summary of what this env change does (shown to the user for approval)." }),
-	why: Type.String({ description: "Rationale for why this env change is needed (shown to the user for approval)." }),
-	steps: Type.Array(Type.String({ description: "One short plain-language step describing what this change is doing (shown to the user in the approval card)." }), {
-		minItems: 1,
-		description: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Add Go toolchain to PATH\". Shown to the user in the approval card.",
-	}),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
+	...sharedArgFields({
+		what: "Short summary of what this env change does (shown to the user for approval).",
+		why: "Rationale for why this env change is needed (shown to the user for approval).",
+		steps: {
+			item: "One short plain-language step describing what this change is doing (shown to the user in the approval card).",
+			array: "Step-by-step breakdown of what this change is doing — one short string per step, e.g. \"Add Go toolchain to PATH\". Shown to the user in the approval card.",
+		},
 	}),
 });
 export type SetAgentEnvParams = Static<typeof SetAgentEnvParamsSchema>;
@@ -207,11 +335,7 @@ const ReadSchemaWithWhatWhy = Type.Object({
 	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 		hashes: Type.Optional(Type.Boolean({ description: "Prefix each content line with the hash propose_edit addresses it by (default true). Pass false for raw file content." })),
-	what: Type.String({ description: "Short summary of what this tool call does (shown to the user)." }),
-	why: Type.String({ description: "Rationale for why this tool call is needed (shown to the user)." }),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
-	}),
+	...sharedArgFields({ what: BUILTIN_TOOL_WHAT, why: BUILTIN_TOOL_WHY }),
 });
 
 const GrepSchemaWithWhatWhy = Type.Object({
@@ -222,32 +346,20 @@ const GrepSchemaWithWhatWhy = Type.Object({
 	literal: Type.Optional(Type.Boolean({ description: "Treat pattern as a literal string" })),
 	context: Type.Optional(Type.Number({ description: "Number of context lines to show" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of results" })),
-	what: Type.String({ description: "Short summary of what this tool call does (shown to the user)." }),
-	why: Type.String({ description: "Rationale for why this tool call is needed (shown to the user)." }),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
-	}),
+	...sharedArgFields({ what: BUILTIN_TOOL_WHAT, why: BUILTIN_TOOL_WHY }),
 });
 
 const FindSchemaWithWhatWhy = Type.Object({
 	pattern: Type.String({ description: "Glob pattern to find files (e.g. '**/*.ts')" }),
 	path: Type.Optional(Type.String({ description: "Directory to search in (defaults to cwd)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of results" })),
-	what: Type.String({ description: "Short summary of what this tool call does (shown to the user)." }),
-	why: Type.String({ description: "Rationale for why this tool call is needed (shown to the user)." }),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
-	}),
+	...sharedArgFields({ what: BUILTIN_TOOL_WHAT, why: BUILTIN_TOOL_WHY }),
 });
 
 const LsSchemaWithWhatWhy = Type.Object({
 	path: Type.Optional(Type.String({ description: "Directory to list (defaults to cwd)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of entries" })),
-	what: Type.String({ description: "Short summary of what this tool call does (shown to the user)." }),
-	why: Type.String({ description: "Rationale for why this tool call is needed (shown to the user)." }),
-	groupLabel: Type.String({
-		description: "Short label to group this call with related calls; defaults to _default if omitted.",
-	}),
+	...sharedArgFields({ what: BUILTIN_TOOL_WHAT, why: BUILTIN_TOOL_WHY }),
 });
 
 // ---------------------------------------------------------------------------
@@ -324,12 +436,7 @@ export default function (pi: ExtensionAPI) {
 			"Address each edit with the hash read prints in front of the line (`{ hash, newText }`); prefer that over legacy oldText. A hash identifies the line by content, so it cannot land on the wrong line after another edit shifts numbering. On an unknown-hash or ambiguity error, re-read the file and retry with a current hash (or a longer prefix of it) — never guess.",
 		],
 		parameters: ProposeEditParamsSchema,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		prepareArguments: defaultingPrepareArguments(),
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const path = cleanPath(params.path);
 			// Canonicalize BEFORE any read, edit-validation, or write (issue #151):
@@ -444,15 +551,11 @@ export default function (pi: ExtensionAPI) {
 			"When the user asks to be shown something, or your answer is a long document/list/table, render it with show_content and keep the chat reply to a one-line pointer.",
 		],
 		parameters: ShowContentParamsSchema,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
+		prepareArguments: defaultingPrepareArguments((input) => {
 			if (!input.what) input.what = `Display document ${input.path ?? input.file ?? "content"}`;
 			if (!input.why) input.why = "Showing content to the user as requested";
-			if (!input.groupLabel) input.groupLabel = "_default";
 			if (!input.format) input.format = "markdown";
-			return input;
-		},
+		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
 			// Nothing to stage: the backend renders from these args — Mode A
 			// (path+content) from the args themselves, Mode B (file) read off
@@ -506,12 +609,7 @@ export default function (pi: ExtensionAPI) {
 			"Persist env setup (PATH additions etc.) with `set_agent_env` — the env file is app-managed outside the workspace and only user-approved content is applied to run commands. Never try to edit an env file directly, and never expect workspace files to influence run commands.",
 		],
 		parameters: RunParamsSchema,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		prepareArguments: defaultingPrepareArguments(),
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const { command, what, why, steps, timeoutSeconds, background } = params;
 
@@ -573,12 +671,7 @@ export default function (pi: ExtensionAPI) {
 			"Pass the COMPLETE desired file content (existing lines plus your addition) — it replaces the file wholesale; read the current file first if you need to keep existing lines.",
 		],
 		parameters: SetAgentEnvParamsSchema,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		prepareArguments: defaultingPrepareArguments(),
 		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			const { content, what, why, steps } = params;
 			if (content.length > MAX_AGENT_ENV_CHARS) {
@@ -659,17 +752,14 @@ export default function (pi: ExtensionAPI) {
 			"Copy a line's hash from read's hash column into propose_edit's hash field — it is the anchor for edits and stays correct when earlier edits shift line numbers.",
 		],
 		parameters: ReadSchemaWithWhatWhy,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
+		prepareArguments: defaultingPrepareArguments((input) => {
 			if (!input.what) input.what = `Read file contents for ${input.path ?? "file"}`;
 			if (!input.why) input.why = "Examining file contents as part of the requested task";
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		}),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = createReadTool(ctx.cwd);
-			const { what: _what, why: _why, groupLabel: _groupLabel, hashes, ...rest } = params;
+			const { hashes } = params;
+			const rest = withoutSharedArgs(params, ["hashes"]);
 			const result = await tool.execute(toolCallId, rest, signal, onUpdate);
 			// The hash column is propose_edit's addressing scheme: one digest per
 			// line, so an edit names the line it was read from instead of a line
@@ -685,18 +775,13 @@ export default function (pi: ExtensionAPI) {
 		promptSnippet: "Search file contents for patterns",
 		promptGuidelines: ["Use grep to search file contents for patterns; it respects .gitignore."],
 		parameters: GrepSchemaWithWhatWhy,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
+		prepareArguments: defaultingPrepareArguments((input) => {
 			if (!input.what) input.what = `Search for pattern in files`;
 			if (!input.why) input.why = "Searching file contents as part of the requested task";
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		}),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = createGrepTool(ctx.cwd);
-			const { what: _what, why: _why, groupLabel: _groupLabel, ...rest } = params;
-			return tool.execute(toolCallId, rest, signal, onUpdate);
+			return tool.execute(toolCallId, withoutSharedArgs(params), signal, onUpdate);
 		},
 	});
 
@@ -707,18 +792,13 @@ export default function (pi: ExtensionAPI) {
 		promptSnippet: "Find files by glob pattern",
 		promptGuidelines: ["Use find to locate files by name or glob pattern; it respects .gitignore."],
 		parameters: FindSchemaWithWhatWhy,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
+		prepareArguments: defaultingPrepareArguments((input) => {
 			if (!input.what) input.what = `Search for files matching pattern`;
 			if (!input.why) input.why = "Locating files as part of the requested task";
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		}),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = createFindTool(ctx.cwd);
-			const { what: _what, why: _why, groupLabel: _groupLabel, ...rest } = params;
-			return tool.execute(toolCallId, rest, signal, onUpdate);
+			return tool.execute(toolCallId, withoutSharedArgs(params), signal, onUpdate);
 		},
 	});
 
@@ -729,18 +809,13 @@ export default function (pi: ExtensionAPI) {
 		promptSnippet: "List directory contents",
 		promptGuidelines: ["Use ls to list directory contents."],
 		parameters: LsSchemaWithWhatWhy,
-		prepareArguments(args) {
-			if (!args || typeof args !== "object") return args;
-			const input = args as Record<string, unknown>;
+		prepareArguments: defaultingPrepareArguments((input) => {
 			if (!input.what) input.what = "List directory contents";
 			if (!input.why) input.why = "Examining directory structure as part of the requested task";
-			if (!input.groupLabel) input.groupLabel = "_default";
-			return input;
-		},
+		}),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = createLsTool(ctx.cwd);
-			const { what: _what, why: _why, groupLabel: _groupLabel, ...rest } = params;
-			return tool.execute(toolCallId, rest, signal, onUpdate);
+			return tool.execute(toolCallId, withoutSharedArgs(params), signal, onUpdate);
 		},
 	});
 
