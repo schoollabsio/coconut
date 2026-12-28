@@ -185,7 +185,7 @@ func (e *Engine) migrateYAMLApiKeyLocked(cfg Settings) {
 // credential (auth.json is read at provider initialization). Safe no-op
 // when the sidecar is down.
 func (e *Engine) restartSidecarForAuth() {
-	if !e.piUp {
+	if !e.piRunning() {
 		return
 	}
 	// Same pattern as a structured configuration save: stop, then start again for the
