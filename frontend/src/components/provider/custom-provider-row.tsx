@@ -1,22 +1,8 @@
-import type { CustomProviderInfo } from '../../protocol'
+import { type ProviderRowProps } from './custom-provider-utils'
 import { ProviderRowActions } from './provider-row-actions'
 
 /** One listed custom provider: endpoint summary + Edit / Remove / Refresh. */
-export function ProviderRow({
-  provider,
-  busy,
-  discovering,
-  onEdit,
-  onRemove,
-  onRefreshModels,
-}: {
-  provider: CustomProviderInfo
-  busy: boolean
-  discovering: boolean
-  onEdit: () => void
-  onRemove: () => void
-  onRefreshModels: () => void
-}) {
+export function ProviderRow({ provider, busy, discovering, onEdit, onRemove, onRefreshModels }: ProviderRowProps) {
   return (
     <div className="rounded-xl border border-line bg-base/60 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">

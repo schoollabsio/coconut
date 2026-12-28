@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BackendClient } from '../../backend'
-import { Cmd, type CustomProviderInfo, type CustomProviderListResult, type CustomProviderSavePayload } from '../../protocol'
+import { Cmd, type CustomProviderDiscoverPayload, type CustomProviderInfo, type CustomProviderListResult, type CustomProviderModelInput } from '../../protocol'
 import { store } from '../../store'
 import { Label } from './pieces'
 import {
+  BUTTON_CLASS,
   EMPTY_FORM,
   buildSavePayload,
   discover,
   discoverPayload,
+  discoveryFailureMessage,
   editedProvider,
   formFromProvider,
   parseHeaders,
+  providerDiscoverPayload,
+  providerSavePayload,
   removeProvider,
   saveProvider,
   shouldDiscover,
+  toProviderModels,
   validateForm,
   type DraftForm,
 } from './custom-provider-utils'
@@ -46,6 +51,21 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
 
   useEffect(() => refresh(), [refresh])
 
+  // One discovery round shared by the save and refresh-models flows: runs the
+  // backend call, normalizes the returned models, and emits the single
+  // "model discovery failed" notification. Returns null on failure so each
+  // flow can decide whether to abort or fall back to its current models.
+  const discoverModels = async (
+    payload: CustomProviderDiscoverPayload,
+  ): Promise<CustomProviderModelInput[] | null> => {
+    const discovered = await discover(client, payload)
+    if (!discovered.ok) {
+      store.pushNotification('error', discoveryFailureMessage(discovered.message))
+      return null
+    }
+    return toProviderModels(discovered.models)
+  }
+
   const save = async () => {
     if (!form || mutating) return
     const invalid = validateForm(form, meta?.builtinIds ?? [])
@@ -59,17 +79,8 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
     try {
       let models = form.models
       if (shouldDiscover(form, editedProvider(meta, form.editingId))) {
-        const discovered = await discover(client, discoverPayload(form, headers))
-        if (discovered.ok) {
-          models = discovered.models.map((m) => ({
-            id: m.id,
-            name: m.name,
-            contextWindow: m.contextWindow,
-            reasoning: m.reasoning ?? true,
-          }))
-        } else {
-          store.pushNotification('error', `model discovery failed: ${discovered.message}`)
-        }
+        const discovered = await discoverModels(discoverPayload(form, headers))
+        if (discovered) models = discovered
       }
       const message = await saveProvider(client, buildSavePayload(form, headers, models))
       if (message) {
@@ -103,38 +114,14 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
     if (mutating) return
     setRefreshingId(p.id)
     try {
-      const headers = parseHeaders(p.headers ? Object.entries(p.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '') as Record<string, string>
-      const discovered = await discover(client, {
-        baseUrl: p.baseUrl ?? '',
-        api: p.api ?? '',
-        providerId: p.id,
-        authHeader: p.authHeader,
-        headers: Object.keys(headers).length > 0 ? headers : undefined,
-      })
-      if (!discovered.ok) {
-        store.pushNotification('error', `model discovery failed: ${discovered.message}`)
-        return
-      }
-      const payload: CustomProviderSavePayload = {
-        id: p.id,
-        originalId: p.id,
-        name: p.name,
-        baseUrl: p.baseUrl ?? '',
-        api: p.api ?? '',
-        headers: p.headers,
-        models: discovered.models.map((m) => ({
-          id: m.id,
-          name: m.name,
-          contextWindow: m.contextWindow,
-          reasoning: m.reasoning ?? true,
-        })),
-      }
-      const message = await saveProvider(client, payload)
+      const discovered = await discoverModels(providerDiscoverPayload(p))
+      if (!discovered) return
+      const message = await saveProvider(client, providerSavePayload(p, discovered))
       if (message) {
         store.pushNotification('error', message)
         return
       }
-      store.pushNotification('info', `discovered ${discovered.models.length} models for ${p.id}`)
+      store.pushNotification('info', `discovered ${discovered.length} models for ${p.id}`)
       refresh()
     } finally {
       setRefreshingId(null)
@@ -153,7 +140,7 @@ export function CustomProvidersSection({ client }: { client: BackendClient }) {
               setForm({ ...EMPTY_FORM })
             }}
             disabled={mutating}
-            className="rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50"
+            className={BUTTON_CLASS}
           >
             Add provider
           </button>
