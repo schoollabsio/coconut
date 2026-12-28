@@ -153,6 +153,10 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 │   │   └── pilogin_test.go     # Unit tests with a scripted fake helper
 │   └── protocol/
 │       └── protocol.go         # Envelope types shared Go ↔ frontend
+├── pi-pkg/                    # Sidecar version pin: committed manifest + lockfile
+│   ├── package.json            #   exact pin on @earendil-works/pi-coding-agent
+│   ├── package-lock.json       #   whole tree locked, so every machine bundles the same bytes
+│   └── node_modules/           #   gitignored; materialized by `npm ci` at build time
 ├── pi-login/
 │   └── helper.ts               # coconut-login source (TypeScript; compiled at build time)
 ├── pi-extension/
@@ -170,6 +174,9 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 ├── wails.json
 └── .gitignore
 ```
+
+`pi-pkg/` has no source of its own: it exists purely to pin the sidecar
+version. See **Building and packaging** below for the recipe.
 
 ---
 
@@ -432,6 +439,11 @@ Provider credentials are managed by a second helper process, the
   package** while bundling (self-reference import resolution), compiled
   with `bun build --compile`, temp entry removed. Same bun-entry
   requirement as the sidecar (OAuth flow loaders must be registered).
+- **Version** the helper compiles against the same pinned pi package the
+  sidecar is built from (`pi-pkg/node_modules/`, pinned to
+  `@earendil-works/pi-coding-agent` 1.12.0), so the two binaries can never
+  disagree about which pi version they speak. See **Building and packaging**
+  below for the recipe.
 - **Resolution** `pilogin.ResolveLoginHelper`: `COCONUT_LOGIN_HELPER`
   override → next to the app binary (packaged) → `build/sidecar/`
   (dev) → PATH.
@@ -673,6 +685,27 @@ open build/bin/coconut.app
 The packaged app bundles: the Go binary, the embedded `frontend/dist`,
 the pi sidecar (single ~70MB binary in `build/sidecar/`), and the
 coconut extension (`pi-extension/coconut.ts`).
+
+### The sidecar version is pinned in the repo
+
+`scripts/build-sidecar.sh` reads pi from `pi-pkg/node_modules/`, materialized
+by `npm ci` against the committed `pi-pkg/package.json` +
+`pi-pkg/package-lock.json`. **The current pin is
+`@earendil-works/pi-coding-agent` 1.12.0** (exact, no range), so the version
+that gets bundled is a property of the repo and not of the build machine.
+There is deliberately no global-install fallback: nothing on the machine can
+silently substitute a different version.
+
+```bash
+npm ci --prefix pi-pkg           # materialize the locked tree (the script does this for you)
+scripts/build-sidecar.sh         # bundle the pinned 1.12.0
+```
+
+A positional argument (`scripts/build-sidecar.sh <pi-package-dir>`) is an
+explicit override for testing a version other than the pin.
+
+To move the sidecar to a new version, edit `pi-pkg/package.json` and refresh
+the lockfile with `npm install` in `pi-pkg/` — both files are tracked.
 
 **The sidecar must be compiled from pi's bun entry (`dist/bun/cli.js`)**,
 not the node entry (`dist/cli.js`): pi lazy-loads its OAuth flow modules

@@ -3,8 +3,21 @@
 # runtime assets into build/sidecar/. Also compiles the coconut-login
 # helper (auth flows) next to the sidecar binary.
 #
-# Validated recipe (see task 3 spike, pi 0.84.2):
-#   1. bun build --compile <pi-pkg>/dist/bun/cli.js   ← the BUN entry, not dist/cli.js
+# PINNED VERSION: @earendil-works/pi-coding-agent 1.12.0 (exact, no range).
+# The pin lives in the committed pi-pkg/package.json, and pi-pkg/package-lock.json
+# locks that package's whole tree. That makes the bundled sidecar version a
+# property of the repo rather than of the build machine: there is deliberately
+# NO global-install fallback here, so nothing can silently substitute a
+# different version that happens to be installed on the machine running this
+# script. To move to another version, edit pi-pkg/package.json and re-run
+# `npm install` in pi-pkg/ to refresh the lockfile.
+#
+# Validated recipe (validated against pi 1.12.0; the reasoning below dates
+# back to the 0.84.2 spike and still holds):
+#   1. materialize the locked tree — `npm ci` in pi-pkg/ when
+#      pi-pkg/node_modules/ is missing — then
+#      bun build --compile <pi-package-dir>/dist/bun/cli.js
+#                            ← the BUN entry, not dist/cli.js
 #
 # Why the bun entry: pi lazy-loads its OAuth flow modules (auth/oauth/load.js)
 # via runtime import() so bundlers don't follow them. In a compiled binary
@@ -25,20 +38,25 @@
 #      runtime-imported (helper.ts header has the full story).
 #
 # Usage:
-#   scripts/build-sidecar.sh [pi-package-dir]
-#
-# If pi-package-dir is omitted, the globally installed
-# @earendil-works/pi-coding-agent is used. To pin a version instead:
-#   npm install --prefix build/pi-pkg @earendil-works/pi-coding-agent@0.84.2
-#   scripts/build-sidecar.sh build/pi-pkg/node_modules/@earendil-works/pi-coding-agent
+#   scripts/build-sidecar.sh                   ← pinned 1.12.0 from pi-pkg/
+#   scripts/build-sidecar.sh <pi-package-dir>  ← explicit override, for testing
+#                                                a different version
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$ROOT/build/sidecar"
+PI_PKG_DIR="$ROOT/pi-pkg"   # committed manifest + lockfile = the version pin
 
+# Where to read pi from. A positional argument is an explicit override (use it
+# to test a version other than the pinned one); otherwise the repo-local locked
+# tree is the only source, materialized on demand from the committed lockfile.
 PI_PKG="${1:-}"
 if [[ -z "$PI_PKG" ]]; then
-  PI_PKG="$(npm root -g)/@earendil-works/pi-coding-agent"
+  PI_PKG="$PI_PKG_DIR/node_modules/@earendil-works/pi-coding-agent"
+  if [[ ! -f "$PI_PKG/package.json" ]]; then
+    echo "pi-pkg/node_modules is not materialized — running npm ci in pi-pkg/"
+    (cd "$PI_PKG_DIR" && npm ci --no-audit --no-fund)
+  fi
 fi
 if [[ ! -f "$PI_PKG/dist/bun/cli.js" ]]; then
   echo "error: pi package not found at $PI_PKG" >&2

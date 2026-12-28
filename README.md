@@ -62,8 +62,8 @@ export COCONUT_PI_SCENARIO="$PWD/testdata/scenarios/todo-app.json"
 wails3 dev
 
 # 2. Against the real pi. The app resolves its sidecar + login helper from
-#    build/sidecar/, so build them once first (needs the global pi package
-#    and bun; both binaries are ~70MB):
+#    build/sidecar/, so build them once first (the script installs the pinned
+#    pi package into pi-pkg/ and needs bun; both binaries are ~70MB):
 scripts/build-sidecar.sh
 unset COCONUT_PI_BINARY COCONUT_PI_SCENARIO
 wails3 dev

@@ -1,0 +1,9 @@
+{
+  "name": "coconut-sidecar-deps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Locked install tree for the pi sidecar. scripts/build-sidecar.sh bundles the package from node_modules/ here, so the version below is a property of the repo and not of the build machine. The pin is exact on purpose: a range would let a fresh install resolve a sidecar other than the one this repo is tested against.",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}
