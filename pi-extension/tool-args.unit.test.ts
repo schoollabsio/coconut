@@ -81,7 +81,16 @@ const coconut = (await import("./coconut.ts")) as {
 		SchemaFragment
 	>;
 	defaultingPrepareArguments: (toolDefaults?: (input: Record<string, unknown>) => void) => (args: unknown) => unknown;
-	withoutSharedArgs: (params: Record<string, unknown>, extras?: readonly string[]) => Record<string, unknown>;
+	// Mirrors the real generic signature: the result is the caller's own
+	// parameter type minus the shared keys plus the keys named in `extras`, so
+	// these tests type against the same shape the delegate wrappers see.
+	withoutSharedArgs: <
+		T extends Record<string, unknown>,
+		const E extends readonly string[] = readonly [],
+	>(
+		params: T,
+		extras?: E,
+	) => Omit<T, "what" | "why" | "groupLabel" | E[number]>;
 };
 const { sharedArgFields, defaultingPrepareArguments, withoutSharedArgs } = coconut;
 const coconutExtension = coconut.default;

@@ -109,6 +109,13 @@ import { Type, type Static } from "typebox";
 
 const GROUP_LABEL_DESCRIPTION = "Short label to group this call with related calls; defaults to _default if omitted.";
 
+// The shared tool-argument fields, declared once and used two ways below: the
+// runtime strip in withoutSharedArgs() removes exactly these keys, and that
+// function's return type removes exactly these keys at the type level. Keeping
+// both derived from this one list means the runtime and the type cannot drift.
+const SHARED_ARG_KEYS = ["what", "why", "groupLabel"] as const;
+type SharedArgKey = (typeof SHARED_ARG_KEYS)[number];
+
 // The four built-in-tool overrides (read/grep/find/ls) share one what/why
 // wording, defined here once; the four dedicated tools word theirs per tool
 // (passed inline at their schemas below).
@@ -162,13 +169,25 @@ export function defaultingPrepareArguments(toolDefaults?: (input: Record<string,
  * a built-in tool (read/grep/find/ls), whose factory only ever sees its own
  * arguments. `extras` parameterizes tool-specific private fields to strip too
  * (read's `hashes`), so the strip list lives in exactly one place.
+ *
+ * The generic signature carries each tool's parameter type through the strip
+ * rather than erasing it: the result is `T` minus the shared keys plus the
+ * keys named in `extras`, which is exactly the set the runtime removes. So a
+ * caller reading `rest.path` still sees `string` (and `rest.offset` still sees
+ * `number | undefined`) instead of `unknown`, a stripped key such as read's
+ * `hashes` is genuinely absent from the type, and handing the stripped params
+ * to a built-in tool's `execute` stays type-checked — no `as string` /
+ * `as number` casts to recover the types.
  */
-export function withoutSharedArgs(params: Record<string, unknown>, extras: readonly string[] = []) {
+export function withoutSharedArgs<
+	T extends Record<string, unknown>,
+	const E extends readonly string[] = readonly [],
+>(params: T, extras?: E): Omit<T, SharedArgKey | E[number]> {
 	const rest: Record<string, unknown> = { ...params };
-	for (const key of ["what", "why", "groupLabel", ...extras]) {
+	for (const key of [...SHARED_ARG_KEYS, ...(extras ?? [])]) {
 		delete rest[key];
 	}
-	return rest;
+	return rest as Omit<T, SharedArgKey | E[number]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -704,7 +723,7 @@ export default function (pi: ExtensionAPI) {
 			// The hash column is propose_edit's addressing scheme: one digest per
 			// line, so an edit names the line it was read from instead of a line
 			// number that an earlier edit may already have invalidated.
-			return hashes === false ? result : annotateReadResult(result, ctx.cwd, rest.path as string, rest.offset as number);
+			return hashes === false ? result : annotateReadResult(result, ctx.cwd, rest.path, rest.offset);
 		},
 	});
 
