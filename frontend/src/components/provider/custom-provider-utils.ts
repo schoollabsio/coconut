@@ -49,15 +49,71 @@ export function formFromProvider(p: CustomProviderInfo): DraftForm {
     api: p.api ?? 'openai-completions',
     apiKey: '',
     headersText: headersToText(p.headers),
-    models: (p.models ?? []).map((m) => ({
-      id: m.id,
-      name: m.name,
-      contextWindow: m.contextWindow,
-      reasoning: m.reasoning ?? true,
-    })),
+    models: toProviderModels(p.models ?? []),
     authHeader: p.authHeader,
     hasApiKey: p.hasApiKey,
     clearApiKey: false,
+  }
+}
+
+/** Shared props for the two provider-row components: a single source of truth
+ *  so the row view and its action buttons can never disagree on shapes. */
+export interface ProviderRowProps {
+  provider: CustomProviderInfo
+  busy: boolean
+  discovering: boolean
+  onEdit: () => void
+  onRemove: () => void
+  onRefreshModels: () => void
+}
+
+export const BUTTON_CLASS =
+  'rounded-lg border border-line px-2 py-1 text-xs text-mute hover:text-ink hover:bg-surface2 transition-colors disabled:opacity-50'
+
+export const DANGER_BUTTON_CLASS =
+  'rounded-lg border border-line px-2 py-1 text-xs text-danger hover:bg-surface2 transition-colors disabled:opacity-50'
+
+/** Single place applying the `reasoning: true` default to a model record. */
+export function toProviderModel(m: AuthModel | CustomProviderModelInput): CustomProviderModelInput {
+  return { id: m.id, name: m.name, contextWindow: m.contextWindow, reasoning: m.reasoning ?? true }
+}
+
+export function toProviderModels(models: (AuthModel | CustomProviderModelInput)[]): CustomProviderModelInput[] {
+  return models.map(toProviderModel)
+}
+
+/** Single source of the discovery-failure notification text. */
+export function discoveryFailureMessage(message: string): string {
+  return `model discovery failed: ${message}`
+}
+
+/** Normalized discover request for an already-listed provider (edit flows
+ *  build theirs from the open DraftForm via discoverPayload instead). */
+export function providerDiscoverPayload(p: CustomProviderInfo): CustomProviderDiscoverPayload {
+  const headers = parseHeaders(headersToText(p.headers)) as Record<string, string>
+  return {
+    baseUrl: p.baseUrl ?? '',
+    api: p.api ?? '',
+    providerId: p.id,
+    authHeader: p.authHeader,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+  }
+}
+
+/** Save request for re-saving an already-listed provider (e.g. after model
+ *  discovery) without re-sending its saved token. */
+export function providerSavePayload(
+  p: CustomProviderInfo,
+  models: (AuthModel | CustomProviderModelInput)[],
+): CustomProviderSavePayload {
+  return {
+    id: p.id,
+    originalId: p.id,
+    name: p.name,
+    baseUrl: p.baseUrl ?? '',
+    api: p.api ?? '',
+    headers: p.headers,
+    models: toProviderModels(models),
   }
 }
 
@@ -106,7 +162,7 @@ export function buildSavePayload(
     apiKey: form.apiKey.trim() || undefined,
     clearApiKey: form.clearApiKey || undefined,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
-    models: models.map((m) => ({ ...m, reasoning: m.reasoning ?? true })),
+    models: toProviderModels(models),
   }
 }
 
