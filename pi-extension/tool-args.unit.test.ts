@@ -76,10 +76,23 @@ interface SchemaFragment {
 
 const coconut = (await import("./coconut.ts")) as {
 	default: (pi: unknown) => void;
-	sharedArgFields: (words: { what: string; why: string; steps?: { item: string; array: string } }) => Record<
-		string,
-		SchemaFragment
-	>;
+	// Mirrors the real overloaded signature: the fragment type carries the
+	// `steps` key only when the caller declares steps wording, so the type
+	// here distinguishes the with-steps and without-steps key sets exactly
+	// like the real signature does.
+	sharedArgFields: {
+		(words: { what: string; why: string; steps: { item: string; array: string } }): {
+			what: SchemaFragment;
+			why: SchemaFragment;
+			steps: SchemaFragment;
+			groupLabel: SchemaFragment;
+		};
+		(words: { what: string; why: string; steps?: undefined }): {
+			what: SchemaFragment;
+			why: SchemaFragment;
+			groupLabel: SchemaFragment;
+		};
+	};
 	defaultingPrepareArguments: (toolDefaults?: (input: Record<string, unknown>) => void) => (args: unknown) => unknown;
 	// Mirrors the real generic signature: the result is the caller's own
 	// parameter type minus the shared keys plus the keys named in `extras`, so

@@ -93,7 +93,7 @@ import { createAgentEnv, MAX_AGENT_ENV_CHARS } from "./agent-env.ts";
 // every whitelisted segment must match an exact-argv allowlist. See
 // bash-gating.ts for the full rationale.
 import { isWhitelistedCommand } from "./bash-gating.ts";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TArray, type TString } from "typebox";
 
 // ---------------------------------------------------------------------------
 // Shared tool-argument scaffolding
@@ -122,6 +122,37 @@ type SharedArgKey = (typeof SHARED_ARG_KEYS)[number];
 const BUILTIN_TOOL_WHAT = "Short summary of what this tool call does (shown to the user).";
 const BUILTIN_TOOL_WHY = "Rationale for why this tool call is needed (shown to the user).";
 
+// The wording a tool passes for its `steps` array (when it has one): the
+// per-step sentence and the array-level sentence, each shown to the user on
+// the approval card.
+interface StepsWords {
+	item: string;
+	array: string;
+}
+
+// The two fragment types sharedArgFields() can return. A single inferred
+// signature cannot express both: TypeScript reads the conditional spread as
+// one object type with an OPTIONAL `steps` key, and TypeBox treats an
+// optional-keyed property as a regular (required) one — so every composed
+// schema would report a phantom `steps: unknown` whether or not the runtime
+// fragment carries the key. Two overloads with distinct, explicitly declared
+// return types make the type-level key set exactly the runtime key set, per
+// call: a tool that declares steps wording sees the concrete array schema on
+// a required `steps` key, and a tool without steps sees no `steps` key at
+// all.
+type SharedArgsWithSteps = {
+	what: TString;
+	why: TString;
+	steps: TArray<TString>;
+	groupLabel: TString;
+};
+
+type SharedArgsWithoutSteps = {
+	what: TString;
+	why: TString;
+	groupLabel: TString;
+};
+
 /**
  * Compose the shared tool-argument fields — what/why, the optional steps
  * array, and groupLabel — as an ordered properties fragment for Type.Object.
@@ -131,7 +162,17 @@ const BUILTIN_TOOL_WHY = "Rationale for why this tool call is needed (shown to t
 export function sharedArgFields(words: {
 	what: string;
 	why: string;
-	steps?: { item: string; array: string };
+	steps: StepsWords;
+}): SharedArgsWithSteps;
+export function sharedArgFields(words: {
+	what: string;
+	why: string;
+	steps?: undefined;
+}): SharedArgsWithoutSteps;
+export function sharedArgFields(words: {
+	what: string;
+	why: string;
+	steps?: StepsWords;
 }) {
 	return {
 		what: Type.String({ description: words.what }),
