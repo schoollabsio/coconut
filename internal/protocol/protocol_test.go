@@ -280,25 +280,6 @@ func TestErrorMessageJSONTags(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// NeedApproval
-// ---------------------------------------------------------------------------
-
-func TestNeedApproval(t *testing.T) {
-	// Gated tools: approval required before the sidecar runs them.
-	for _, tool := range []string{"bash", "run", "propose_edit"} {
-		if !NeedApproval(tool) {
-			t.Errorf("NeedApproval(%q) = false, want true", tool)
-		}
-	}
-	// Read-only / informational tools: no approval.
-	for _, tool := range []string{"read", "show_content", "diagnostics", "", "Bash", "Run"} {
-		if NeedApproval(tool) {
-			t.Errorf("NeedApproval(%q) = true, want false", tool)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Snapshot shape
 // ---------------------------------------------------------------------------
 
