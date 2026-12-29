@@ -34,7 +34,7 @@
 #   3. compile the login helper: pi-login/helper.ts imports
 #      @earendil-works/pi-coding-agent by name (self-reference), which only
 #      resolves when the entry file sits INSIDE the package dir — so we copy
-#      it in, compile, and clean up. The helper ALSO calls
+#      the whole source set in, compile, and clean up. The helper ALSO calls
 #      registerBunOAuthFlows() (pi-ai /bun-oauth) — required in a compiled
 #      binary so the lazy-loaded OAuth flows are embedded instead of
 #      runtime-imported (helper.ts header has the full story).
@@ -131,12 +131,20 @@ for f in "$ROOT"/pi-extension/*.ts; do
 done
 
 # Login helper (coconut-login): headless driver for pi's auth flows.
-# Self-reference import ⇒ the entry must live inside the pi package while
-# bundling; the temp entry is removed on the way out.
-HELPER_ENTRY="$PI_PKG/.coconut-login-helper-entry.ts"
-trap 'rm -f "$HELPER_ENTRY"' EXIT
-cp "$ROOT/pi-login/helper.ts" "$HELPER_ENTRY"
-bun build --compile "$HELPER_ENTRY" --outfile "$OUT_DIR/coconut-login"
+# helper.ts imports its sibling modules (protocol.ts) by relative path and
+# imports @earendil-works/pi-coding-agent by name (self-reference), which only
+# resolves while the files sit INSIDE the pi package. Stage the whole set there,
+# compile, and clean up on the way out — a missing sibling makes the compiled
+# helper fail to load at launch, exactly like a missed pi-extension import.
+HELPER_DIR="$PI_PKG/.coconut-login"
+trap 'rm -rf "$HELPER_DIR"' EXIT
+mkdir -p "$HELPER_DIR"
+for f in "$ROOT"/pi-login/*.ts; do
+  name=$(basename "$f")
+  [[ "$name" == *.test.ts ]] && continue
+  cp "$f" "$HELPER_DIR/$name"
+done
+bun build --compile "$HELPER_DIR/helper.ts" --outfile "$OUT_DIR/coconut-login"
 
 echo "sidecar staged at $OUT_DIR"
 ls -la "$OUT_DIR"

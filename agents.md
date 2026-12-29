@@ -160,7 +160,9 @@ JSONL over stdio to the Go actor. This is a deliberate exception to
 │   ├── package-lock.json       #   whole tree locked, so every machine bundles the same bytes
 │   └── node_modules/           #   gitignored; materialized by `npm ci` on every build
 ├── pi-login/
-│   └── helper.ts               # coconut-login source (TypeScript; compiled at build time)
+│   ├── helper.ts               # coconut-login source (TypeScript; compiled at build time)
+│   ├── protocol.ts             # the stdio frame contract + the exception-to-frame seam
+│   └── protocol.test.ts        # bun tests for that seam
 ├── pi-extension/
 │   ├── coconut.ts              # Registered pi extension: approve-gated tools
 │   ├── hashline.ts             # Line hashing/resolution (Go mirror: internal/core/hashline.go)
@@ -418,10 +420,14 @@ its contents never enter the model transcript. Errors become notifications.
 Provider credentials are managed by a second helper process, the
 **coconut-login** driver (design rationale: principle #6 above):
 
-- **Source** `pi-login/helper.ts` — a ~250-line JSONL-over-stdio shim over
+- **Source** `pi-login/helper.ts` — a JSONL-over-stdio shim over
   pi's `ModelRuntime` SDK (`login` / `setRuntimeApiKey` / `logout` /
   `checkAuth` / `listCredentials` / `getAvailable`). Stdout carries
-  protocol lines only; diagnostics go to stderr.
+  protocol lines only; diagnostics go to stderr. Each handler supplies only
+  the payload of its own success frame; `pi-login/protocol.ts` owns the frame
+  types, the message stringification and the cancel rule, and translates a
+  throw into the matching `error`/`cancelled` frame, so no handler carries its
+  own catch-and-emit block.
 - **Client** `internal/pilogin/` — process lifecycle + command/response
   correlation. Unlike pi's RPC (a `type:"response"` envelope), helper
   responses carry their own result type, so routing is **by type name**:

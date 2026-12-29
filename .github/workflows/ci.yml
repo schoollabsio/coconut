@@ -134,3 +134,23 @@ jobs:
       - name: bun test
         working-directory: pi-extension
         run: bun test
+
+  # The login helper's stdio contract is a wire contract with internal/pilogin:
+  # a frame type the Go router does not know, or a reply whose "id" never gets
+  # attached, silently stalls a client waiting for a matching frame. protocol.ts
+  # owns that translation, so it gets the same runner pi-extension/ has.
+  # (pi-login/ has no node_modules and no lockfile to install against, so there
+  # is nothing to `bun install` here either.)
+  login-helper:
+    name: Login helper (bun test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: bun test
+        working-directory: pi-login
+        run: bun test
