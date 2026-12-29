@@ -12,6 +12,24 @@ import (
 	"github.com/jschool/coconut/internal/wire"
 )
 
+// tcEntry is one tool-call record accumulated while rebuilding the
+// transcript, keyed by toolCallId and stamped with its assistant-message
+// ordinal.
+type tcEntry struct {
+	id             string
+	tool           string
+	label          string
+	path           string
+	what           string
+	why            string
+	steps          []string
+	groupLabel     string
+	command        string
+	status         string
+	messageOrdinal int
+	output         string
+}
+
 // rebuildMessagesLocked fetches pi's message history into domain state.
 func (e *Engine) rebuildMessagesLocked(done func()) {
 	e.sendPi("get_messages", nil, func(resp wire.SidecarResponse, err error) {
@@ -38,21 +56,6 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 		return
 	}
 	defer func() { _ = f.Close() }()
-
-	type tcEntry struct {
-		id             string
-		tool           string
-		label          string
-		path           string
-		what           string
-		why            string
-		steps          []string
-		groupLabel     string
-		command        string
-		status         string
-		messageOrdinal int
-		output         string
-	}
 
 	calls := map[string]*tcEntry{}
 	var order []string
@@ -82,20 +85,7 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 		switch line.Type {
 		case "tool_execution_start":
 			info := extractToolArgs(line.ToolName, line.Args)
-			entry, exists := calls[line.ToolCallID]
-			if !exists {
-				entry = &tcEntry{id: line.ToolCallID, status: protocol.ToolDone}
-				calls[line.ToolCallID] = entry
-				order = append(order, line.ToolCallID)
-			}
-			entry.tool = line.ToolName
-			entry.label = toolLabel(line.ToolName, info)
-			entry.path = info.Path
-			entry.what = info.What
-			entry.why = info.Why
-			entry.steps = info.Steps
-			entry.command = info.Command
-			entry.groupLabel = info.GroupLabel
+			entry := toolCallEntry(calls, &order, line.ToolCallID, line.ToolName, info)
 			if currentOrdinal > 0 {
 				entry.messageOrdinal = currentOrdinal
 			}
@@ -207,20 +197,7 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 					toolCallCounter++
 					id = fmt.Sprintf("transcript-%d", toolCallCounter)
 				}
-				entry, exists := calls[id]
-				if !exists {
-					entry = &tcEntry{id: id, status: protocol.ToolDone}
-					calls[id] = entry
-					order = append(order, id)
-				}
-				entry.tool = block.Name
-				entry.label = toolLabel(block.Name, info)
-				entry.path = info.Path
-				entry.what = info.What
-				entry.why = info.Why
-				entry.steps = info.Steps
-				entry.command = info.Command
-				entry.groupLabel = info.GroupLabel
+				entry := toolCallEntry(calls, &order, id, block.Name, info)
 				entry.messageOrdinal = currentOrdinal
 				if block.Name == "show_content" && block.Arguments != nil {
 					e.restoreContentFromArgs(block.Arguments)
@@ -251,6 +228,31 @@ func (e *Engine) rebuildToolCallsLocked(sessionFile string) {
 		})
 	}
 	e.state.restoredToolCalls = restored
+}
+
+// toolCallEntry is the single shared get-or-create + field-copy
+// implementation for transcript tool-call entries, used by both the
+// tool_execution_start branch and the v3 message rebuild loop. It records
+// the eight descriptive fields and the id ordering; messageOrdinal is
+// deliberately left to the call site, since the live event flow stamps it
+// behind a currentOrdinal > 0 guard while the message loop assigns it
+// unconditionally.
+func toolCallEntry(calls map[string]*tcEntry, order *[]string, id, tool string, info toolStartInfo) *tcEntry {
+	entry, exists := calls[id]
+	if !exists {
+		entry = &tcEntry{id: id, status: protocol.ToolDone}
+		calls[id] = entry
+		*order = append(*order, id)
+	}
+	entry.tool = tool
+	entry.label = toolLabel(tool, info)
+	entry.path = info.Path
+	entry.what = info.What
+	entry.why = info.Why
+	entry.steps = info.Steps
+	entry.command = info.Command
+	entry.groupLabel = info.GroupLabel
+	return entry
 }
 
 // extractToolArgs builds a toolStartInfo from a tool execution's args
