@@ -391,9 +391,9 @@ func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
 
 	// Bridge back to the extension's blocked ctx.ui.confirm.
 	if p.Decision == protocol.DecisionAllow {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": pend.piReqID, "confirmed": true})
+		e.confirmPiRequest(pend.piReqID)
 	} else {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": pend.piReqID, "cancelled": true})
+		e.cancelPiRequest(pend.piReqID)
 	}
 
 	delete(e.state.pendingByID, p.ApprovalID)

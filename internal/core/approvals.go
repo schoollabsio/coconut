@@ -8,6 +8,16 @@ import (
 
 // ---------------------------------------------------------------------------
 // Extension UI bridging (coconut:// approval scheme)
+//
+// Three dialog titles reach this file (propose_edit, run, set_agent_env) and
+// each one runs the same three steps: decode the dialog's message, build an
+// approval card, and register it against the tool call that asked. The helpers
+// below own that scaffolding once, so the sidecar's wire format, the
+// notification wording, and the toolCounter ordering each have a single owner.
+//
+// The extraction is behavior-preserving by design: the JSON emitted to the
+// sidecar (same keys, same confirmed/cancelled booleans, same id values), the
+// notification strings, and the toolCounter ordering are unchanged.
 // ---------------------------------------------------------------------------
 
 type extUIRequest struct {
@@ -17,6 +27,68 @@ type extUIRequest struct {
 	Title   string   `json:"title"`
 	Message string   `json:"message"`
 	Options []string `json:"options"`
+}
+
+// approvalPayload is the message body of a confirmation dialog: one type for
+// all three titles, so the wire field names live in one place. A title simply
+// ignores the fields it does not use.
+type approvalPayload struct {
+	ToolCallID string     `json:"toolCallId"`
+	Path       string     `json:"path"`
+	Command    string     `json:"command"`
+	Content    string     `json:"content"`
+	What       string     `json:"what"`
+	Why        string     `json:"why"`
+	Steps      []string   `json:"steps"`
+	Edits      []editPair `json:"edits"`
+}
+
+// piResponse builds the message that resolves a blocked ctx.ui.dialog on the
+// sidecar. It is the single construction site for the extension_ui_response
+// wire format, so no handler restates the shape.
+func piResponse(piReqID string, confirmed, cancelled bool) map[string]any {
+	msg := map[string]any{"type": "extension_ui_response", "id": piReqID}
+	if confirmed {
+		msg["confirmed"] = true
+	}
+	if cancelled {
+		msg["cancelled"] = true
+	}
+	return msg
+}
+
+// confirmPiRequest lets the sidecar continue a dialog the user approved.
+func (e *Engine) confirmPiRequest(piReqID string) {
+	e.sendPiRaw(piResponse(piReqID, true, false))
+}
+
+// cancelPiRequest tells the sidecar the dialog was cancelled (or the request
+// could not be honoured), so a blocked ctx.ui.confirm never hangs.
+func (e *Engine) cancelPiRequest(piReqID string) {
+	e.sendPiRaw(piResponse(piReqID, false, true))
+}
+
+// parseApprovalPayload decodes a confirmation dialog's message. A malformed
+// message fails fast: the dialog is answered with a cancel and the user is
+// told, and the caller gets ok=false so it does nothing else.
+func (e *Engine) parseApprovalPayload(raw, label, piReqID string) (approvalPayload, bool) {
+	var payload approvalPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		e.cancelPiRequest(piReqID)
+		e.notify("error", "malformed "+label+" approval request")
+		return approvalPayload{}, false
+	}
+	return payload, true
+}
+
+// registerBridgeApproval is the single owner of the approval id and the
+// approval ordering: the counter is bumped, the "ap-<n>" id allocated, and the
+// card appended to the tool-call ordering here. Callers hand over the card
+// without an ID and the pi request it is answering.
+func (e *Engine) registerBridgeApproval(card protocol.ApprovalRequest, piReqID string) {
+	e.state.toolCounter++
+	card.ID = "ap-" + itoa(e.state.toolCounter)
+	e.registerApprovalLocked(card, piReqID, card.ToolCallID)
 }
 
 func (e *Engine) handleExtensionUIRequest(raw json.RawMessage) {
@@ -51,7 +123,7 @@ func (e *Engine) handleExtensionUIRequest(raw json.RawMessage) {
 		// Not ours (shouldn't happen with --no-extensions): dismiss
 		// dialogs so nothing hangs; ignore fire-and-forget methods.
 		if isDialogMethod(req.Method) {
-			e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
+			e.cancelPiRequest(req.ID)
 		}
 	}
 }
@@ -67,17 +139,8 @@ func isDialogMethod(method string) bool {
 // bridgeProposeEdit turns the extension's confirm dialog into a rich
 // approval request with a backend-computed diff.
 func (e *Engine) bridgeProposeEdit(req extUIRequest) {
-	var payload struct {
-		ToolCallID string     `json:"toolCallId"`
-		Path       string     `json:"path"`
-		What       string     `json:"what"`
-		Why        string     `json:"why"`
-		Steps      []string   `json:"steps"`
-		Edits      []editPair `json:"edits"`
-	}
-	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
-		e.notify("error", "malformed propose_edit approval request")
+	payload, ok := e.parseApprovalPayload(req.Message, "propose_edit", req.ID)
+	if !ok {
 		return
 	}
 
@@ -106,9 +169,7 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		diff = buildUnifiedDiff(canonical, oldContent, newContent)
 	}
 
-	e.state.toolCounter++
-	approval := protocol.ApprovalRequest{
-		ID:         "ap-" + itoa(e.state.toolCounter),
+	e.registerBridgeApproval(protocol.ApprovalRequest{
 		Kind:       protocol.ApprovalKindProposeEdit,
 		Title:      "Edit " + canonical,
 		ToolCallID: payload.ToolCallID,
@@ -117,26 +178,15 @@ func (e *Engine) bridgeProposeEdit(req extUIRequest) {
 		Why:        payload.Why,
 		Steps:      payload.Steps,
 		Diff:       diff,
-	}
-	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
+	}, req.ID)
 }
 
 func (e *Engine) bridgeRunApproval(req extUIRequest) {
-	var payload struct {
-		ToolCallID string   `json:"toolCallId"`
-		Command    string   `json:"command"`
-		What       string   `json:"what"`
-		Why        string   `json:"why"`
-		Steps      []string `json:"steps"`
-	}
-	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
-		e.notify("error", "malformed run approval request")
+	payload, ok := e.parseApprovalPayload(req.Message, "run", req.ID)
+	if !ok {
 		return
 	}
-	e.state.toolCounter++
-	approval := protocol.ApprovalRequest{
-		ID:         "ap-" + itoa(e.state.toolCounter),
+	e.registerBridgeApproval(protocol.ApprovalRequest{
 		Kind:       protocol.ApprovalKindBash,
 		Title:      "Run command?",
 		ToolCallID: payload.ToolCallID,
@@ -144,8 +194,7 @@ func (e *Engine) bridgeRunApproval(req extUIRequest) {
 		What:       payload.What,
 		Why:        payload.Why,
 		Steps:      payload.Steps,
-	}
-	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
+	}, req.ID)
 }
 
 // bridgeSetAgentEnv turns the extension's set_agent_env confirmation into an
@@ -155,17 +204,8 @@ func (e *Engine) bridgeRunApproval(req extUIRequest) {
 // diff — the frontend's edit view, so no frontend change is needed): the user
 // sees the exact content change before it is applied. No Command is set.
 func (e *Engine) bridgeSetAgentEnv(req extUIRequest) {
-	var payload struct {
-		ToolCallID string   `json:"toolCallId"`
-		Path       string   `json:"path"`
-		Content    string   `json:"content"`
-		What       string   `json:"what"`
-		Why        string   `json:"why"`
-		Steps      []string `json:"steps"`
-	}
-	if err := json.Unmarshal([]byte(req.Message), &payload); err != nil {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
-		e.notify("error", "malformed agent-env approval request")
+	payload, ok := e.parseApprovalPayload(req.Message, "agent-env", req.ID)
+	if !ok {
 		return
 	}
 	// Defense in depth: the extension refuses workspace-resolvable env paths
@@ -173,14 +213,11 @@ func (e *Engine) bridgeSetAgentEnv(req extUIRequest) {
 	// regressed extension cannot silently surface a workspace file as an
 	// app-managed env change.
 	if e.isInsideWorkspace(e.canonicalWorkspacePath(payload.Path)) {
-		e.sendPiRaw(map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
+		e.cancelPiRequest(req.ID)
 		e.notify("warning", "set_agent_env refused: the agent env path resolves inside the workspace")
 		return
 	}
-	diff := buildUnifiedDiff(payload.Path, e.readCanonicalFile(payload.Path), payload.Content)
-	e.state.toolCounter++
-	approval := protocol.ApprovalRequest{
-		ID:         "ap-" + itoa(e.state.toolCounter),
+	e.registerBridgeApproval(protocol.ApprovalRequest{
 		Kind:       protocol.ApprovalKindProposeEdit,
 		Title:      "Update agent env",
 		ToolCallID: payload.ToolCallID,
@@ -188,9 +225,8 @@ func (e *Engine) bridgeSetAgentEnv(req extUIRequest) {
 		What:       payload.What,
 		Why:        payload.Why,
 		Steps:      payload.Steps,
-		Diff:       diff,
-	}
-	e.registerApprovalLocked(approval, req.ID, payload.ToolCallID)
+		Diff:       buildUnifiedDiff(payload.Path, e.readCanonicalFile(payload.Path), payload.Content),
+	}, req.ID)
 }
 
 func (e *Engine) registerApprovalLocked(approval protocol.ApprovalRequest, piReqID, toolCallID string) {
