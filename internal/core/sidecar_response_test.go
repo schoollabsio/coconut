@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -265,6 +266,108 @@ func TestStartSidecarAndRespondDeliversTheBuildersBytes(t *testing.T) {
 		mu.Unlock()
 		if launched != 1 {
 			t.Fatalf("sidecar factory called %d times, want 1", launched)
+		}
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests for the shared pi-result helper (issue #266): the "pi result"
+// contract is owned by one function — the "pi_internal_error" envelope with
+// the errString(err, resp.Err) precedence on failure, and respondOK with the
+// caller-supplied payload on success.
+// ---------------------------------------------------------------------------
+
+// piResultCommand builds the command the helper stamps into every envelope.
+func piResultCommand(id string) protocol.Command {
+	return protocol.Command{Type: "command", ID: id, Name: protocol.CmdAgentReset}
+}
+
+// TestPiResultFailurePaths pins the failure contract: each failure answers
+// one "pi_internal_error" envelope whose message follows the
+// errString(err, resp.Err) precedence, and the success payload is never
+// built into the response.
+func TestPiResultFailurePaths(t *testing.T) {
+	t.Run("transport failure prefers the error text", func(t *testing.T) {
+		// A transport error wins over resp.Err: errString gives the error
+		// precedence, so the RPC error text never appears in the envelope.
+		transport := errors.New("sidecar exited")
+		got := decodeCommandResponse(t, piResult(piResultCommand("t1"),
+			wire.SidecarResponse{Success: false, Err: "rpc failure"}, transport,
+			map[string]any{"agentName": "never"}))
+		if got.OK {
+			t.Fatal("a transport failure was reported as OK")
+		}
+		if got.Error == nil || got.Error.Code != "pi_internal_error" {
+			t.Fatalf("error = %+v, want code pi_internal_error", got.Error)
+		}
+		if got.Error.Message != "sidecar exited" {
+			t.Fatalf("error message = %q, want the transport error text", got.Error.Message)
+		}
+	})
+
+	t.Run("rpc failure travels with the error text", func(t *testing.T) {
+		got := decodeCommandResponse(t, piResult(piResultCommand("t2"),
+			wire.SidecarResponse{Success: false, Err: "model unavailable"}, nil, nil))
+		if got.OK {
+			t.Fatal("an rpc failure was reported as OK")
+		}
+		if got.Error == nil || got.Error.Code != "pi_internal_error" {
+			t.Fatalf("error = %+v, want code pi_internal_error", got.Error)
+		}
+		if got.Error.Message != "model unavailable" {
+			t.Fatalf("error message = %q, want the rpc error text", got.Error.Message)
+		}
+	})
+
+	t.Run("empty error text is carried verbatim", func(t *testing.T) {
+		// An rpc failure with no error text answers an empty message — the
+		// helper does not invent a fallback (the one site that needs one,
+		// thinkingGetResponse, keeps its own contract).
+		got := decodeCommandResponse(t, piResult(piResultCommand("t3"),
+			wire.SidecarResponse{Success: false}, nil, nil))
+		if got.OK {
+			t.Fatal("a failed rpc was reported as OK")
+		}
+		if got.Error == nil || got.Error.Code != "pi_internal_error" {
+			t.Fatalf("error = %+v, want code pi_internal_error", got.Error)
+		}
+		if got.Error.Message != "" {
+			t.Fatalf("error message = %q, want the empty errString result", got.Error.Message)
+		}
+	})
+}
+
+// TestPiResultSuccessPaths pins the success contract: a successful result
+// answers respondOK with exactly the caller-supplied payload, for both the
+// non-nil (agent.reset, agent.thinking.set) and nil (agent.rename,
+// agent.cancel) shapes.
+func TestPiResultSuccessPaths(t *testing.T) {
+	t.Run("a caller payload travels verbatim", func(t *testing.T) {
+		got := decodeCommandResponse(t, piResult(piResultCommand("t4"),
+			wire.SidecarResponse{Success: true}, nil,
+			protocol.ThinkingSetPayload{Level: "high"}))
+		if !got.OK || got.Error != nil {
+			t.Fatalf("a successful result was rejected: %+v", got.Error)
+		}
+		payload, ok := got.Payload.(map[string]any)
+		if !ok {
+			t.Fatalf("payload = %#v, want the caller's object", got.Payload)
+		}
+		if payload["level"] != "high" {
+			t.Fatalf("payload = %+v, want level high", payload)
+		}
+	})
+
+	t.Run("a nil payload acknowledges without one", func(t *testing.T) {
+		got := decodeCommandResponse(t, piResult(piResultCommand("t5"),
+			wire.SidecarResponse{Success: true}, nil, nil))
+		if !got.OK || got.Error != nil {
+			t.Fatalf("a successful result was rejected: %+v", got.Error)
+		}
+		// omitempty drops the absent payload key entirely, so the decoded
+		// response carries no payload field at all.
+		if got.Payload != nil {
+			t.Fatalf("payload = %#v, want an absent payload", got.Payload)
 		}
 	})
 }
