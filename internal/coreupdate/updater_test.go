@@ -135,10 +135,11 @@ func TestInstallResolvesTargetBeforeNetwork(t *testing.T) {
 //     through untouched and the engine classifies them in-envelope.
 //  2. The Go-error branch: since CheckWithMeta never returns a non-nil
 //     error today, it is pinned directly against the shared mapError
-//     the delegation applies — a typed *update.Error maps to a
-//     *core.UpdateError carrying Code/Message/Err 1:1 with a
-//     byte-identical envelope rendering, nil maps to nil, and a
-//     non-*update.Error passes through unwrapped.
+//     the delegation applies — a typed *update.Error (an alias of the
+//     shared internal/updateerror type, #265) passes through unchanged,
+//     carrying Code/Message/Err 1:1 with a byte-identical envelope
+//     rendering, nil maps to nil, and a non-typed error likewise passes
+//     through unwrapped.
 //
 // The wrapped case (a typed error that arrives inside a caller's %w) gets
 // its own tests below: TestMapErrorKeepsWrappedTypedErrorChain and
@@ -205,10 +206,11 @@ func TestCheckFailureMapping(t *testing.T) {
 }
 
 // TestMapErrorKeepsWrappedTypedErrorChain pins the message/chain-fidelity
-// half of the mapping (#234 review): the adapter grafts the core-owned
-// error onto the flow's error instead of rebuilding a message from only the
-// inner fields, so an already-wrapped *update.Error keeps its outer context
-// verbatim and its own error types stay reachable through the mapping.
+// half of the mapping: the adapter passes the flow's error through
+// unchanged instead of rebuilding a message from only the inner fields
+// (#265: the failure contract is single-sourced in internal/updateerror),
+// so an already-wrapped typed error keeps its outer context verbatim and
+// its own error types stay reachable through the mapping.
 func TestMapErrorKeepsWrappedTypedErrorChain(t *testing.T) {
 	cause := errors.New("cannot fetch: cause")
 	typed := &update.Error{Code: update.CodeDownloadFailed, Message: "cannot fetch latest release", Err: cause}
@@ -225,8 +227,8 @@ func TestMapErrorKeepsWrappedTypedErrorChain(t *testing.T) {
 		t.Errorf("mapped.Error() = %q, want %q", got, want)
 	}
 
-	// 2. The flow's error types stay reachable: the adapter grafts onto the
-	// chain, it never severs or replaces it.
+	// 2. The flow's error types stay reachable: the adapter passes the
+	// chain through untouched, it never severs or replaces it.
 	if !errors.Is(mapped, typed) {
 		t.Errorf("errors.Is(mapped, typed) = false; the mapping lost the *update.Error identity")
 	}
@@ -234,20 +236,21 @@ func TestMapErrorKeepsWrappedTypedErrorChain(t *testing.T) {
 		t.Errorf("errors.Is(mapped, cause) = false; the mapping lost the innermost cause")
 	}
 
-	// 3. ...and the code is still classified through the core-owned error
+	// 3. ...and the code is still classified through the shared typed error
 	// the engine's failureCode walks to.
 	var e *core.UpdateError
 	if !errors.As(mapped, &e) {
-		t.Fatalf("errors.As(mapped, &*core.UpdateError) = false; the core-owned error is not reachable: %T (%v)", mapped, mapped)
+		t.Fatalf("errors.As(mapped, &*core.UpdateError) = false; the typed error is not reachable: %T (%v)", mapped, mapped)
 	}
 	if e.Code != update.CodeDownloadFailed || e.Message != typed.Message || e.Err != cause {
 		t.Errorf("classified = %+v, want Code/Message/Err carried 1:1 from %+v", e, typed)
 	}
 
-	// 4. The carrier is not itself a *core.UpdateError: the code rides
-	// alongside the flow's message, never over it.
+	// 4. The pass-through preserves the incoming error's own dynamic type:
+	// the adapter never rebuilds or re-wraps, so the code rides the
+	// flow's message, never over it.
 	if _, isTyped := mapped.(*core.UpdateError); isTyped {
-		t.Errorf("mapError returned a bare *core.UpdateError; want the flow's message preserved")
+		t.Errorf("mapError re-wrapped the error into the typed error; want the pass-through preserved")
 	}
 
 	// 5. Double wrapping keeps every layer: the rendering is still the
@@ -264,7 +267,7 @@ func TestMapErrorKeepsWrappedTypedErrorChain(t *testing.T) {
 // TestMapErrorPreservesEnvelopeMessage pins the adapter's contract for the
 // UNWRAPPED case at the envelope level: the message the engine renders
 // in-envelope is the flow error's own rendering, and the code is
-// classified off the grafted core-owned error.
+// classified off the shared typed error.
 func TestMapErrorPreservesEnvelopeMessage(t *testing.T) {
 	e := &update.Error{Code: update.CodeUnsupportedBuild, Message: "running outside a packaged .app bundle"}
 	mapped := mapError(e)
