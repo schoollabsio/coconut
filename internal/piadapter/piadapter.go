@@ -10,20 +10,19 @@
 package piadapter
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"os/exec"
-	"time"
 
 	"github.com/jschool/coconut/internal/jsonlclient"
 	"github.com/jschool/coconut/internal/wire"
 )
 
 // Client is a single pi sidecar session. Not safe to reuse after exit.
-type Client struct {
-	client *jsonlclient.Client[wire.SidecarResponse]
-}
+// The alias keeps this package's Client name on the shared JSONL client
+// configured for pi's RPC protocol, so the delegation surface (Command,
+// Send, Events, …) lives in internal/jsonlclient.
+type Client = jsonlclient.Client[wire.SidecarResponse]
 
 // wireResponse mirrors pi's response envelope on the wire.
 type wireResponse struct {
@@ -35,16 +34,13 @@ type wireResponse struct {
 	Error   string          `json:"error"`
 }
 
-func newClient(stdin io.WriteCloser, stdout io.Reader) *Client {
-	return &Client{client: newSharedClient(stdin, stdout)}
-}
-
-func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client[wire.SidecarResponse] {
+func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *Client {
 	cfg := jsonlclient.Config[wire.SidecarResponse]{
 		Prefix:         "piadapter: ",
 		NotRunning:     "sidecar not running",
 		MidCommandExit: "sidecar exited mid-command",
 		Exited:         "sidecar exited",
+		IDPrefix:       "c",
 		Classify:       classify,
 	}
 	return jsonlclient.NewWithPipes(cfg, stdin, stdout)
@@ -53,49 +49,7 @@ func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client
 // NewWithPipes builds a Client over existing streams (tests, fakes).
 // stdin may be nil if only reading events.
 func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
-	return newClient(stdin, stdout)
-}
-
-// Events returns the raw event stream. Closed when the sidecar exits.
-func (c *Client) Events() <-chan wire.Event { return c.client.Events() }
-
-// Exited is closed when the read loop ends (process exited or streams
-// closed). ExitErr reports why, if known.
-func (c *Client) Exited() <-chan struct{} { return c.client.Exited() }
-
-// ExitErr reports why the sidecar exited, if known.
-func (c *Client) ExitErr() error { return c.client.ExitErr() }
-
-// Command sends a pi command and waits for its response. The ctx bounds
-// the wait. fields are merged into the command object (e.g. "message"
-// for "prompt").
-func (c *Client) Command(ctx context.Context, name string, fields map[string]any) (wire.SidecarResponse, error) {
-	id := c.client.NewID("c")
-
-	obj := map[string]any{"type": name, "id": id}
-	for k, v := range fields {
-		obj[k] = v
-	}
-
-	return c.client.Request(ctx, id, name, obj)
-}
-
-// Send writes a fire-and-forget message that expects no response
-// (e.g. extension_ui_response).
-func (c *Client) Send(obj map[string]any) error {
-	return c.client.Send(obj)
-}
-
-// Close terminates the sidecar (if it owns a process) and closes stdin.
-func (c *Client) Close() error {
-	return c.client.Close()
-}
-
-// WaitForExit waits for a process-backed sidecar to finish, or for a pipe-backed
-// test client to close its output stream. It returns false when the timeout
-// expires, allowing the caller to decide whether a forced kill is necessary.
-func (c *Client) WaitForExit(timeout time.Duration) bool {
-	return c.client.WaitForExit(timeout)
+	return newSharedClient(stdin, stdout)
 }
 
 // classify is the pi-specific routing hook: a record is a command response
@@ -153,5 +107,6 @@ func StartProcess(cfg ProcessConfig, extraEnv []string) (*Client, *exec.Cmd, err
 	if err != nil {
 		return nil, nil, err
 	}
-	return &Client{client: c}, cmd, nil
+	// Client aliases the shared client, so no wrapping is needed.
+	return c, cmd, nil
 }

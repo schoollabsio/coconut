@@ -45,13 +45,14 @@ type ClassResult[R any] struct {
 	Event      *Event
 }
 
-// Config carries the protocol-specific pieces of a Client: error phrasing
-// and the classification hook.
+// Config carries the protocol-specific pieces of a Client: error phrasing,
+// the id scheme, and the classification hook.
 type Config[R any] struct {
 	Prefix         string // error-message prefix, e.g. "piadapter: "
 	NotRunning     string // e.g. "sidecar not running" / "helper not running"
 	MidCommandExit string // e.g. "sidecar exited mid-command" / "helper exited mid-command"
 	Exited         string // failAllPending reason, e.g. "sidecar exited" / "helper exited"
+	IDPrefix       string // correlation id prefix, e.g. "c" / "h"
 	Classify       func(line []byte) ClassResult[R]
 }
 
@@ -129,6 +130,33 @@ func (c *Client[R]) setExitErr(err error) {
 // prefix ("c" for piadapter, "h" for pilogin).
 func (c *Client[R]) NewID(prefix string) string {
 	return fmt.Sprintf("%s%d", prefix, c.nextID.Add(1))
+}
+
+// Command sends a command request with an auto-generated correlation id
+// ("c1", "h1", … per Config.IDPrefix) and waits for its response. name is
+// used only in error messages; fields are merged into the request object
+// after "type" and "id" are set, so a field named "type" or "id" overrides
+// them.
+func (c *Client[R]) Command(ctx context.Context, name string, fields map[string]any) (R, error) {
+	return c.CommandID(ctx, "", name, fields)
+}
+
+// CommandID is Command with a caller-chosen correlation id: the id appears
+// in the request object and in the responses/events routed by id, so the
+// caller can bridge it to its own identity (e.g. the frontend command id a
+// login flow is keyed by). An empty id falls back to auto-generation via
+// NewID(cfg.IDPrefix).
+func (c *Client[R]) CommandID(ctx context.Context, id, name string, fields map[string]any) (R, error) {
+	if id == "" {
+		id = c.NewID(c.cfg.IDPrefix)
+	}
+
+	obj := map[string]any{"type": name, "id": id}
+	for k, v := range fields {
+		obj[k] = v
+	}
+
+	return c.Request(ctx, id, name, obj)
 }
 
 // Request registers id as a pending correlation, writes obj to stdin, and

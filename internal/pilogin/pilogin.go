@@ -24,7 +24,6 @@
 package pilogin
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -45,20 +44,18 @@ var responseTypes = map[string]bool{
 }
 
 // Client is a single login-helper session. Not safe to reuse after exit.
-type Client struct {
-	client *jsonlclient.Client[wire.LoginResponse]
-}
+// The alias keeps this package's Client name on the shared JSONL client
+// configured for the helper's protocol, so the delegation surface
+// (Command, CommandID, Send, Events, …) lives in internal/jsonlclient.
+type Client = jsonlclient.Client[wire.LoginResponse]
 
-func newClient(stdin io.WriteCloser, stdout io.Reader) *Client {
-	return &Client{client: newSharedClient(stdin, stdout)}
-}
-
-func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client[wire.LoginResponse] {
+func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *Client {
 	cfg := jsonlclient.Config[wire.LoginResponse]{
 		Prefix:         "pilogin: ",
 		NotRunning:     "helper not running",
 		MidCommandExit: "helper exited mid-command",
 		Exited:         "helper exited",
+		IDPrefix:       "h",
 		Classify:       classify,
 	}
 	return jsonlclient.NewWithPipes(cfg, stdin, stdout)
@@ -66,52 +63,7 @@ func newSharedClient(stdin io.WriteCloser, stdout io.Reader) *jsonlclient.Client
 
 // NewWithPipes builds a Client over existing streams (tests, fakes).
 func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
-	return newClient(stdin, stdout)
-}
-
-// Events returns the helper event stream. Closed when the helper exits.
-func (c *Client) Events() <-chan wire.Event { return c.client.Events() }
-
-// Exited is closed when the read loop ends. ExitErr reports why, if known.
-func (c *Client) Exited() <-chan struct{} { return c.client.Exited() }
-
-// ExitErr reports why the helper exited, if known.
-func (c *Client) ExitErr() error { return c.client.ExitErr() }
-
-// Command sends a helper request with an auto-generated id and waits for
-// its response. The ctx bounds the wait. fields are merged into the
-// request object.
-func (c *Client) Command(ctx context.Context, name string, fields map[string]any) (wire.LoginResponse, error) {
-	return c.CommandID(ctx, "", name, fields)
-}
-
-// CommandID is Command with a caller-chosen correlation id. The id appears
-// in the helper's response AND in the events it emits while the request
-// runs (notify/prompt carry it), so the caller can bridge it to its own
-// identity (e.g. the frontend command id a login flow is keyed by).
-// An empty id falls back to auto-generation.
-func (c *Client) CommandID(ctx context.Context, id, name string, fields map[string]any) (wire.LoginResponse, error) {
-	if id == "" {
-		id = c.client.NewID("h")
-	}
-
-	obj := map[string]any{"type": name, "id": id}
-	for k, v := range fields {
-		obj[k] = v
-	}
-
-	return c.client.Request(ctx, id, name, obj)
-}
-
-// Send writes a fire-and-forget request that expects no response
-// (prompt_response, cancel).
-func (c *Client) Send(obj map[string]any) error {
-	return c.client.Send(obj)
-}
-
-// Close closes stdin (the helper exits on stdin EOF).
-func (c *Client) Close() error {
-	return c.client.Close()
+	return newSharedClient(stdin, stdout)
 }
 
 // classify is the helper-specific routing hook: unlike pi's response
@@ -167,7 +119,8 @@ func StartProcess(binary string, env []string) (*Client, *exec.Cmd, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &Client{client: c}, cmd, nil
+	// Client aliases the shared client, so no wrapping is needed.
+	return c, cmd, nil
 }
 
 // MergedEnv returns os.Environ() overlaid with extra KEY=VALUE entries
