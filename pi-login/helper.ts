@@ -32,6 +32,7 @@
 
 import { spawn } from "node:child_process";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createReply, isCancellation, type Frame } from "./protocol.ts";
 
 // pi lazy-loads its OAuth flow modules through a runtime import() that
 // bundlers deliberately cannot follow (pi-ai dist/auth/oauth/load.js:
@@ -51,7 +52,12 @@ if (!agentDir) {
   process.exit(2);
 }
 
-const out = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
+// Frame construction, the message rule and the cancel rule all live in
+// protocol.ts; the handlers below only decide what to say.
+const out = (frame: Frame) => {
+  process.stdout.write(JSON.stringify(frame) + "\n");
+};
+const reply = createReply(out);
 const log = (m: string) => console.error(`[coconut-login] ${m}`);
 
 function openUrl(url: string) {
@@ -96,18 +102,11 @@ function rejectPromptsFor(loginId: string, err: Error) {
   }
 }
 
-async function handleLogin(id: string, provider: string, authType: string) {
-  if (activeLogins.size > 0) {
-    out({ type: "error", id, message: "login already in progress" });
-    return;
-  }
-  if (!provider || !authType) {
-    out({ type: "error", id, message: "provider and authType are required" });
-    return;
-  }
-  const ac = new AbortController();
-  activeLogins.set(id, ac);
-  const interaction = {
+// The prompt/notify side of the stdio protocol, as pi's ModelRuntime sees it.
+// These are event frames, not a request's reply, so they are written directly
+// rather than through the reply seam.
+function interaction(ac: AbortController, id: string) {
+  return {
     signal: ac.signal,
     async prompt(p: any): Promise<string> {
       const pid = `p-${++promptSeq}`;
@@ -135,24 +134,44 @@ async function handleLogin(id: string, provider: string, authType: string) {
       }
     },
   };
-  try {
-    const cred = await rt.login(provider, authType, interaction);
-    out({
-      type: "done", id, provider, authType,
-      credential: { type: cred?.type, expires: cred?.expires },
-    });
-  } catch (e: any) {
-    const msg = String(e?.message ?? e);
-    const cancelled = /cancel|abort/i.test(msg) || ac.signal.aborted;
-    out({ type: cancelled ? "cancelled" : "error", id, message: msg });
-  } finally {
-    activeLogins.delete(id);
-    rejectPromptsFor(id, new Error("cancelled"));
-  }
+}
+
+// ── request handlers ────────────────────────────────────────────────────
+// Every handler returns the payload of its own success frame; the seam
+// attaches the frame type and the request id, and translates a throw into the
+// matching error frame. Nothing below writes a catch-to-frame block.
+
+async function handleLogin(id: string, provider: string, authType: string) {
+  const ac = new AbortController();
+  await reply.answer(id, "done", async () => {
+    if (activeLogins.size > 0) {
+      throw new Error("login already in progress");
+    }
+    if (!provider || !authType) {
+      throw new Error("provider and authType are required");
+    }
+    activeLogins.set(id, ac);
+    try {
+      const cred = await rt.login(provider, authType, interaction(ac, id));
+      return {
+        provider,
+        authType,
+        credential: { type: cred?.type, expires: cred?.expires },
+      };
+    } finally {
+      activeLogins.delete(id);
+      rejectPromptsFor(id, new Error("cancelled"));
+    }
+  }, {
+    // Login is the only flow that can be cancelled: a rejection whose message
+    // says "cancel"/"abort", or an abort that fired first, is a "cancelled"
+    // frame. The other handlers report every failure as an "error".
+    classify: (e) => isCancellation(e, () => ac.signal.aborted),
+  });
 }
 
 async function handleStatus(id: string) {
-  try {
+  await reply.answer(id, "status_result", async () => {
     // Re-read models.json (and the provider list) before serving — the
     // backend may have saved new config since this process started.
     // allowNetwork: false — the runtime defaults to the network otherwise.
@@ -168,6 +187,8 @@ async function handleStatus(id: string) {
     }));
     const providers = await Promise.all(base.map(async (p: any) => {
       let status: any = { configured: false };
+      // A provider that fails its own check is simply reported unconfigured;
+      // it must not sink the whole status request.
       try {
         const check = await rt.checkAuth(p.id);
         if (check) status = { configured: true, ...check };
@@ -175,14 +196,12 @@ async function handleStatus(id: string) {
       return { ...p, status };
     }));
     const credentials = await rt.listCredentials();
-    out({ type: "status_result", id, providers, credentials });
-  } catch (e: any) {
-    out({ type: "error", id, message: String(e?.message ?? e) });
-  }
+    return { providers, credentials };
+  });
 }
 
 async function handleModels(id: string, provider?: string) {
-  try {
+  await reply.answer(id, "models_result", async () => {
     // Same reasoning as handleStatus; targeted at one provider when known.
     await rt.refresh({
       allowNetwork: false,
@@ -195,32 +214,26 @@ async function handleModels(id: string, provider?: string) {
       contextWindow: m.contextWindow,
       reasoning: m.reasoning,
     }));
-    out({ type: "models_result", id, models });
-  } catch (e: any) {
-    out({ type: "error", id, message: String(e?.message ?? e) });
-  }
+    return { models };
+  });
 }
 
 async function handleSetApiKey(id: string, provider: string, key: string) {
-  try {
+  await reply.answer(id, "ack", async () => {
     if (!provider || typeof key !== "string") {
       throw new Error("provider and key are required");
     }
     await rt.setRuntimeApiKey(provider, key);
-    out({ type: "ack", id });
-  } catch (e: any) {
-    out({ type: "error", id, message: String(e?.message ?? e) });
-  }
+    return {};
+  });
 }
 
 async function handleLogout(id: string, provider: string) {
-  try {
+  await reply.answer(id, "ack", async () => {
     if (!provider) throw new Error("provider is required");
     await rt.logout(provider);
-    out({ type: "ack", id });
-  } catch (e: any) {
-    out({ type: "error", id, message: String(e?.message ?? e) });
-  }
+    return {};
+  });
 }
 
 // ── stdin line loop ────────────────────────────────────────────────────
