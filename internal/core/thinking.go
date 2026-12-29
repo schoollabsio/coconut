@@ -27,13 +27,10 @@ func (e *Engine) cmdAgentThinkingSet(cmd protocol.Command, respond chan []byte) 
 	}
 	e.viaPi(cmd, respond, "set_thinking_level", map[string]any{"level": p.Level},
 		func(resp wire.SidecarResponse, err error) []byte {
-			if err != nil || !resp.Success {
-				return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
-			}
 			// The wire event (thinking_level_changed) carries the authoritative
 			// level — including any clamping pi applied — so the response just
 			// acknowledges the request.
-			return respondOK(cmd, protocol.ThinkingSetPayload{Level: p.Level})
+			return piResult(cmd, resp, err, protocol.ThinkingSetPayload{Level: p.Level})
 		})
 }
 

@@ -2,6 +2,7 @@ package core
 
 import (
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -25,6 +26,27 @@ import (
 // disagree — naming the condition here keeps every handler reading the same
 // answer instead of restating it.
 func (e *Engine) piRunning() bool { return e.piUp && e.pi != nil }
+
+// piResult is the single owner of the "pi result" response contract: on
+// failure it answers "pi_internal_error" with the errString(err, resp.Err)
+// precedence, and on success it answers respondOK with the caller-supplied
+// payload. The four identical viaPi guards in commands.go and thinking.go
+// each owned the code, the message precedence, and the response shape by
+// hand; they now read the same answer here instead of restating it. Callers
+// pass the success payload (rather than the helper building one) because the
+// shapes differ per command: agent.rename and agent.cancel acknowledge with
+// no payload, while agent.reset and agent.thinking.set answer with theirs.
+//
+// The variants that own deliberately different contracts — cmdAgentStart's
+// prompt_rejected code and thinkingGetResponse's fallback message — are
+// intentionally NOT routed through here: changing their wire behavior is
+// out of scope for this refactor.
+func piResult(cmd protocol.Command, resp wire.SidecarResponse, err error, okPayload any) []byte {
+	if err != nil || !resp.Success {
+		return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
+	}
+	return respondOK(cmd, okPayload)
+}
 
 // requirePiUp responds with pi_not_running carrying msg when the sidecar is
 // not up, and reports whether it is up, so a handler reads:

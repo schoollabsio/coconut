@@ -187,34 +187,33 @@ func (e *Engine) cmdAgentReset(cmd protocol.Command, respond chan []byte) {
 		return
 	}
 	e.viaPi(cmd, respond, "new_session", nil, func(resp wire.SidecarResponse, err error) []byte {
-		if err != nil || !resp.Success {
-			return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
-		}
-		// Track the fresh transcript and clear the conversation view.
-		var st struct {
-			SessionFile string `json:"sessionFile"`
-		}
-		// new_session's response has no file; ask get_state.
-		e.sendPi("get_state", nil, func(gs wire.SidecarResponse, gerr error) {
-			if gerr == nil && gs.Success {
-				_ = json.Unmarshal(gs.Data, &st)
-				if st.SessionFile != "" {
-					agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
-					agent.LastSessionFile = st.SessionFile
-					_ = saveState(e.cfg.ConfigDir, e.state.app)
-				}
+		if err == nil && resp.Success {
+			// Track the fresh transcript and clear the conversation view.
+			var st struct {
+				SessionFile string `json:"sessionFile"`
 			}
-			e.state.resetAgent()
-			e.state.content = nil
-			// The content library is per-agent: it survives a session reset.
-			e.rescanContentLibraryLocked()
-			e.emitEvent(protocol.EvContentUpdated, nil, "")
-			e.emitEvent(protocol.EvAgentReset, map[string]any{
-				"agentName": e.state.agentName,
-				"agentSlug": e.state.agentSlug,
-			}, "")
-		})
-		return respondOK(cmd, e.agentIdentityPayload(false))
+			// new_session's response has no file; ask get_state.
+			e.sendPi("get_state", nil, func(gs wire.SidecarResponse, gerr error) {
+				if gerr == nil && gs.Success {
+					_ = json.Unmarshal(gs.Data, &st)
+					if st.SessionFile != "" {
+						agent := e.state.app.ws(e.state.workspacePath).agent(e.state.agentSlug)
+						agent.LastSessionFile = st.SessionFile
+						_ = saveState(e.cfg.ConfigDir, e.state.app)
+					}
+				}
+				e.state.resetAgent()
+				e.state.content = nil
+				// The content library is per-agent: it survives a session reset.
+				e.rescanContentLibraryLocked()
+				e.emitEvent(protocol.EvContentUpdated, nil, "")
+				e.emitEvent(protocol.EvAgentReset, map[string]any{
+					"agentName": e.state.agentName,
+					"agentSlug": e.state.agentSlug,
+				}, "")
+			})
+		}
+		return piResult(cmd, resp, err, e.agentIdentityPayload(false))
 	})
 }
 
@@ -252,10 +251,7 @@ func (e *Engine) cmdAgentRename(cmd protocol.Command, respond chan []byte) {
 	}
 	e.viaPi(cmd, respond, "set_session_name", map[string]any{"name": p.Name},
 		func(resp wire.SidecarResponse, err error) []byte {
-			if err != nil || !resp.Success {
-				return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
-			}
-			return respondOK(cmd, nil)
+			return piResult(cmd, resp, err, nil)
 		})
 }
 
@@ -369,12 +365,10 @@ func (e *Engine) cmdAgentCancel(cmd protocol.Command, respond chan []byte) {
 	if !e.requirePiUp(cmd, respond, "agent sidecar is not running") {
 		return
 	}
-	e.viaPi(cmd, respond, "abort", nil, func(resp wire.SidecarResponse, err error) []byte {
-		if err != nil || !resp.Success {
-			return respondErr(cmd, "pi_internal_error", errString(err, resp.Err))
-		}
-		return respondOK(cmd, nil)
-	})
+	e.viaPi(cmd, respond, "abort", nil,
+		func(resp wire.SidecarResponse, err error) []byte {
+			return piResult(cmd, resp, err, nil)
+		})
 }
 
 func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
