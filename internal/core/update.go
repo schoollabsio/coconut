@@ -6,65 +6,48 @@
 // since #193, it reaches them ONLY through the injectable Updater
 // interface (EngineConfig.Updater, wired by app.go to the production
 // adapter in internal/coreupdate). Since #225 the failure-code contract
-// is core-owned as well: updater failures are classified in-envelope via
-// the core-owned *UpdateError (#225 flipped the last concrete edge —
-// internal/core imports no update-flow package at all, and none of the
-// four flow functions (CachedResult / CheckWithMeta / Install /
-// OpenReleasePage) are called from internal/core).
+// is core-owned as well, and since #265 it is single-sourced in
+// internal/updateerror: updater failures are classified in-envelope via
+// the shared typed error (internal/core imports no update-flow package at
+// all, and none of the four flow functions (CachedResult / CheckWithMeta /
+// Install / OpenReleasePage) are called from internal/core).
 package core
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
+	"github.com/jschool/coconut/internal/updateerror"
 )
 
-// UpdateError is the core-owned typed failure of the Updater seam (#225):
-// the seam's in-envelope failure-code contract lives on the abstraction
-// side, so an Updater implementation never has to construct a concrete
-// implementation package's error values to honor stable envelope codes.
-// The production adapter (internal/coreupdate) maps its concrete errors
-// into this type; Error and Unwrap mirror the wrapped error's contract
-// (envelope message: "update: <code>: <message>: <err>", or
-// "update: <code>: <message>" when Err is nil).
-type UpdateError struct {
-	// Code is the stable in-envelope failure code (e.g. "check_failed",
-	// "unsupported_build", "invalid_url").
-	Code string
-	// Message is the human-readable failure message; together with Code
-	// and Err it forms the envelope message via Error().
-	Message string
-	// Err is the optional wrapped error (nil → the message ends after
-	// Message).
-	Err error
-}
+// ---------------------------------------------------------------------------
+// Failure contract (single-sourced in internal/updateerror, #265)
+// ---------------------------------------------------------------------------
+//
+// The typed failure and the code-extraction helper are defined exactly
+// once, in internal/updateerror. The engine's seam classifies through
+// that one type (#225's in-envelope failure-code contract is unchanged);
+// no mirrored copy lives in this package, so the byte-identical
+// envelope-message format ("update: <code>: <message>: <err>", or
+// "update: <code>: <message>" when Err is nil) and the pinned stable
+// codes cannot drift out of sync with the other consumers.
 
-// Error renders the envelope message string (byte-identical contract to
-// the concrete update package's error it mirrors).
-func (e *UpdateError) Error() string {
-	if e.Err != nil {
-		return fmt.Sprintf("update: %s: %s: %v", e.Code, e.Message, e.Err)
-	}
-	return fmt.Sprintf("update: %s: %s", e.Code, e.Message)
-}
-
-// Unwrap exposes the wrapped error (nil when none).
-func (e *UpdateError) Unwrap() error { return e.Err }
+// UpdateError is the typed failure of the Updater seam (alias of the
+// shared type, #225): the seam's in-envelope failure-code contract lives
+// on the abstraction side, so an Updater implementation never has to
+// construct a concrete implementation package's error values to honor
+// stable envelope codes.
+type UpdateError = updateerror.Error
 
 // failureCode extracts the stable in-envelope failure code from an
-// updater error (#225: the core-owned classifier). Anything that is not
-// a *UpdateError falls back to the pinned "check_failed" code — today's
-// behavior on all three command paths, preserved rather than re-decided.
+// updater error (#225's classifier, single-sourced in
+// internal/updateerror per #265). Anything that is not the typed error
+// falls back to the pinned "check_failed" code — today's behavior on all
+// three command paths, preserved rather than re-decided.
 func failureCode(err error) string {
-	var e *UpdateError
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return "check_failed"
+	return updateerror.Code(err)
 }
 
 // Updater is the engine's seam into the update flows (#193). The engine
@@ -74,14 +57,14 @@ func failureCode(err error) string {
 // package-internal function fields, no concrete package-level calls.
 //
 // Implementations must preserve the seam's in-band failure discipline
-// (#225, core-owned): domain failures travel as error values carrying a
-// *UpdateError (classified in-envelope via failureCode) or as result
-// payloads with Available:false — the engine maps Go errors to
-// in-envelope responses and never emits an event for a failed check. A
-// failure that is not a *UpdateError maps to the pinned "check_failed"
-// code. The two halves are independent: the envelope message is the
-// error's own Error() string, verbatim, and the code is classified off
-// the chain — so an implementation that grafts its code onto an existing
+// (#225, core-owned): domain failures travel as error values carrying the
+// shared typed error (classified in-envelope via failureCode →
+// internal/updateerror.Code) or as result payloads with Available:false —
+// the engine maps Go errors to in-envelope responses and never emits an
+// event for a failed check. A failure that is not the typed error maps to
+// the pinned "check_failed" code. The two halves are independent: the
+// envelope message is the error's own Error() string, verbatim, and the
+// code is classified off the chain — so an implementation that wraps an
 // error must keep that error's message and chain intact rather than
 // rebuilding (and re-prefixing) the message from the code's fields.
 type Updater interface {

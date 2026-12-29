@@ -29,9 +29,9 @@
 package update
 
 import (
-	"errors"
-	"fmt"
 	"time"
+
+	"github.com/jschool/coconut/internal/updateerror"
 )
 
 // ---------------------------------------------------------------------------
@@ -65,52 +65,51 @@ const (
 	userAgent = "coconut-updater"
 )
 
-// Stable failure codes (in-envelope Error values; pinned per stage).
+// ---------------------------------------------------------------------------
+// Failure contract (single-sourced in internal/updateerror, #265)
+// ---------------------------------------------------------------------------
+//
+// The typed failure, the stable codes and the code-extraction helper are
+// defined exactly once, in internal/updateerror. This package constructs
+// and classifies through that one type — no mirrored copy lives here, so
+// the envelope-message format and the pinned codes cannot drift out of
+// sync with the other consumers (internal/core, internal/coreupdate).
+
+// Error is the typed, in-envelope failure (alias of the shared type).
+// The engine routing maps it to an ErrResponse via ErrorCode; the Go
+// error return of the update flows carries one of these on every failure
+// stage.
+type Error = updateerror.Error
+
+// Stable failure codes (in-envelope Error values; pinned per stage) —
+// re-exported from the single source so the flow files keep one
+// importable set.
 const (
-	CodeCheckFailed        = "check_failed"        // network/parse/no assets/unparseable latest
-	CodeDownloadFailed     = "download_failed"     // release fetch or artifact download
-	CodeVerificationFailed = "verification_failed" // minisign signature verify
-	CodeExtractionFailed   = "extraction_failed"   // zip-slip / missing or invalid bundle
-	CodeUnsupportedBuild   = "unsupported_build"   // no .app ancestor OR a .dev.app target
-	CodeNotWritable        = "not_writable"        // writability pre-check of the target's parent
-	CodeSpawnFailed        = "spawn_failed"        // detached helper spawn (NOT in the pinned
+	CodeCheckFailed        = updateerror.CodeCheckFailed        // network/parse/no assets/unparseable latest
+	CodeDownloadFailed     = updateerror.CodeDownloadFailed     // release fetch or artifact download
+	CodeVerificationFailed = updateerror.CodeVerificationFailed // minisign signature verify
+	CodeExtractionFailed   = updateerror.CodeExtractionFailed   // zip-slip / missing or invalid bundle
+	CodeUnsupportedBuild   = updateerror.CodeUnsupportedBuild   // no .app ancestor OR a .dev.app target
+	CodeNotWritable        = updateerror.CodeNotWritable        // writability pre-check of the target's parent
+	CodeSpawnFailed        = updateerror.CodeSpawnFailed        // detached helper spawn (NOT in the pinned
 	// table — the table has no spawn-stage code; kept as an extension,
 	// flagged for the manager on PR #139 rather than silently re-pinned)
-	CodeInvalidURL = "invalid_url" // release URL not http(s) / missing-corrupt cache
-	CodeOpenFailed = "open_failed" // browser open failed
+	CodeInvalidURL = updateerror.CodeInvalidURL // release URL not http(s) / missing-corrupt cache
+	CodeOpenFailed = updateerror.CodeOpenFailed // browser open failed
 )
 
 // ErrNotRelease is the in-result error value for a dev/unparseable
 // stamped version: a dev build never claims an update.
 const ErrNotRelease = "not a release"
 
-// Error is a typed, in-envelope failure. The engine routing maps it to an
-// ErrResponse via ErrorCode; the Go error return of the Install path
-// carries one of these on every failure stage.
-type Error struct {
-	Code    string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Err != nil {
-		return fmt.Sprintf("update: %s: %s: %v", e.Code, e.Message, e.Err)
-	}
-	return fmt.Sprintf("update: %s: %s", e.Code, e.Message)
-}
-
-func (e *Error) Unwrap() error { return e.Err }
-
+// newError constructs the shared typed failure.
 func newError(code, message string, err error) *Error {
-	return &Error{Code: code, Message: message, Err: err}
+	return updateerror.New(code, message, err)
 }
 
-// ErrorCode extracts the stable in-envelope code from an update failure.
+// ErrorCode extracts the stable in-envelope code from an update failure
+// (single-sourced classifier in internal/updateerror; anything that is
+// not the typed error falls back to the pinned "check_failed" code).
 func ErrorCode(err error) string {
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Code
-	}
-	return CodeCheckFailed
+	return updateerror.Code(err)
 }
