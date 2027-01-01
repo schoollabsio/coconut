@@ -265,6 +265,45 @@ func (e *Engine) cmdContentSelect(cmd protocol.Command, respond chan []byte) {
 // document; the extension enforces the same limit).
 const showContentMaxBytes = 4 << 20
 
+// errFileTooLarge signals a file-mode read over the display limit. The live
+// flow surfaces it as "… is too large to display" and the session-restore
+// flow silently skips the entry — both as today.
+var errFileTooLarge = errors.New("file is too large to display")
+
+// readContainedFile reads the file the workspace-derived path names through
+// the descriptor-anchored open guard (#285), under the cap: the file's size
+// is checked BEFORE any bytes are allocated, and the read itself runs under
+// an io.LimitReader capped one byte past the limit, so an oversize file (or
+// one that grows past the limit mid-read) is refused rather than allocated.
+//
+// Containment (#285): the path is verified by the #147 guards and the open
+// is anchored on the parent directory's descriptor (#148), so an absolute
+// path outside the workspace, a ".." escape, or a symlinked component — at
+// any depth, including the final one — is refused outright, and a path
+// swapped after verification cannot redirect the read.
+func readContainedFile(workspace, path string, maxBytes int64) ([]byte, error) {
+	f, err := openContainedFile(workspace, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > maxBytes {
+		return nil, errFileTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, errFileTooLarge
+	}
+	return data, nil
+}
+
 // promoteShowContent turns a completed show_content call into the panel's
 // content doc and persists it into the agent's content library. Actor-only.
 //
@@ -274,6 +313,13 @@ const showContentMaxBytes = 4 << 20
 // the library (deduped by name). Relative paths resolve against the
 // workspace (pi's session cwd).
 //
+// The source read is contained (#285): the file argument is verified against
+// the workspace — an absolute path outside it, a ".." escape, or a symlinked
+// component at any depth (including the final one) is refused outright, and
+// the read is anchored on the parent directory's descriptor, so no path
+// outside the workspace can be read. Refusal is surfaced as today's error
+// notification; no approval gate is added for it.
+//
 // Display is ungated by design and stays best-effort: even when the library
 // write is refused (#148 containment guard), the document still renders.
 // The guard is what the write is NOT allowed to lose: with a symlinked
@@ -282,17 +328,13 @@ const showContentMaxBytes = 4 << 20
 func (e *Engine) promoteShowContent(info toolStartInfo) {
 	format := contentFormat(info.Format)
 	if info.File != "" {
-		path := info.File
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(e.state.workspacePath, path)
-		}
-		data, err := os.ReadFile(path)
+		data, err := readContainedFile(e.state.workspacePath, info.File, showContentMaxBytes)
 		if err != nil {
-			e.notify("error", "show_content: cannot read "+info.File)
-			return
-		}
-		if len(data) > showContentMaxBytes {
-			e.notify("error", "show_content: "+info.File+" is too large to display")
+			if errors.Is(err, errFileTooLarge) {
+				e.notify("error", "show_content: "+info.File+" is too large to display")
+			} else {
+				e.notify("error", "show_content: cannot read "+info.File)
+			}
 			return
 		}
 		// Containment guard (#148) BEFORE any library filesystem access:

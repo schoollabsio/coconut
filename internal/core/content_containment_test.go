@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -346,5 +347,309 @@ func TestOpenContainedSubdirRefusesInternalSymlink(t *testing.T) {
 	// The guard fires at the first component: nothing below it is created.
 	if _, err := os.Lstat(filepath.Join(workspace, "agents")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("traversal continued past the symlinked component: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// #285: show_content file-mode read containment.
+//
+// The source read is the remaining surface that reads arbitrary paths with no
+// gate at all (#285). Settled policy: "Always contain." An out-of-workspace
+// read is refused outright — no approval gate is added for it. The live flow
+// (promoteShowContent) surfaces the refusal as today's error notification
+// ("show_content: cannot read <file>") and writes no snapshot; the session
+// restore flow (restoreContentFromArgs, routed through the same shared
+// contained read) simply does not restore the entry. Symlinks — at any depth,
+// including the final component — fail closed, matching #286's acceptance
+// criteria. The 4 MB limit and the dedupe-name semantics are unchanged (#148).
+//
+// These tests *create* symlinks pointing at test-owned temp dirs, and assert
+// nothing is read or written outside the guard; existing workspace files are
+// only asserted unchanged, never destroyed.
+// ---------------------------------------------------------------------------
+
+// requireShowContentReadError asserts an error-level notification whose
+// message contains want and returns the message.
+func requireShowContentReadError(t *testing.T, collector *envelopeCollector, want string) string {
+	t.Helper()
+	_, payload, ok := collector.find(t, func(envType, name string, raw json.RawMessage) bool {
+		if !isEvent(protocol.EvNotification)(envType, name, raw) {
+			return false
+		}
+		var p protocol.NotificationPayload
+		if json.Unmarshal(raw, &p) != nil {
+			return false
+		}
+		return p.Level == "error" && strings.Contains(p.Message, want)
+	})
+	if !ok {
+		t.Fatalf("expected an error notification containing %q", want)
+	}
+	var p protocol.NotificationPayload
+	_ = json.Unmarshal(payload, &p)
+	return p.Message
+}
+
+// assertNoErrorNotifications fails if any error-level notification was
+// emitted.
+func assertNoErrorNotifications(t *testing.T, collector *envelopeCollector) {
+	t.Helper()
+	if _, payload, ok := collector.find(t, func(envType, name string, raw json.RawMessage) bool {
+		if !isEvent(protocol.EvNotification)(envType, name, raw) {
+			return false
+		}
+		var p protocol.NotificationPayload
+		return json.Unmarshal(raw, &p) == nil && p.Level == "error"
+	}); ok {
+		t.Fatalf("unexpected error notification: %s", payload)
+	}
+}
+
+// An absolute path outside the workspace is refused outright: the error is
+// surfaced as today, no snapshot is written, and the in-memory doc is not
+// populated.
+func TestShowContentFileModeAbsoluteOutsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.md")
+	if err := os.WriteFile(secret, []byte("# Secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: secret})
+
+	requireShowContentReadError(t, collector, "cannot read "+secret)
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on a refused read: %+v", engine.state.content)
+	}
+	if _, _, ok := collector.find(t, isEvent(protocol.EvContentUpdated)); ok {
+		t.Fatal("content.updated emitted on a refused read")
+	}
+}
+
+// An absolute path resolving INSIDE the workspace keeps working exactly as
+// today: the file is read and snapshotted into the library, with no error.
+func TestShowContentFileModeAbsoluteInsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	src := filepath.Join(workspace, "PLAN.md")
+	if err := os.WriteFile(src, []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: src})
+
+	assertNoErrorNotifications(t, collector)
+	doc := engine.state.content
+	if doc == nil || doc.Path != "PLAN.md" || doc.SourcePath != src || doc.Content != "# Plan" {
+		t.Fatalf("content doc = %+v", doc)
+	}
+	data, err := os.ReadFile(filepath.Join(contentDirFor(workspace, "bot"), "PLAN.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "# Plan" {
+		t.Fatalf("snapshot = %q", data)
+	}
+}
+
+// A relative path with a ".." escape is refused outright: the error is
+// surfaced as today, and no snapshot is written.
+func TestShowContentFileModeRelativeEscape(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("# Secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// "../<sibling>/secret.md" resolves outside the workspace.
+	escape := filepath.Join("..", filepath.Base(outside), "secret.md")
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: escape})
+
+	requireShowContentReadError(t, collector, "cannot read "+escape)
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on a refused read: %+v", engine.state.content)
+	}
+}
+
+// The in-workspace relative happy path reads and persists as today, with no
+// error notification.
+func TestShowContentFileModeInWorkspaceRelative(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "docs", "PLAN.md"), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: "docs/PLAN.md"})
+
+	assertNoErrorNotifications(t, collector)
+	doc := engine.state.content
+	if doc == nil || doc.Path != "PLAN.md" || doc.SourcePath != "docs/PLAN.md" || doc.Content != "# Plan" {
+		t.Fatalf("content doc = %+v", doc)
+	}
+	data, err := os.ReadFile(filepath.Join(contentDirFor(workspace, "bot"), "PLAN.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "# Plan" {
+		t.Fatalf("snapshot = %q", data)
+	}
+}
+
+// A symlinked FINAL component fails closed, whether it points outside (or
+// inside) the workspace: the read is refused, no snapshot is written, and
+// the in-memory doc is not populated.
+func TestShowContentFileModeSymlinkedFinalComponent(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("# Secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(outside, "secret.md"), filepath.Join(workspace, "link.md"))
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: "link.md"})
+
+	requireShowContentReadError(t, collector, "cannot read link.md")
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on a refused read: %+v", engine.state.content)
+	}
+}
+
+// A symlinked ANCESTOR component fails closed the same way: the read is
+// refused and no snapshot is written.
+func TestShowContentFileModeSymlinkedAncestorComponent(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "docs", "PLAN.md"), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(outside, "docs"), filepath.Join(workspace, "linkdir"))
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: "linkdir/PLAN.md"})
+
+	requireShowContentReadError(t, collector, "cannot read linkdir/PLAN.md")
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on a refused read: %+v", engine.state.content)
+	}
+}
+
+// A symlinked component pointing INSIDE the workspace is refused too (the
+// within-workspace regression class reported against #148): no symlink
+// component — at any depth, including the final one — is ever followed.
+func TestShowContentFileModeSymlinkInsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "docs", "PLAN.md"), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(workspace, "docs", "PLAN.md"), filepath.Join(workspace, "link.md"))
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: "link.md"})
+
+	requireShowContentReadError(t, collector, "cannot read link.md")
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on a refused read: %+v", engine.state.content)
+	}
+}
+
+// The 4 MB limit stays as today: an oversize file is refused with the
+// "too large" notification, and no snapshot is written. The size is checked
+// BEFORE any bytes are allocated.
+func TestShowContentFileModeOversize(t *testing.T) {
+	workspace := t.TempDir()
+	big := filepath.Join(workspace, "big.md")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), showContentMaxBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, collector := bareContentEngine(t, workspace, "bot")
+	engine.promoteShowContent(toolStartInfo{File: "big.md"})
+
+	requireShowContentReadError(t, collector, "show_content: big.md is too large to display")
+	if names := listNames(t, contentDirFor(workspace, "bot")); len(names) != 0 {
+		t.Fatalf("wrote a snapshot outside the guard: %v", names)
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc populated on an oversize file: %+v", engine.state.content)
+	}
+}
+
+// The session-restore path routes through the same contained read: an
+// absolute path argument outside the workspace is refused (the entry is not
+// restored), a ".." escape is refused, and an in-workspace absolute path
+// restores as today.
+func TestRestoreContentFromArgsOutsideWorkspaceRefused(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("# Secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, _ := bareContentEngine(t, workspace, "bot")
+
+	// Absolute path outside the workspace: not restored.
+	engine.restoreContentFromArgs(map[string]any{"file": filepath.Join(outside, "secret.md"), "format": "markdown"})
+	if engine.state.content != nil {
+		t.Fatalf("restored an out-of-workspace file: %+v", engine.state.content)
+	}
+
+	// Relative path with a ".." escape: not restored.
+	engine.restoreContentFromArgs(map[string]any{"file": filepath.Join("..", filepath.Base(outside), "secret.md")})
+	if engine.state.content != nil {
+		t.Fatalf("restored an escaping relative path: %+v", engine.state.content)
+	}
+
+	// In-workspace absolute path: restored as today.
+	src := filepath.Join(workspace, "PLAN.md")
+	if err := os.WriteFile(src, []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine.restoreContentFromArgs(map[string]any{"file": src})
+	doc := engine.state.content
+	if doc == nil || doc.Path != src || doc.Content != "# Plan" || doc.Format != "markdown" {
+		t.Fatalf("content doc = %+v", doc)
+	}
+
+	// In-workspace relative path: restored as today.
+	engine.state.content = nil
+	if err := os.MkdirAll(filepath.Join(workspace, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "docs", "PLAN.md"), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine.restoreContentFromArgs(map[string]any{"file": "docs/PLAN.md"})
+	doc = engine.state.content
+	if doc == nil || doc.Path != "docs/PLAN.md" || doc.Content != "# Plan" {
+		t.Fatalf("content doc = %+v", doc)
 	}
 }
