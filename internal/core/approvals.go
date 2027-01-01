@@ -210,7 +210,7 @@ func (e *Engine) registerApprovalLocked(approval protocol.ApprovalRequest, piReq
 			call.Command = approval.Command
 		}
 	}
-	e.setStatus(protocol.StatusAwaitingApprovalLegacy, "")
+	e.setStatus(protocol.StatusAwaitingToolApproval, "")
 	e.emitEvent(protocol.EvApprovalRequested, approval, "")
 }
 

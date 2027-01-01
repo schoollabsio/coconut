@@ -42,7 +42,7 @@ func (e *Engine) normalizePiEvent(ev wire.Event) {
 				e.state.beginStream()
 			}
 			e.state.streamText += m.AssistantMessageEvent.Delta
-			if e.state.agentStatus != protocol.StatusAwaitingApprovalLegacy {
+			if e.state.agentStatus != protocol.StatusAwaitingToolApproval {
 				e.setStatus(protocol.StatusGenerating, "")
 			}
 			e.emitStream(protocol.StreamAgentToken, protocol.TokenPayload{
