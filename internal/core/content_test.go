@@ -46,6 +46,13 @@ func TestContentEntryName(t *testing.T) {
 	}
 }
 
+// contentDirFor is the on-disk path of the agent's content library dir, kept
+// here as a test helper: production code reaches the library only through the
+// verified content-dir descriptor (#148, #286), never through the raw path.
+func contentDirFor(workspace, slug string) string {
+	return filepath.Join(workspace, ".coconut", "agents", slug, "content")
+}
+
 // bareContentEngine builds an engine without running the actor (the tested
 // methods are actor-only by convention; single-threaded tests are safe).
 func bareContentEngine(t *testing.T, workspace, slug string) (*Engine, *envelopeCollector) {
