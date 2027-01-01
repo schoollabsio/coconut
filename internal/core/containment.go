@@ -10,17 +10,17 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Workspace containment guards (issues #147 and #148)
+// Workspace containment guards (issues #147, #148, and #285)
 //
 // Cross-reference: approvalpath.go holds the complementary compute-and-display canonicalization layer (approval surface, #151); the two layers are not interchangeable.
 //
 // The workspace is untrusted input: a repository can commit symlinks under
 // .coconut/ (e.g. .coconut/sessions -> /tmp/victim), and every path derived
 // from the workspace (session dirs, agent dirs, the system prompt, the legacy
-// migration moves, show_content writes) could then silently follow the
-// symlink OUTSIDE the workspace. Two complementary guards live here, one per
-// issue; both fail closed on any symlink component or any resolution outside
-// the workspace:
+// migration moves, show_content writes and reads) could then silently follow
+// the symlink OUTSIDE the workspace. Three complementary guards live here,
+// one per issue; all fail closed on any symlink component or any resolution
+// outside the workspace:
 //
 //   - workspaceRoot / resolveContained / verifyContainedDir (#147): path-
 //     resolution guards returning a typed *containmentError
@@ -30,6 +30,10 @@ import (
 //     show_content write path, so that operations after verification are
 //     anchored on a file descriptor and cannot be redirected by a later path
 //     swap.
+//   - openContainedFile (#285): read-side counterpart of #148, used by the
+//     show_content file-mode read (live and session-restore flows), so the
+//     read itself is anchored on the parent directory's descriptor and an
+//     out-of-workspace path is refused outright rather than gated.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -275,4 +279,63 @@ func openContainedChild(dir *os.Root, part string) (*os.Root, error) {
 	// Re-open: if a concurrent creator raced us with a symlink, OpenRoot
 	// refuses it (fail closed) rather than following.
 	return dir.OpenRoot(part)
+}
+
+// ---------------------------------------------------------------------------
+// Read guard for workspace-derived paths (#285)
+//
+// The show_content file mode — both the live event flow and the session
+// restore flow — reads an agent-supplied path off disk. The same threat
+// model applies as on the write side: the workspace is untrusted input, and
+// the path can name any file on the machine. Every such read is therefore
+// routed through this package's enforcement guards:
+//
+//   - the path is verified by resolveContained (#147): a lexical escape
+//     (".." or an absolute path outside the resolved root) and any symlinked
+//     component — even one pointing back inside the workspace — are refused
+//     outright, and
+//   - the open itself is resolved against the file's parent directory
+//     descriptor, so a path swapped after verification cannot redirect the
+//     read (#148).
+//
+// An out-of-workspace read is refused, not gated: no approval surface is
+// added for it (#285).
+// ---------------------------------------------------------------------------
+
+// openContainedFile returns a descriptor-anchored, read-only handle on the
+// file the workspace-derived path names. Relative arguments resolve against
+// the workspace root (the raw path, matching the pre-guard behavior) and
+// absolute arguments are used as given; the result is then verified by
+// resolveContained, which refuses a lexical escape and any symlinked
+// component — even one pointing back inside the workspace — outright. The
+// open itself is resolved against the parent directory's descriptor, so a
+// path swapped after verification cannot redirect the read.
+//
+// A missing file is not a containment failure: it surfaces as the open's own
+// error (fs.ErrNotExist), matching the pre-guard behavior for in-workspace
+// paths. The caller owns the returned file and must Close it.
+func openContainedFile(workspace, path string) (*os.File, error) {
+	w, err := resolveWorkspaceRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(w.raw, path)
+	}
+	target, err := w.resolveContained(path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return nil, err
+	}
+	f, err := dir.OpenFile(filepath.Base(target), os.O_RDONLY, 0)
+	// The parent descriptor is no longer needed once the file is open: the
+	// returned handle is anchored on the file itself, not on the path.
+	_ = dir.Close()
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }

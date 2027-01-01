@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/jschool/coconut/internal/protocol"
@@ -296,7 +295,10 @@ func extractToolArgs(toolName string, args map[string]any) toolStartInfo {
 
 // restoreContentFromArgs restores the content panel from a show_content
 // tool call's args. Mode A (path+content): uses the provided content.
-// Mode B (file): re-reads the file from disk. Actor-only.
+// Mode B (file): re-reads the file from disk through the same contained
+// read as the live flow (#285): an absolute path outside the workspace, a
+// ".." escape, or a symlinked component is refused outright, and the entry
+// is simply not restored. Actor-only.
 func (e *Engine) restoreContentFromArgs(args map[string]any) {
 	if args == nil {
 		return
@@ -306,11 +308,12 @@ func (e *Engine) restoreContentFromArgs(args map[string]any) {
 		format = contentFormat(f)
 	}
 	if file, ok := args["file"].(string); ok && file != "" {
-		path := file
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(e.state.workspacePath, file)
-		}
-		if data, err := os.ReadFile(path); err == nil {
+		// Containment (#285): the restore path routes through the same
+		// contained read as the live flow — an absolute path outside the
+		// workspace, a ".." escape, or a symlinked component is refused
+		// outright, and the entry is simply not restored (as today for an
+		// unreadable file; the error notification is the live flow's).
+		if data, err := readContainedFile(e.state.workspacePath, file, showContentMaxBytes); err == nil {
 			e.state.content = &protocol.ContentDoc{
 				Path:      file,
 				Content:   string(data),
