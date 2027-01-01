@@ -28,10 +28,6 @@ import (
 // per-session — every session of an agent sees the same entries.
 // ---------------------------------------------------------------------------
 
-func contentDirFor(workspace, slug string) string {
-	return filepath.Join(agentDirFor(workspace, slug), "content")
-}
-
 // sanitizeContentName reduces an agent-supplied path to a safe flat file
 // name inside the content dir: basename only, stray separators and NULs
 // mapped to underscores, no dotfiles. "" when nothing usable remains.
@@ -78,17 +74,40 @@ func contentFormatForName(name string) string {
 
 // scanContentLibraryLocked inventories the agent's content dir, newest
 // first. Missing dir → nil. Actor-only.
+//
+// Listing goes through the verified content-dir descriptor (#286), and the
+// filter decides on each entry's OWN type as the descriptor sees it: a
+// symlinked entry is never offered to the panel, whether the link points
+// inside the workspace or outside it. A DirEntry describes the link itself
+// (its Type never resolves to the target's), and the load path applies the
+// same type test, so the listing can never advertise an entry that load
+// cannot open. Missing or unreadable dir → nil, as before.
 func (e *Engine) scanContentLibraryLocked() []protocol.ContentEntry {
 	if e.state.workspacePath == "" || e.state.agentSlug == "" {
 		return nil
 	}
-	entries, err := os.ReadDir(contentDirFor(e.state.workspacePath, e.state.agentSlug))
+	root, err := e.openContentLibraryRootForReadLocked()
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil
 	}
 	out := make([]protocol.ContentEntry, 0, len(entries))
 	for _, ent := range entries {
-		if ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+		// Regular files only: a directory, a symlink (to a file OR to a
+		// directory), or a special file is not a library entry.
+		if typ := ent.Type(); !typ.IsRegular() {
+			continue
+		}
+		if strings.HasPrefix(ent.Name(), ".") {
 			continue
 		}
 		fi, err := ent.Info()
@@ -128,6 +147,16 @@ func (e *Engine) rescanContentLibraryLocked() {
 // The caller owns the Root and must Close it.
 func (e *Engine) openContentLibraryRootLocked() (*os.Root, error) {
 	return openContainedSubdir(e.state.workspacePath, ".coconut", "agents", e.state.agentSlug, "content")
+}
+
+// openContentLibraryRootForReadLocked is the read-side counterpart of
+// openContentLibraryRootLocked: the same Lstat-walk verification of every
+// component (.coconut, agents, <slug>, content), but non-creating, so a
+// passive read never mutates the workspace. A symlinked component — inside OR
+// outside the workspace — or a missing one is an error, never a redirect and
+// never a create. The caller owns the Root and must Close it.
+func (e *Engine) openContentLibraryRootForReadLocked() (*os.Root, error) {
+	return openContainedDirForRead(e.state.workspacePath, ".coconut", "agents", e.state.agentSlug, "content")
 }
 
 // persistContentLocked writes one library entry atomically (PID-tmp +
@@ -183,9 +212,13 @@ func writeContentEntryLocked(root *os.Root, name, content string) error {
 // itself when free (or holding identical bytes — re-showing the same file
 // just bumps mtime), otherwise stem-2.ext, stem-3.ext, …
 //
-// The scan reads through the verified content-dir descriptor (#148), so a
-// symlinked library path can never make the dedupe read land outside the
-// workspace. Name-selection semantics are unchanged.
+// Both library reads go through the verified content-dir descriptor: the
+// dedupe candidate scan here and the library scan behind the panel list
+// (#148, #286). Neither can be redirected outside the workspace by a
+// symlinked library component — the open guards refuse a symlink component at
+// any depth, and an entry-level link cannot leave the verified directory
+// (os.Root refuses a link escaping the root, and the listing and load paths
+// reject a link by type). Name-selection semantics are unchanged.
 //
 // Note: the loop terminates as soon as a candidate is absent (ErrNotExist)
 // or holds identical bytes. If every candidate persistently returned some
@@ -217,16 +250,42 @@ func dedupeContentName(root *os.Root, name string, data []byte) string {
 // false when missing/unreadable/oversize. Actor-only; emits nothing —
 // callers decide between a snapshot (session restore) and content.updated
 // (interactive select).
+//
+// The read goes through the verified content-dir descriptor (#286), never
+// through the raw joined path, and the size cap is checked BEFORE the bytes
+// are pulled in: an oversized file is refused by its reported size, and the
+// read is bounded by a LimitReader anyway so a file that grew past the cap
+// mid-read is refused too rather than silently truncated. A symlinked entry is
+// refused by the same type test the listing applies, so the panel list can
+// never advertise an entry this returns false for.
 func (e *Engine) loadContentEntryLocked(name string) bool {
-	path := filepath.Join(contentDirFor(e.state.workspacePath, e.state.agentSlug), name)
-	data, err := os.ReadFile(path)
+	if e.state.workspacePath == "" || e.state.agentSlug == "" {
+		return false
+	}
+	root, err := e.openContentLibraryRootForReadLocked()
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	// Lstat (never Stat): the type and the size must describe the entry itself,
+	// not a link target — a link is not a library entry.
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return false
+	}
+	if !fi.Mode().Type().IsRegular() || fi.Size() > showContentMaxBytes {
+		return false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, showContentMaxBytes+1))
 	if err != nil || len(data) > showContentMaxBytes {
 		return false
 	}
-	doc := &protocol.ContentDoc{Path: name, Content: string(data), Format: contentFormatForName(name), UpdatedAt: nowMs()}
-	if fi, err := os.Stat(path); err == nil {
-		doc.UpdatedAt = fi.ModTime().UnixMilli()
-	}
+	doc := &protocol.ContentDoc{Path: name, Content: string(data), Format: contentFormatForName(name), UpdatedAt: fi.ModTime().UnixMilli()}
 	e.state.content = doc
 	return true
 }
@@ -275,10 +334,12 @@ const showContentMaxBytes = 4 << 20
 // workspace (pi's session cwd).
 //
 // Display is ungated by design and stays best-effort: even when the library
-// write is refused (#148 containment guard), the document still renders.
-// The guard is what the write is NOT allowed to lose: with a symlinked
-// content dir (or any ancestor component) nothing is written or read
-// outside the workspace, and the refusal is surfaced as an error.
+// write is refused (the containment guard), the document still renders.
+// The guard is what the library is NOT allowed to lose: the dedupe read, the
+// library scan, and the persist write all go through the verified content-dir
+// descriptor, so with a symlinked content dir (or any ancestor component, or a
+// symlinked entry) nothing is written or read outside the workspace, and the
+// refusal is surfaced as an error.
 func (e *Engine) promoteShowContent(info toolStartInfo) {
 	format := contentFormat(info.Format)
 	if info.File != "" {
@@ -295,9 +356,9 @@ func (e *Engine) promoteShowContent(info toolStartInfo) {
 			e.notify("error", "show_content: "+info.File+" is too large to display")
 			return
 		}
-		// Containment guard (#148) BEFORE any library filesystem access:
-		// the dedupe scan reads and the snapshot write persist both go
-		// through the verified content-dir descriptor, so neither can
+		// Containment guard (#148, #286) BEFORE any library filesystem access:
+		// the dedupe read, the rescan, and the snapshot write all read and
+		// write through the verified content-dir descriptor, so neither can
 		// touch a symlink target outside the workspace.
 		root, err := e.openContentLibraryRootLocked()
 		name := contentEntryName(info.File, format)

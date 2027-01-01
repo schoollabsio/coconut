@@ -17,19 +17,24 @@ import (
 // The workspace is untrusted input: a repository can commit symlinks under
 // .coconut/ (e.g. .coconut/sessions -> /tmp/victim), and every path derived
 // from the workspace (session dirs, agent dirs, the system prompt, the legacy
-// migration moves, show_content writes) could then silently follow the
-// symlink OUTSIDE the workspace. Two complementary guards live here, one per
-// issue; both fail closed on any symlink component or any resolution outside
-// the workspace:
+// migration moves, show_content reads and writes) could then silently follow the
+// symlink OUTSIDE the workspace. Complementary guards live here, and all of
+// them fail closed on any symlink component or any resolution outside the
+// workspace:
 //
 //   - workspaceRoot / resolveContained / verifyContainedDir (#147): path-
 //     resolution guards returning a typed *containmentError
 //     (errors.Is(err, ErrNotContained)). Used by the slug/migration/rename/
 //     adoption write paths and the system-prompt write.
-//   - openContainedSubdir (#148): dir-descriptor (os.Root) guard used by the
-//     show_content write path, so that operations after verification are
-//     anchored on a file descriptor and cannot be redirected by a later path
-//     swap.
+//   - openContainedSubdir (#148): the creating dir-descriptor (os.Root) guard
+//     used by the show_content write path, so that operations after
+//     verification are anchored on a file descriptor and cannot be redirected
+//     by a later path swap.
+//   - openContainedDirForRead (#286): the read-side counterpart of that
+//     descriptor guard. It refuses any symlink component (inside *or* outside
+//     the workspace) and any non-directory, it never creates a missing
+//     component, and it returns an *os.Root anchored on the verified directory
+//     for the content library's read paths.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -215,6 +220,43 @@ func resolveExisting(path string) (string, error) {
 // time — and a purely internal redirect is caught by the Lstat guard
 // whenever it exists before the open.
 // ---------------------------------------------------------------------------
+
+// openContainedDirForRead returns the directory at workspace/parts… as an
+// *os.Root anchored on a directory file descriptor, refusing (with an error)
+// any symlinked component — inside OR outside the workspace — on the way down.
+//
+// It is the read-side sibling of openContainedSubdir and differs in exactly
+// one way that matters: it is non-creating. A missing component is an error,
+// never an Mkdir, so a passive read cannot mutate the workspace (a scan of a
+// workspace with no content/ child must not gain one, and the "missing dir →
+// empty library" contract stays intact). The verification walks every
+// component with Lstat through the #147 guards and then requires the result to
+// be a real directory, so the returned descriptor is anchored on verified
+// real directories only.
+//
+// The caller owns the returned Root and must Close it.
+func openContainedDirForRead(workspace string, parts ...string) (*os.Root, error) {
+	if workspace == "" {
+		return nil, errors.New("empty workspace path")
+	}
+	ws, err := resolveWorkspaceRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	target := filepath.Join(append([]string{ws.raw}, parts...)...)
+	// verifyContainedDir is the Lstat-walk: it refuses a symlink component (or a
+	// non-directory component) at any depth and errors on a missing one instead
+	// of creating it.
+	verified, err := ws.verifyContainedDir(target)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(verified)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", target, err)
+	}
+	return root, nil
+}
 
 // openContainedSubdir returns the directory at workspace/parts… as an
 // *os.Root anchored on a directory file descriptor, refusing (with an error)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jschool/coconut/internal/protocol"
 )
@@ -346,5 +347,254 @@ func TestOpenContainedSubdirRefusesInternalSymlink(t *testing.T) {
 	// The guard fires at the first component: nothing below it is created.
 	if _, err := os.Lstat(filepath.Join(workspace, "agents")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("traversal continued past the symlinked component: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// #286: content library read containment.
+//
+// The write paths above go through the verified content-dir descriptor, but a
+// symlinked layout used to be readable too: the library scan listed the
+// symlink target's files and a load read them. Both read paths now open the
+// library through the same Lstat-walk verification, non-creating, and decide on
+// each entry's OWN type — so an external link, an internal link, and an
+// entry-level link are all excluded from the listing and from the load.
+//
+// These tests create symlinks pointing at test-owned temp dirs and at other
+// paths inside the workspace, and assert that nothing outside the library is
+// listed or read; existing files are only asserted unchanged, never destroyed.
+// ---------------------------------------------------------------------------
+
+// listedLibraryNames returns the names a scan reports, newest first.
+func listedLibraryNames(t *testing.T, engine *Engine) []string {
+	t.Helper()
+	var out []string
+	for _, e := range engine.scanContentLibraryLocked() {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// A symlinked final component is refused on the read side exactly as on the
+// write side: the link target's files are neither listed nor loadable, and the
+// target is never read.
+func TestContentReadRefusesSymlinkedContentDir(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	// The full real chain down to the parent of the symlinked component.
+	if err := os.MkdirAll(filepath.Join(workspace, ".coconut", "agents", "bot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "id_rsa"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, outside, filepath.Join(workspace, ".coconut", "agents", "bot", "content"))
+
+	engine, _ := bareContentEngine(t, workspace, "bot")
+	if names := listedLibraryNames(t, engine); len(names) != 0 {
+		t.Fatalf("listed entries outside the workspace: %v", names)
+	}
+	engine.rescanContentLibraryLocked()
+	if len(engine.state.contentLibrary) != 0 {
+		t.Fatalf("library = %+v", engine.state.contentLibrary)
+	}
+	if engine.loadContentEntryLocked("id_rsa") {
+		t.Fatal("a load through the symlinked content dir must fail closed")
+	}
+	if engine.state.content != nil {
+		t.Fatalf("content doc = %+v", engine.state.content)
+	}
+}
+
+// A symlinked ancestor component fails closed the same way. The link target
+// holds the full <slug>/content/<name> shape, so the unfixed code would have
+// listed and read the target's file.
+func TestContentReadRefusesSymlinkedAncestorComponents(t *testing.T) {
+	cases := []struct {
+		name   string
+		rel    string // component path under the workspace to replace with a symlink
+		tail   string // path under the link target that must hold the entry
+		linked string // the name the unfixed read path would have found
+	}{
+		{".coconut", ".coconut", "agents/bot/content/leak.md", "leak.md"},
+		{".coconut/agents", filepath.Join(".coconut", "agents"), "bot/content/leak.md", "leak.md"},
+		{".coconut/agents/<slug>", filepath.Join(".coconut", "agents", "bot"), "content/leak.md", "leak.md"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outside := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(outside, filepath.Dir(tc.tail)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(outside, tc.tail), []byte("SECRET"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			workspace := t.TempDir()
+			parent := filepath.Join(workspace, filepath.Dir(tc.rel))
+			if err := os.MkdirAll(parent, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, outside, filepath.Join(workspace, tc.rel))
+
+			engine, _ := bareContentEngine(t, workspace, "bot")
+			if names := listedLibraryNames(t, engine); len(names) != 0 {
+				t.Fatalf("listed entries outside the workspace: %v", names)
+			}
+			if engine.loadContentEntryLocked(tc.linked) {
+				t.Fatal("a load through the symlinked ancestor must fail closed")
+			}
+			if engine.state.content != nil {
+				t.Fatalf("content doc = %+v", engine.state.content)
+			}
+		})
+	}
+}
+
+// A relative symlink chain pointing back INSIDE the workspace is refused too:
+// the library reports no entries, and a file the links resolve to is not
+// loadable — mirroring the write-side internal-symlink test above.
+func TestContentReadRefusesInternalSymlinkChain(t *testing.T) {
+	workspace := t.TempDir()
+	const sentinel = "ORIGINAL"
+	if err := os.WriteFile(filepath.Join(workspace, "package.json"), []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Every component is a relative link to "." , so the library path resolves
+	// to the workspace root — where the sentinel file sits. A read that followed
+	// the links would list and read it.
+	for _, spec := range []struct{ rel, target string }{
+		{".coconut", "."},
+		{".coconut/agents", "."},
+		{".coconut/agents/bot", "."},
+		{".coconut/agents/bot/content", "."},
+	} {
+		symlinkOrSkip(t, spec.target, filepath.Join(workspace, spec.rel))
+	}
+
+	engine, _ := bareContentEngine(t, workspace, "bot")
+	if names := listedLibraryNames(t, engine); len(names) != 0 {
+		t.Fatalf("listed entries through the internal symlink chain: %v", names)
+	}
+	if engine.loadContentEntryLocked("package.json") {
+		t.Fatal("an internal symlink must not redirect the read into the workspace")
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != sentinel {
+		t.Fatalf("workspace file changed through an internal symlink: %q", data)
+	}
+}
+
+// A symlinked ENTRY is the fourth exposure: every directory component is real,
+// so the library opens fine and the link sits inside it. The link is excluded
+// from the listing and is not loadable, whether it points outside the library
+// dir or to a sibling inside it.
+func TestContentReadRefusesSymlinkedEntry(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := contentDirFor(workspace, "bot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sibling.md"), []byte("# Sibling"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(outside, "secret.md"), filepath.Join(dir, "to-outside.md"))
+	symlinkOrSkip(t, "sibling.md", filepath.Join(dir, "to-sibling.md"))
+
+	engine, _ := bareContentEngine(t, workspace, "bot")
+	names := listedLibraryNames(t, engine)
+	if len(names) != 1 || names[0] != "sibling.md" {
+		t.Fatalf("listing = %v, want only the real file", names)
+	}
+	if engine.loadContentEntryLocked("to-outside.md") {
+		t.Fatal("an entry pointing outside the library must not be loadable")
+	}
+	if engine.loadContentEntryLocked("to-sibling.md") {
+		t.Fatal("an entry pointing at a sibling inside the library must not be loadable")
+	}
+	// The listing and the load agree: every listed name is loadable.
+	if !engine.loadContentEntryLocked("sibling.md") {
+		t.Fatal("listed entry is not loadable")
+	}
+	if engine.state.content == nil || engine.state.content.Path != "sibling.md" {
+		t.Fatalf("content doc = %+v", engine.state.content)
+	}
+}
+
+// A read never creates the library: a workspace with no content dir reports an
+// empty library, and the directory is still absent afterwards.
+func TestContentReadDoesNotCreateTheLibraryDir(t *testing.T) {
+	workspace := t.TempDir()
+	engine, _ := bareContentEngine(t, workspace, "bot")
+
+	if entries := engine.scanContentLibraryLocked(); entries != nil {
+		t.Fatalf("library = %+v, want nil", entries)
+	}
+	engine.rescanContentLibraryLocked()
+	if engine.state.contentLibrary != nil {
+		t.Fatalf("library = %+v, want nil", engine.state.contentLibrary)
+	}
+	if engine.loadContentEntryLocked("report.md") {
+		t.Fatal("a missing library must not be loadable")
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, ".coconut")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a passive read created (or found) .coconut: %v", err)
+	}
+}
+
+// Legitimate layout (every component a real directory): the scan lists the
+// entries and the load reads them. A missing entry and an oversize entry fail
+// closed, and the size cap is enforced on the entry's reported size before any
+// bytes are read.
+func TestContentReadOnRealDir(t *testing.T) {
+	workspace := t.TempDir()
+	dir := contentDirFor(workspace, "bot")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte("# Report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A sparse file over the cap: the size test rejects it before it is read.
+	oversize := filepath.Join(dir, "big.md")
+	f, err := os.OpenFile(oversize, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(showContentMaxBytes + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(oversize, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, _ := bareContentEngine(t, workspace, "bot")
+	names := listedLibraryNames(t, engine)
+	if len(names) != 2 || names[0] != "report.md" || names[1] != "big.md" {
+		t.Fatalf("listing = %v, want the real files only", names)
+	}
+	if engine.loadContentEntryLocked("missing.md") {
+		t.Fatal("a missing entry must not be loadable")
+	}
+	if engine.loadContentEntryLocked("big.md") {
+		t.Fatal("an oversize entry must not be loadable")
+	}
+	if !engine.loadContentEntryLocked("report.md") {
+		t.Fatal("a real entry must be loadable")
+	}
+	doc := engine.state.content
+	if doc == nil || doc.Path != "report.md" || doc.Content != "# Report" || doc.Format != "markdown" {
+		t.Fatalf("content doc = %+v", doc)
 	}
 }
