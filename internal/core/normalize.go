@@ -15,7 +15,7 @@ func (e *Engine) normalizePiEvent(ev wire.Event) {
 	switch ev.Type {
 
 	case "agent_start":
-		e.setStatus(protocol.StatusThinking, "")
+		e.setStatus(protocol.StatusReasoning, "")
 		e.emitEvent(protocol.EvAgentStarted, nil, "")
 
 	case "message_start":
@@ -42,8 +42,8 @@ func (e *Engine) normalizePiEvent(ev wire.Event) {
 				e.state.beginStream()
 			}
 			e.state.streamText += m.AssistantMessageEvent.Delta
-			if e.state.agentStatus != protocol.StatusAwaitingApproval {
-				e.setStatus(protocol.StatusStreaming, "")
+			if e.state.agentStatus != protocol.StatusAwaitingToolApproval {
+				e.setStatus(protocol.StatusGenerating, "")
 			}
 			e.emitStream(protocol.StreamAgentToken, protocol.TokenPayload{
 				MessageID: e.state.streamMsgID,
@@ -92,8 +92,8 @@ func (e *Engine) normalizePiEvent(ev wire.Event) {
 		if msg.ID != "" {
 			e.emitEvent(protocol.EvAgentMessage, msg, "")
 		}
-		if e.state.agentStatus == protocol.StatusStreaming {
-			e.setStatus(protocol.StatusThinking, "")
+		if e.state.agentStatus == protocol.StatusGenerating {
+			e.setStatus(protocol.StatusReasoning, "")
 		}
 
 	case "tool_execution_start":

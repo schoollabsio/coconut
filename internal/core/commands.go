@@ -346,7 +346,7 @@ func (e *Engine) cmdAgentStart(cmd protocol.Command, respond chan []byte) {
 	// Optimistic user-message echo.
 	msg := e.state.appendMessage("user", p.Prompt)
 	e.emitEvent(protocol.EvAgentMessage, msg, cmd.ID)
-	e.setStatus(protocol.StatusThinking, cmd.ID)
+	e.setStatus(protocol.StatusReasoning, cmd.ID)
 
 	fields := map[string]any{"message": p.Prompt}
 	if e.state.streaming {
@@ -409,7 +409,7 @@ func (e *Engine) cmdApprovalRespond(cmd protocol.Command, respond chan []byte) {
 		}
 	}
 	// The agent is running again (tool now executing / declining).
-	e.setStatus(protocol.StatusThinking, cmd.ID)
+	e.setStatus(protocol.StatusReasoning, cmd.ID)
 	e.emitEvent(protocol.EvApprovalResolved, protocol.ApprovalResolvedPayload(p), cmd.ID)
 	respond <- respondOK(cmd, nil)
 }
